@@ -28,6 +28,8 @@ export class NeuralScene {
   private tooltip: HTMLDivElement
   private hoverAt = 0
   private bloomBase = 0.45
+  /** clic droit sur un neurone appartenant à une session */
+  onSessionMenu?: (sessionId: string, x: number, y: number) => void
 
   constructor(private host: HTMLElement, private graph: NeuralGraph) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -100,6 +102,22 @@ export class NeuralScene {
     this.labels.domElement.addEventListener('dblclick', (ev) => this.onPick(ev))
     this.labels.domElement.addEventListener('click', (ev) => {
       if (ev.detail === 1) this.onPick(ev, true)
+    })
+
+    // Clic droit sur un neurone : menu de sa session. Un glissement du bouton droit (panoramique) ne l'ouvre pas.
+    let rightDown: { x: number; y: number } | null = null
+    this.labels.domElement.addEventListener('pointerdown', (ev) => {
+      if (ev.button === 2) rightDown = { x: ev.clientX, y: ev.clientY }
+    })
+    this.labels.domElement.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault()
+      const moved = rightDown ? Math.hypot(ev.clientX - rightDown.x, ev.clientY - rightDown.y) > 5 : false
+      rightDown = null
+      if (moved) return
+      const p = this.pointer(ev)
+      this.raycaster.setFromCamera(p, this.camera)
+      const id = this.graph.pickNode(this.raycaster, this.camera, p)?.cluster?.id
+      if (id) this.onSessionMenu?.(id, ev.clientX, ev.clientY)
     })
 
     new ResizeObserver(() => this.resize()).observe(host)

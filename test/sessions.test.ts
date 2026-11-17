@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import type { AppConfig, SessionInfo } from '../shared/types'
 import { DROP_MS, selectSessions, SessionManager, sessionStates, type WatcherSink } from '../electron/watcher'
 import { ModelEstimator } from '../electron/estimator'
-import { sanitizeSettings } from '../src/settings'
+import { sanitizeSettings, setSessionsTracked } from '../src/settings'
 import { AlertManager } from '../src/alerts'
 import { Store } from '../src/state'
 import { SettingsStore } from '../src/settings'
@@ -48,6 +48,24 @@ describe('choix des sessions à suivre', () => {
     const big = sanitizeSettings({ sessions: { pinned: Array.from({ length: 2000 }, (_, i) => 'id' + i) } })
     expect(big.sessions.pinned).toHaveLength(500)
     expect(sanitizeSettings({ sessions: { pinned: 'pas une liste' } }).sessions.pinned).toEqual([])
+  })
+  it('setSessionsTracked : retirer masque et désépingle, suivre épingle et démasque', () => {
+    const s = sanitizeSettings({ sessions: { pinned: ['a', 'b'], hidden: ['c'] } })
+    setSessionsTracked(s, ['a', 'z'], false)
+    expect(s.sessions.pinned).toEqual(['b'])
+    expect(s.sessions.hidden).toEqual(['c', 'a', 'z'])
+    setSessionsTracked(s, ['c'], true)
+    expect(s.sessions.pinned).toEqual(['b', 'c'])
+    expect(s.sessions.hidden).toEqual(['a', 'z'])
+    setSessionsTracked(s, ['a'], false) // déjà masquée : pas de doublon
+    expect(s.sessions.hidden).toEqual(['a', 'z'])
+  })
+  it('retirer une session via le magasin de réglages notifie les abonnés', () => {
+    const store = new SettingsStore(null)
+    let seen: string[] = []
+    store.onChange((v) => (seen = v.sessions.hidden))
+    store.update((cfg) => setSessionsTracked(cfg, ['s1'], false))
+    expect(seen).toEqual(['s1'])
   })
 })
 

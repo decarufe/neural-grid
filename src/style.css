@@ -249,6 +249,24 @@ label { font-size: 9px; letter-spacing: 1.5px; color: var(--dim); }
 .tt-sub span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tt-sub b { color: var(--cyan); font-weight: 500; }
 
+/* Menu contextuel (clic droit sur un neurone ou une tuile de session) */
+.ctxmenu {
+  --c: var(--cyan);
+  position: fixed; top: 0; left: 0; z-index: 40; min-width: 210px; max-width: 320px; padding: 4px 0;
+  background: rgba(3, 10, 18, 0.97); border: 1px solid var(--line); border-left: 3px solid var(--c);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); font-size: 11px; -webkit-app-region: no-drag;
+}
+.ctxmenu.hidden { display: none; }
+.cm-head { padding: 4px 12px 6px; margin-bottom: 2px; border-bottom: 1px solid var(--line); color: #fff; font: 600 12px var(--display); letter-spacing: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cm-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; width: 100%; padding: 6px 12px;
+  background: none; border: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.cm-item:hover, .cm-item:focus-visible { background: color-mix(in srgb, var(--c) 22%, rgba(0, 0, 0, 0.4)); color: #fff; outline: none; }
+.cm-item.danger { color: var(--red); }
+.cm-item.danger:hover, .cm-item.danger:focus-visible { background: color-mix(in srgb, var(--red) 24%, rgba(0, 0, 0, 0.4)); }
+.cm-item kbd { font: inherit; font-size: 10px; color: var(--dim); }
+
 /* Légende du réseau */
 .legend3d { position: fixed; left: 342px; bottom: 242px; z-index: 2; font-size: 10px; color: var(--dim); display: flex; flex-direction: column; gap: 3px; pointer-events: none; background: rgba(2, 8, 14, 0.6); padding: 6px 9px; border-left: 2px solid var(--line); }
 .legend3d div { display: flex; align-items: center; gap: 5px; }

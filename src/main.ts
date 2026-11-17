@@ -2,7 +2,8 @@ import './style.css'
 import './alerts.css'
 import type { NeuralApi, NeuralEvent } from '../shared/types'
 import { Store } from './state'
-import { SettingsStore, type Settings } from './settings'
+import { SettingsStore, setSessionsTracked, type Settings } from './settings'
+import { ContextMenu } from './ui/context-menu'
 import { SoundEngine } from './audio'
 import { AlertManager } from './alerts'
 import { AlertsUi } from './ui/alerts-ui'
@@ -121,6 +122,25 @@ graph.onSelect = (n) => {
   }
 }
 hud.onFocus = setFocus
+
+// Clic droit sur un neurone ou sur une tuile de session : retirer la session sans passer par le panneau
+const menu = new ContextMenu()
+function openSessionMenu(id: string, x: number, y: number) {
+  const s = store.sessions.get(id)
+  if (!s) return
+  menu.show(
+    x,
+    y,
+    s.name,
+    [
+      { label: 'Retirer la session', danger: true, action: () => settings.update((cfg) => setSessionsTracked(cfg, [id], false)) },
+      { label: 'Gérer les sessions…', hint: 'R', action: () => settingsPanel.open('sessions') }
+    ],
+    s.color
+  )
+}
+hud.onSessionMenu = openSessionMenu
+view.onSessionMenu = openSessionMenu
 ;(window as any).__neural = { graph, store, view, alerts, settings, settingsPanel, audio, notices }
 setInterval(renderDetail, 500)
 // Navigation dans le panneau : fil d'Ariane et éléments reliés

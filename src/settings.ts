@@ -291,6 +291,23 @@ export function sanitizeSettings(raw: unknown): Settings {
   return s
 }
 
+/** Suit (épingle) ou retire (masque) des sessions : une session ne peut être à la fois épinglée et masquée. */
+export function setSessionsTracked(s: Settings, ids: readonly string[], on: boolean): void {
+  const pinned = new Set(s.sessions.pinned)
+  const hidden = new Set(s.sessions.hidden)
+  for (const id of ids) {
+    if (on) {
+      hidden.delete(id)
+      pinned.add(id)
+    } else {
+      pinned.delete(id)
+      hidden.add(id)
+    }
+  }
+  s.sessions.pinned = [...pinned]
+  s.sessions.hidden = [...hidden]
+}
+
 // ---------- stockage ----------
 
 const KEY = 'neuralgrid.settings.v1'

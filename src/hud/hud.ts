@@ -42,6 +42,8 @@ function valueAt(pts: { t: number; v: number }[], t: number): number {
 export class Hud {
   focus: string | null = null
   onFocus?: (id: string | null) => void
+  /** clic droit sur la tuile d'une session */
+  onSessionMenu?: (id: string, x: number, y: number) => void
   private credits = new Tween($('credits-total'), 2)
   private tabsHtml = ''
   private estHtml = ''
@@ -55,6 +57,12 @@ export class Hud {
     $('tabs').addEventListener('click', (e) => {
       const tab = (e.target as HTMLElement).closest('.tab') as HTMLElement | null
       if (tab) this.onFocus?.(tab.dataset.id || null)
+    })
+    $('tabs').addEventListener('contextmenu', (e) => {
+      const tab = (e.target as HTMLElement).closest('.tab') as HTMLElement | null
+      if (!tab?.dataset.id) return // onglet GLOBAL : pas de menu
+      e.preventDefault()
+      this.onSessionMenu?.(tab.dataset.id, e.clientX, e.clientY)
     })
     $('estimate').addEventListener('click', (e) => {
       const row = (e.target as HTMLElement).closest('.erow') as HTMLElement | null

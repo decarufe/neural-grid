@@ -3,7 +3,7 @@ import type { AlertManager } from '../alerts'
 import type { SoundEngine } from '../audio'
 import {
   CATEGORIES, CATEGORY_LABELS, EVENTS, NODE_LABELS, NODE_TYPES, OPS_IDS, OPS_LABELS, PANEL_IDS, PANEL_LABELS, SEVERITY_COLOR, SEVERITY_LABEL,
-  SOUND_IDS, SOUND_LABELS, type Settings, type SettingsStore
+  SOUND_IDS, SOUND_LABELS, setSessionsTracked, type Settings, type SettingsStore
 } from '../settings'
 
 type Path = (string | number)[]
@@ -294,21 +294,7 @@ export class SettingsPanel {
 
   /** Choisit ce qu'on veut voir : coche = suivie (épinglée), décoche = masquée. */
   private setTracked(ids: string[], on: boolean) {
-    this.store.update((s) => {
-      const pinned = new Set(s.sessions.pinned)
-      const hidden = new Set(s.sessions.hidden)
-      for (const id of ids) {
-        if (on) {
-          hidden.delete(id)
-          pinned.add(id)
-        } else {
-          pinned.delete(id)
-          hidden.add(id)
-        }
-      }
-      s.sessions.pinned = [...pinned]
-      s.sessions.hidden = [...hidden]
-    })
+    this.store.update((s) => setSessionsTracked(s, ids, on))
     // Optimiste : l'état affiché suit tout de suite, le processus principal confirme ensuite
     const set = new Set(ids)
     for (const r of this.sessionRows) {
