@@ -8,10 +8,10 @@ export function glowTexture(): THREE.Texture {
   const g = c.getContext('2d')!
   const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2)
   grad.addColorStop(0, 'rgba(255,255,255,1)')
-  grad.addColorStop(0.12, 'rgba(255,255,255,0.95)')
-  grad.addColorStop(0.3, 'rgba(255,255,255,0.35)')
-  grad.addColorStop(0.6, 'rgba(255,255,255,0.08)')
-  grad.addColorStop(1, 'rgba(255,255,255,0)')
+  grad.addColorStop(0.16, 'rgba(255,255,255,0.95)')
+  grad.addColorStop(0.24, 'rgba(255,255,255,0.4)')
+  grad.addColorStop(0.42, 'rgba(255,255,255,0.06)')
+  grad.addColorStop(0.7, 'rgba(255,255,255,0)')
   g.fillStyle = grad
   g.fillRect(0, 0, s, s)
   const t = new THREE.CanvasTexture(c)
@@ -73,20 +73,20 @@ export const CyberShader = {
       uv.x += band * (hash(vec2(uTime, uv.y)) - 0.5) * 0.04 * (0.3 + uGlitch);
       vec2 dir = uv - 0.5;
       float d = length(dir);
-      float ca = 0.0016 + d * 0.004 + uGlitch * 0.006;
+      float ca = 0.0004 + d * 0.0012 + uGlitch * 0.006;
       vec3 col;
       col.r = texture2D(tDiffuse, uv + dir * ca).r;
       col.g = texture2D(tDiffuse, uv).g;
       col.b = texture2D(tDiffuse, uv - dir * ca).b;
       // scanlines
       float sl = sin(uv.y * uRes.y * 1.2) * 0.5 + 0.5;
-      col *= 0.9 + 0.1 * sl;
+      col *= 0.96 + 0.04 * sl;
       // balayage lumineux lent
       float sweep = smoothstep(0.0, 0.02, 0.02 - abs(fract(uTime * 0.06) - uv.y));
-      col += vec3(0.0, 0.25, 0.3) * sweep * 0.25;
+      col += vec3(0.0, 0.25, 0.3) * sweep * 0.08;
       // vignette + grain
       col *= smoothstep(0.95, 0.25, d);
-      col += (hash(uv * uRes + uTime) - 0.5) * 0.035;
+      col += (hash(uv * uRes + uTime) - 0.5) * 0.015;
       gl_FragColor = vec4(col, 1.0);
     }
   `

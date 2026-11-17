@@ -39,6 +39,7 @@ function grid(g: CanvasRenderingContext2D, w: number, h: number, rows = 4, cols 
 export function fmt(n: number, d = 1): string {
   if (!Number.isFinite(n)) return '—'
   const a = Math.abs(n)
+  if (Number.isInteger(n) && a < 1000) return String(n)
   if (a >= 1e9) return (n / 1e9).toFixed(d) + 'G'
   if (a >= 1e6) return (n / 1e6).toFixed(d) + 'M'
   if (a >= 1e3) return (n / 1e3).toFixed(d) + 'k'

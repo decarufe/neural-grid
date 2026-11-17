@@ -21,7 +21,19 @@ export interface ToolStat {
   group: string
   count: number
   fails: number
+  /** appels terminés (pour la durée moyenne) */
+  done: number
+  totalMs: number
   last: number
+  running: number
+  /** sous-outils / commandes / fichiers → nombre d'appels */
+  subs: Map<string, number>
+}
+
+export function subKey(e: { category: Category; label: string; files?: string[] }): string[] {
+  if (e.category === 'edit' && e.files?.length) return e.files.map((f) => f.replace(/\\/g, '/').split('/').slice(-2).join('/'))
+  const l = e.label.length > 48 ? e.label.slice(0, 47) + '…' : e.label
+  return [l]
 }
 
 export interface TokenBucket {
@@ -64,6 +76,9 @@ export class SessionState {
   lastTs = 0
   firstTs = 0
   agents = new Map<string, string>()
+  agentCalls = new Map<string, number>()
+  userMessages = 0
+  pendingCalls = new Map<string, { ts: number; key: string }>()
 
   constructor(public id: string, colorIdx: number) {
     this.colorIdx = colorIdx
@@ -115,6 +130,9 @@ export class SessionState {
         this.model = e.model
         this.effort = e.effort ?? ''
         break
+      case 'user':
+        this.userMessages++
+        break
       case 'turn':
         if (e.phase === 'start') this.turns++
         break
@@ -164,9 +182,28 @@ export class SessionState {
           }
         }
         const key = `${e.category}:${e.group}`
-        const st = this.tools.get(key) ?? { key, category: e.category, group: e.group, count: 0, fails: 0, last: 0 }
-        if (e.phase === 'start') st.count++
-        else if (e.success === false) st.fails++
+        const st =
+          this.tools.get(key) ??
+          { key, category: e.category, group: e.group, count: 0, fails: 0, done: 0, totalMs: 0, last: 0, running: 0, subs: new Map() }
+        if (e.phase === 'start') {
+          st.count++
+          st.running++
+          this.pendingCalls.set(e.callId, { ts: e.ts, key })
+          for (const k of subKey(e)) {
+            st.subs.set(k, (st.subs.get(k) ?? 0) + 1)
+            if (st.subs.size > 60) st.subs.delete(st.subs.keys().next().value!)
+          }
+          if (e.agentId) this.agentCalls.set(e.agentId, (this.agentCalls.get(e.agentId) ?? 0) + 1)
+        } else {
+          if (e.success === false) st.fails++
+          const p = this.pendingCalls.get(e.callId)
+          if (p) {
+            this.pendingCalls.delete(e.callId)
+            st.running = Math.max(0, st.running - 1)
+            st.done++
+            st.totalMs += Math.max(0, e.ts - p.ts)
+          }
+        }
         st.last = e.ts
         this.tools.set(key, st)
         break

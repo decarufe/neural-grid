@@ -76,7 +76,8 @@ export class Hud {
     this.renderTokens(sessions, now)
     this.renderContext(sessions)
     this.renderModels(sessions)
-    this.renderTools(sessions)
+    this.renderTools(sessions, now)
+    $('tools-scope').textContent = scopeName
     this.renderOps(sessions)
     this.renderProgress(all, focused ?? null, now)
   }
@@ -207,24 +208,55 @@ export class Hud {
       .join('')
   }
 
-  private renderTools(sessions: SessionState[]) {
-    const agg = new Map<string, { category: string; group: string; count: number; fails: number }>()
+  private renderTools(sessions: SessionState[], now: number) {
+    const agg = new Map<string, { category: string; group: string; count: number; fails: number; done: number; totalMs: number; last: number; running: number; subs: Map<string, number> }>()
     for (const s of sessions)
       for (const t of s.tools.values()) {
-        const a = agg.get(t.key) ?? { category: t.category, group: t.group, count: 0, fails: 0 }
+        const a = agg.get(t.key) ?? { category: t.category, group: t.group, count: 0, fails: 0, done: 0, totalMs: 0, last: 0, running: 0, subs: new Map() }
         a.count += t.count
         a.fails += t.fails
+        a.done += t.done
+        a.totalMs += t.totalMs
+        a.last = Math.max(a.last, t.last)
+        if (!s.info?.dormant) a.running += t.running
+        for (const [k, v] of t.subs) a.subs.set(k, (a.subs.get(k) ?? 0) + v)
         agg.set(t.key, a)
       }
-    const list = [...agg.values()].sort((a, b) => b.count - a.count).slice(0, 11)
+
+    // Répartition par catégorie
+    const cats = new Map<string, number>()
+    for (const t of agg.values()) cats.set(t.category, (cats.get(t.category) ?? 0) + t.count)
+    const total = [...cats.values()].reduce((a, b) => a + b, 0) || 1
+    const catList = [...cats.entries()].sort((a, b) => b[1] - a[1])
+    const CAT_LABEL: Record<string, string> = { command: 'CMD', edit: 'EDIT', read: 'READ', skill: 'SKILL', mcp: 'MCP', subagent: 'AGENT', web: 'WEB', system: 'TOOL' }
+    $('cat-bar').innerHTML = catList
+      .map(([c, n]) => `<i style="--c:${CAT_COLOR[c as keyof typeof CAT_COLOR]};flex:${n}" title="${c}"></i>`)
+      .join('')
+    $('cat-legend').innerHTML = catList
+      .map(([c, n]) => `<span style="--c:${CAT_COLOR[c as keyof typeof CAT_COLOR]}">${CAT_LABEL[c] ?? c} <b>${n}</b> <em>${Math.round((n / total) * 100)}%</em></span>`)
+      .join('')
+
+    const list = [...agg.values()].sort((a, b) => b.count - a.count).slice(0, 12)
     const max = Math.max(1, ...list.map((t) => t.count))
     $('tools-list').innerHTML = list
       .map((t) => {
         const c = CAT_COLOR[t.category as keyof typeof CAT_COLOR]
-        const label = t.category === 'mcp' ? `${t.group} (mcp)` : t.category === 'skill' ? `${t.group} (skill)` : t.group
-        return `<div class="bar-row" style="--c:${c}"><span class="ic">${ICON[t.category] ?? '·'}</span>
-          <div class="bt"><i style="width:${(t.count / max) * 100}%"></i><span>${esc(label)}${t.fails ? ` <em class="fail">✕${t.fails}</em>` : ''}</span></div>
-          <span class="n">${t.count}</span></div>`
+        const name = t.category === 'mcp' ? `${t.group}` : t.category === 'skill' ? `${t.group}` : t.group
+        const tag = t.category === 'mcp' ? '<em class="tag">MCP</em>' : t.category === 'skill' ? '<em class="tag">SKILL</em>' : ''
+        const subs = [...t.subs.entries()].sort((a, b) => b[1] - a[1])
+        const showSubs = t.category === 'mcp' || t.category === 'skill' || t.category === 'command' || t.category === 'edit'
+        const subTxt = showSubs && subs.length
+          ? `<div class="tsub">${subs.slice(0, 3).map(([k, v]) => `${esc(k)} <b>×${v}</b>`).join(' · ')}${subs.length > 3 ? ` · +${subs.length - 3}` : ''}</div>`
+          : ''
+        const failPct = t.done ? Math.round((t.fails / t.done) * 100) : 0
+        return `<div class="trow" style="--c:${c}">
+          <span class="ic">${ICON[t.category] ?? '·'}</span>
+          <div class="tname"><div class="tbar"><i style="width:${(t.count / max) * 100}%"></i></div><span>${tag}${esc(name)}${t.running ? ` <em class="run">●${t.running}</em>` : ''}</span>${subTxt}</div>
+          <span class="tn">${t.count}</span>
+          <span class="tf ${t.fails ? 'bad' : ''}">${t.fails ? failPct + '%' : '—'}</span>
+          <span class="td">${t.done ? fmtDur(t.totalMs / t.done) : '—'}</span>
+          <span class="tl">${t.last ? fmtDur(now - t.last) : '—'}</span>
+        </div>`
       })
       .join('')
   }
@@ -232,6 +264,11 @@ export class Hud {
   private renderOps(sessions: SessionState[]) {
     const sum = (f: (s: SessionState) => number) => sessions.reduce((a, s) => a + f(s), 0)
     const count = (cat: string) => sum((s) => [...s.tools.values()].filter((t) => t.category === cat).length)
+    const tools = sessions.flatMap((s) => [...s.tools.values()].map((t) => ({ t, dormant: !!s.info?.dormant })))
+    const done = tools.reduce((a, x) => a + x.t.done, 0)
+    const fails = tools.reduce((a, x) => a + x.t.fails, 0)
+    const ms = tools.reduce((a, x) => a + x.t.totalMs, 0)
+    const run = tools.reduce((a, x) => a + (x.dormant ? 0 : x.t.running), 0)
     $('op-calls').textContent = fmt(sum((s) => s.calls), 1)
     $('op-cmd').textContent = String(sum((s) => s.commands))
     $('op-files').textContent = String(sum((s) => s.fileCount()))
@@ -240,6 +277,10 @@ export class Hud {
     $('op-skills').textContent = String(count('skill'))
     $('op-agents').textContent = String(sum((s) => s.agents.size))
     $('op-turns').textContent = fmt(sum((s) => s.turns), 1)
+    $('op-fail').textContent = done ? `${((fails / done) * 100).toFixed(1)}%` : '0%'
+    $('op-avg').textContent = done ? fmtDur(ms / done) : '—'
+    $('op-run').textContent = String(run)
+    $('op-time').textContent = ms ? fmtDur(ms) : '—'
   }
 
   private renderProgress(all: SessionState[], focused: SessionState | null, now: number) {

@@ -25,6 +25,8 @@ export class NeuralScene {
   private desiredDist = 150
   private lastInteract = -10
   private raycaster = new THREE.Raycaster()
+  private tooltip: HTMLDivElement
+  private hoverAt = 0
 
   constructor(private host: HTMLElement, private graph: NeuralGraph) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -46,7 +48,7 @@ export class NeuralScene {
     this.grid.position.y = -40
     const gm = this.grid.material as THREE.LineBasicMaterial
     gm.transparent = true
-    gm.opacity = 0.22
+    gm.opacity = 0.14
     gm.blending = THREE.AdditiveBlending
     this.scene.add(this.grid)
 
@@ -62,7 +64,7 @@ export class NeuralScene {
     dg.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     this.dust = new THREE.Points(
       dg,
-      new THREE.PointsMaterial({ color: 0x3cc8ff, size: 0.9, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
+      new THREE.PointsMaterial({ color: 0x3cc8ff, size: 0.8, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false })
     )
     this.scene.add(this.dust)
 
@@ -77,11 +79,17 @@ export class NeuralScene {
 
     this.composer = new EffectComposer(this.renderer)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 1.25, 0.65, 0.05)
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.3, 0.35)
     this.composer.addPass(this.bloom)
     this.cyber = new ShaderPass(CyberShader)
     this.composer.addPass(this.cyber)
     this.composer.addPass(new OutputPass())
+
+    this.tooltip = document.createElement('div')
+    this.tooltip.className = 'ntooltip hidden'
+    document.body.appendChild(this.tooltip)
+    this.labels.domElement.addEventListener('pointermove', (ev) => this.onHover(ev))
+    this.labels.domElement.addEventListener('pointerleave', () => this.tooltip.classList.add('hidden'))
 
     this.labels.domElement.addEventListener('dblclick', (ev) => this.onPick(ev))
     this.labels.domElement.addEventListener('click', (ev) => {
@@ -94,12 +102,42 @@ export class NeuralScene {
   }
 
   private onPick(ev: MouseEvent, singleOnly = false) {
-    const r = this.labels.domElement.getBoundingClientRect()
-    const p = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1)
+    const p = this.pointer(ev)
     this.raycaster.setFromCamera(p, this.camera)
-    const id = this.graph.pick(this.raycaster)
-    if (id) this.graph.setFocus(id)
-    else if (!singleOnly) this.graph.setFocus(null)
+    const n = this.graph.pickNode(this.raycaster, this.camera, p)
+    if (n) {
+      if (n.kind === 'hub') this.graph.select(null)
+      else this.graph.select(n)
+      this.lastInteract = -10
+    } else if (!singleOnly) this.graph.select(null)
+  }
+
+  private pointer(ev: MouseEvent): THREE.Vector2 {
+    const r = this.labels.domElement.getBoundingClientRect()
+    return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1)
+  }
+
+  private onHover(ev: PointerEvent) {
+    const now = performance.now()
+    if (now - this.hoverAt < 50) return
+    this.hoverAt = now
+    const p = this.pointer(ev)
+    this.raycaster.setFromCamera(p, this.camera)
+    const n = this.graph.pickNode(this.raycaster, this.camera, p)
+    if (!n) {
+      this.tooltip.classList.add('hidden')
+      this.labels.domElement.style.cursor = ''
+      return
+    }
+    this.labels.domElement.style.cursor = 'pointer'
+    // describe() échappe tout contenu dynamique
+    this.tooltip.innerHTML = this.graph.describe(n)
+    this.tooltip.classList.remove('hidden')
+    const w = this.tooltip.offsetWidth
+    const h = this.tooltip.offsetHeight
+    const x = ev.clientX + 18 + w > window.innerWidth ? ev.clientX - w - 18 : ev.clientX + 18
+    const y = Math.min(window.innerHeight - h - 8, ev.clientY + 12)
+    this.tooltip.style.transform = `translate(${x}px, ${y}px)`
   }
 
   private resize() {
@@ -108,7 +146,7 @@ export class NeuralScene {
     if (!w || !h) return
     this.camera.aspect = w / h
     // Décale la projection pour centrer le réseau dans la zone non couverte par le HUD (haut 64 px, bas 240 px)
-    this.camera.setViewOffset(w, h, 0, Math.round((240 - 64) / 2), w, h)
+    this.camera.setViewOffset(w, h, 0, Math.round((230 - 64) / 2), w, h)
     this.camera.updateProjectionMatrix()
     this.renderer.setSize(w, h)
     this.labels.setSize(w, h)
@@ -126,14 +164,15 @@ export class NeuralScene {
     // Caméra : vue globale ou plongée sur la session focalisée
     const fc = this.graph.focusCenter()
     if (fc) {
-      this.target.lerp(fc, 0.05)
-      this.desiredDist = 70
+      this.target.lerp(fc, 0.06)
+      this.desiredDist = this.graph.focusDistance()
     } else {
       this.target.lerp(new THREE.Vector3(0, 0, 0), 0.04)
       const n = this.graph.clusterCount()
       this.desiredDist = n <= 1 ? 140 : 175 + n * 26
     }
     this.controls.target.copy(this.target)
+    this.controls.autoRotateSpeed = fc ? 0.15 : 0.35
     if (t - this.lastInteract > 4) {
       const off = this.camera.position.clone().sub(this.controls.target)
       const d = off.length()
@@ -146,7 +185,7 @@ export class NeuralScene {
     this.dust.position.y = Math.sin(t * 0.2) * 3
     this.cyber.uniforms.uTime.value = t
     this.cyber.uniforms.uGlitch.value = this.graph.glitch
-    this.bloom.strength = 1.15 + this.graph.glitch * 0.6
+    this.bloom.strength = 0.45 + this.graph.glitch * 0.4
 
     this.composer.render()
     this.labels.render(this.scene, this.camera)

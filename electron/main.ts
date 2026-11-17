@@ -95,7 +95,25 @@ function createWindow() {
         win?.webContents.sendInputEvent({ type: 'keyDown', keyCode: key })
         win?.webContents.sendInputEvent({ type: 'keyUp', keyCode: key })
       }, delay - 6000)
+    const pre = process.env.NEURAL_SCREENSHOT_PRE_EVAL
+    if (pre)
+      setTimeout(() => {
+        win?.webContents.executeJavaScript(pre).catch((err) => console.error('[neural] pre-eval failed', err))
+      }, delay - 5000)
+    const mouse = process.env.NEURAL_SCREENSHOT_MOUSE
+    if (mouse)
+      setTimeout(() => {
+        const [x, y] = mouse.split(',').map(Number)
+        win?.webContents.sendInputEvent({ type: 'mouseMove', x, y })
+      }, delay - 1500)
     setTimeout(async () => {
+      const js = process.env.NEURAL_SCREENSHOT_EVAL
+      if (js)
+        try {
+          console.log('[neural] eval', JSON.stringify(await win!.webContents.executeJavaScript(js)))
+        } catch (err) {
+          console.error('[neural] eval failed', err)
+        }
       const img = await win!.webContents.capturePage()
       const { writeFileSync } = await import('node:fs')
       writeFileSync(shot, img.toPNG())
@@ -132,7 +150,8 @@ function createTray() {
   }
 }
 
-if (!app.requestSingleInstanceLock()) {
+// En auto-test (capture), on ignore le verrou pour coexister avec une instance déjà ouverte.
+if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', () => {

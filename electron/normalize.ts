@@ -16,7 +16,7 @@ export interface NormalizeContext {
   sessionId: string
   mcpServers: string[]
   /** toolCallId → infos du start, pour enrichir l'événement de fin */
-  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[] }>
+  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[]; model?: string }>
 }
 
 export function createContext(sessionId: string, mcpServers: string[]): NormalizeContext {
@@ -85,7 +85,7 @@ export function normalize(raw: Raw, ctx: NormalizeContext): NeuralEvent | null {
     case 'tool.execution_start': {
       const c = classifyTool(String(d.toolName ?? ''), d.arguments, ctx.mcpServers)
       const callId = String(d.toolCallId ?? '')
-      const info = { tool: String(d.toolName ?? ''), ...c }
+      const info = { tool: String(d.toolName ?? ''), ...c, model: d.model ? String(d.model) : undefined }
       if (callId) ctx.pending.set(callId, info)
       return { kind: 'tool', sessionId, ts, phase: 'start', callId, agentId, ...info }
     }

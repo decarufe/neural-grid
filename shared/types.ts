@@ -47,6 +47,8 @@ export type NeuralEvent =
       /** Fichiers touchés (éditions) */
       files?: string[]
       agentId?: string
+      /** Modèle qui a émis l'appel */
+      model?: string
       success?: boolean
     })
   | (Base & { kind: 'subagent'; phase: 'start' | 'end'; agentId: string; name: string; model?: string })

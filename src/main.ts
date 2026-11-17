@@ -24,14 +24,47 @@ const speedEl = document.getElementById('speed')!
 const banner = document.getElementById('banner')!
 let speed = 1
 
+const detailEl = document.getElementById('p-detail')!
+const backBtn = document.getElementById('dt-back')!
+const detailBody = document.getElementById('detail-body')!
+
 function setFocus(id: string | null) {
-  hud.focus = id
-  if (graph.focusId !== id) graph.setFocus(id)
+  graph.setFocus(id)
 }
-graph.onFocusChange = (id) => {
-  hud.focus = id
+let lastDetail = ''
+function renderDetail() {
+  const html = graph.detail()
+  backBtn.classList.toggle('hidden', !graph.selected)
+  // detail() échappe tout contenu dynamique ; on ne réécrit que si le contenu change
+  if (html !== lastDetail) detailBody.innerHTML = html
+  lastDetail = html
+}
+graph.onSelect = (n) => {
+  hud.focus = graph.focusId
+  renderDetail()
+  if (n) {
+    detailEl.classList.remove('flash')
+    void detailEl.offsetWidth
+    detailEl.classList.add('flash')
+  }
 }
 hud.onFocus = setFocus
+;(window as any).__neural = { graph, store }
+setInterval(renderDetail, 500)
+// Navigation dans le panneau : fil d'Ariane et éléments reliés
+detailEl.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  const a = (e.target as HTMLElement).closest('[data-node]') as HTMLElement | null
+  if (a?.dataset.node) graph.selectById(a.dataset.node)
+})
+backBtn.addEventListener('click', () => graph.back())
+// Bouton « précédent » de la souris
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 3) {
+    e.preventDefault()
+    graph.back()
+  }
+})
 
 function ingest(events: NeuralEvent[]) {
   for (const e of events) {
@@ -69,7 +102,10 @@ if (api) {
 // Raccourcis clavier
 window.addEventListener('keydown', (e) => {
   const ids = store.list().map((s) => s.id)
-  if (e.key === 'Escape') setFocus(null)
+  if (e.key === 'Escape' || e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft')) {
+    e.preventDefault()
+    graph.back()
+  }
   else if (/^[1-9]$/.test(e.key)) {
     const id = ids[Number(e.key) - 1]
     if (id) setFocus(id)

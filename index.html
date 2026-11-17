@@ -44,11 +44,11 @@
             <div><label>BURN /MIN</label><b id="credits-rate">0.00</b></div>
             <div><label>PROJETÉ</label><b id="credits-proj">—</b></div>
           </div>
-          <canvas id="c-credits" class="chart" height="104"></canvas>
+          <canvas id="c-credits" class="chart" height="78"></canvas>
         </section>
         <section class="panel" id="p-tokens">
           <h2><span>TOKEN FLUX</span><em>/MIN · 10 MIN</em></h2>
-          <canvas id="c-tokens" class="chart" height="92"></canvas>
+          <canvas id="c-tokens" class="chart" height="64"></canvas>
           <div class="legend">
             <i style="--c:#3cc8ff">input</i><i style="--c:#1d5f7a">cache</i><i style="--c:#ff2bd6">output</i><i style="--c:#ffb300">reasoning</i>
           </div>
@@ -61,23 +61,37 @@
         <section class="panel" id="p-context">
           <h2><span>CONTEXT WINDOW</span><em id="ctx-scope">SATURATION</em></h2>
           <div class="ctx-wrap">
-            <canvas id="c-context" class="gauge" width="128" height="128"></canvas>
+            <canvas id="c-context" class="gauge" width="100" height="100"></canvas>
             <div id="ctx-list" class="ctx-list"></div>
           </div>
         </section>
-      </aside>
-
-      <aside class="col right">
-        <section class="panel" id="p-models">
+              <section class="panel" id="p-models">
           <h2><span>MODEL MATRIX</span><em>PAR CRÉDITS</em></h2>
           <div class="donut-wrap">
-            <canvas id="c-models" class="gauge" width="140" height="140"></canvas>
+            <canvas id="c-models" class="gauge" width="100" height="100"></canvas>
             <div id="models-list" class="models-list"></div>
           </div>
         </section>
+</aside>
+
+      <aside class="col right">
+        <section class="panel" id="p-detail">
+          <h2><span>NODE INSPECTOR</span><button id="dt-back" class="dt-back hidden" title="Retour au parent (Échap · Retour arrière · Alt+← · bouton précédent)">◀ BACK</button></h2>
+          <div id="detail-body" class="detail-body"></div>
+        </section>
         <section class="panel" id="p-tools">
-          <h2><span>SYNAPTIC LOAD</span><em>OUTILS · MCP · SKILLS</em></h2>
-          <div id="tools-list" class="bars"></div>
+          <h2><span>SYNAPTIC LOAD</span><em id="tools-scope">OUTILS · MCP · SKILLS</em></h2>
+          <div id="cat-bar" class="catbar"></div>
+          <div id="cat-legend" class="catlegend"></div>
+          <div class="ttable-head"><span></span><span>OUTIL</span><span>APP.</span><span>ÉCH.</span><span>⌀</span><span>DERN.</span></div>
+          <div id="tools-list" class="ttable"></div>
+        </section>
+      </aside>
+
+      <footer class="bottom">
+        <section class="panel" id="p-progress">
+          <h2><span>TASK VECTOR</span><em id="prog-scope">PROGRESSION · ETA</em></h2>
+          <div id="progress" class="progress"></div>
         </section>
         <section class="panel" id="p-ops">
           <h2><span>OPERATIONS</span><em id="ops-scope">TOTAL</em></h2>
@@ -90,14 +104,11 @@
             <div><label>SKILLS</label><b id="op-skills">0</b></div>
             <div><label>AGENTS</label><b id="op-agents">0</b></div>
             <div><label>TOURS</label><b id="op-turns">0</b></div>
+            <div><label>TAUX ÉCHEC</label><b id="op-fail">0%</b></div>
+            <div><label>⌀ OUTIL</label><b id="op-avg">—</b></div>
+            <div><label>EN COURS</label><b id="op-run">0</b></div>
+            <div><label>TEMPS OUTILS</label><b id="op-time">—</b></div>
           </div>
-        </section>
-      </aside>
-
-      <footer class="bottom">
-        <section class="panel" id="p-progress">
-          <h2><span>TASK VECTOR</span><em id="prog-scope">PROGRESSION · ETA</em></h2>
-          <div id="progress" class="progress"></div>
         </section>
         <section class="panel" id="p-log">
           <h2><span>EVENT STREAM</span><em id="log-count">0 EVT</em></h2>
@@ -105,6 +116,12 @@
         </section>
       </footer>
 
+      <div class="legend3d">
+        <div><i class="lg-size"></i>taille ∝ utilisation réelle</div>
+        <div><i class="lg-pkt"></i>paquet = interaction réelle</div>
+        <div><i style="--c:#00f0ff"></i>requête LLM <i style="--c:#ff2bd6"></i>réponse <i style="--c:#ffb300"></i>crédits</div>
+        <div><i style="--c:#39ff88"></i>résultat OK <i style="--c:#ff2a4a"></i>échec · ligne vive = appel en cours</div>
+      </div>
       <div id="banner" class="banner hidden">SIMULATION — AUCUNE SESSION COPILOT ACTIVE</div>
       <div class="frame"><i></i><i></i><i></i><i></i></div>
       <div id="boot" class="boot"><pre id="boot-text"></pre></div>

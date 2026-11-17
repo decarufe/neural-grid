@@ -184,7 +184,8 @@ export class DemoEngine {
 
   private tool(sim: Sim, out: NeuralEvent[], category: Category, group: string, label: string, tool: string, files?: string[], agentId?: string) {
     const callId = `${sim.info.id}-c${sim.callSeq++}`
-    const e: NeuralEvent = { kind: 'tool', sessionId: sim.info.id, ts: this.t, phase: 'start', callId, tool, category, group, label, files, agentId }
+    const model = agentId ? sim.p.models[sim.p.models.length - 1] : sim.model
+    const e: NeuralEvent = { kind: 'tool', sessionId: sim.info.id, ts: this.t, phase: 'start', callId, tool, category, group, label, files, agentId, model }
     out.push(e)
     const dur = category === 'command' ? rnd(1500, 6000) : category === 'subagent' ? rnd(6000, 12000) : rnd(250, 1800)
     sim.open.push({ callId, e, endAt: this.t + dur })
