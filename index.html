@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+    <title>NeuralGrid</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage"></div>
+
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark"></span>
+          <div>
+            <div class="brand-name" data-scramble>NEURAL//GRID</div>
+            <div class="brand-sub">COPILOT ACTIVITY INTERCEPT</div>
+          </div>
+        </div>
+        <nav id="tabs" class="tabs"></nav>
+        <div class="top-right">
+          <div id="mode" class="mode">LIVE</div>
+          <div id="speed" class="speed" title="Vitesse de simulation (+ / -)">1×</div>
+          <div id="clock" class="clock">--:--:--</div>
+          <div class="winbtns">
+            <button id="btn-demo" title="Basculer démo / live (D)">◈</button>
+            <button id="btn-full" title="Plein écran (F11)">⛶</button>
+            <button id="btn-min" title="Réduire">—</button>
+            <button id="btn-close" class="close" title="Fermer">✕</button>
+          </div>
+        </div>
+      </header>
+
+      <aside class="col left">
+        <section class="panel" id="p-credits">
+          <h2><span>AI CREDITS</span><em id="credits-scope">GLOBAL</em></h2>
+          <div class="bigstat">
+            <div class="big" id="credits-total">0.00</div>
+            <div class="unit">AIU</div>
+          </div>
+          <div class="substats">
+            <div><label>PREMIUM REQ</label><b id="credits-premium">0</b></div>
+            <div><label>BURN /MIN</label><b id="credits-rate">0.00</b></div>
+            <div><label>PROJETÉ</label><b id="credits-proj">—</b></div>
+          </div>
+          <canvas id="c-credits" class="chart" height="104"></canvas>
+        </section>
+        <section class="panel" id="p-tokens">
+          <h2><span>TOKEN FLUX</span><em>/MIN · 10 MIN</em></h2>
+          <canvas id="c-tokens" class="chart" height="92"></canvas>
+          <div class="legend">
+            <i style="--c:#3cc8ff">input</i><i style="--c:#1d5f7a">cache</i><i style="--c:#ff2bd6">output</i><i style="--c:#ffb300">reasoning</i>
+          </div>
+          <div class="substats">
+            <div><label>IN</label><b id="tok-in">0</b></div>
+            <div><label>OUT</label><b id="tok-out">0</b></div>
+            <div><label>CACHE HIT</label><b id="tok-cache">0%</b></div>
+          </div>
+        </section>
+        <section class="panel" id="p-context">
+          <h2><span>CONTEXT WINDOW</span><em id="ctx-scope">SATURATION</em></h2>
+          <div class="ctx-wrap">
+            <canvas id="c-context" class="gauge" width="128" height="128"></canvas>
+            <div id="ctx-list" class="ctx-list"></div>
+          </div>
+        </section>
+      </aside>
+
+      <aside class="col right">
+        <section class="panel" id="p-models">
+          <h2><span>MODEL MATRIX</span><em>PAR CRÉDITS</em></h2>
+          <div class="donut-wrap">
+            <canvas id="c-models" class="gauge" width="140" height="140"></canvas>
+            <div id="models-list" class="models-list"></div>
+          </div>
+        </section>
+        <section class="panel" id="p-tools">
+          <h2><span>SYNAPTIC LOAD</span><em>OUTILS · MCP · SKILLS</em></h2>
+          <div id="tools-list" class="bars"></div>
+        </section>
+        <section class="panel" id="p-ops">
+          <h2><span>OPERATIONS</span><em id="ops-scope">TOTAL</em></h2>
+          <div class="ops">
+            <div><label>APPELS</label><b id="op-calls">0</b></div>
+            <div><label>COMMANDES</label><b id="op-cmd">0</b></div>
+            <div><label>FICHIERS</label><b id="op-files">0</b></div>
+            <div><label>LIGNES</label><b id="op-lines"><span class="add">+0</span> <span class="del">-0</span></b></div>
+            <div><label>MCP</label><b id="op-mcp">0</b></div>
+            <div><label>SKILLS</label><b id="op-skills">0</b></div>
+            <div><label>AGENTS</label><b id="op-agents">0</b></div>
+            <div><label>TOURS</label><b id="op-turns">0</b></div>
+          </div>
+        </section>
+      </aside>
+
+      <footer class="bottom">
+        <section class="panel" id="p-progress">
+          <h2><span>TASK VECTOR</span><em id="prog-scope">PROGRESSION · ETA</em></h2>
+          <div id="progress" class="progress"></div>
+        </section>
+        <section class="panel" id="p-log">
+          <h2><span>EVENT STREAM</span><em id="log-count">0 EVT</em></h2>
+          <div id="log" class="log"></div>
+        </section>
+      </footer>
+
+      <div id="banner" class="banner hidden">SIMULATION — AUCUNE SESSION COPILOT ACTIVE</div>
+      <div class="frame"><i></i><i></i><i></i><i></i></div>
+      <div id="boot" class="boot"><pre id="boot-text"></pre></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

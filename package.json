@@ -1,0 +1,47 @@
+{
+  "name": "neural-grid",
+  "productName": "NeuralGrid",
+  "version": "1.0.0",
+  "description": "Visualiseur temps réel de l'activité GitHub Copilot CLI, façon réseau neuronal.",
+  "main": "out/main/main.js",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "demo": "cross-env NEURAL_DEMO=1 electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "dist": "electron-vite build && electron-builder --win portable"
+  },
+  "build": {
+    "appId": "dev.neuralgrid.app",
+    "productName": "NeuralGrid",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable",
+      "artifactName": "NeuralGrid.exe"
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/three": "^0.178.0",
+    "cross-env": "^7.0.3",
+    "electron": "^37.2.0",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^4.0.0",
+    "three": "^0.178.0",
+    "typescript": "^5.8.3",
+    "vite": "^7.0.4",
+    "vitest": "^3.2.4"
+  },
+  "allowScripts": {
+    "electron@37.10.3": true
+  }
+}

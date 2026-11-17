@@ -1,0 +1,295 @@
+import type { ProgressInfo } from '../../shared/types'
+import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
+import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, type Series } from './charts'
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+const ICON: Record<string, string> = { command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·' }
+
+function esc(s: string) {
+  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+}
+
+/** Interpolation douce pour les gros chiffres. */
+class Tween {
+  private v = 0
+  constructor(private el: HTMLElement, private digits = 2) {}
+  set(target: number) {
+    this.v += (target - this.v) * 0.25
+    if (Math.abs(target - this.v) < 10 ** -this.digits) this.v = target
+    this.el.textContent = this.v.toFixed(this.digits)
+  }
+}
+
+export function hms(t: number, seconds = true): string {
+  const d = new Date(t)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}` + (seconds ? `:${p(d.getSeconds())}` : '')
+}
+
+function valueAt(pts: { t: number; v: number }[], t: number): number {
+  if (!pts.length || t < pts[0].t) return 0
+  let lo = 0
+  let hi = pts.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (pts[mid].t <= t) lo = mid
+    else hi = mid - 1
+  }
+  return pts[lo].v
+}
+
+export class Hud {
+  focus: string | null = null
+  onFocus?: (id: string | null) => void
+  private credits = new Tween($('credits-total'), 2)
+  private tabsHtml = ''
+  private start = performance.now()
+
+  constructor(private store: Store) {
+    $('tabs').addEventListener('click', (e) => {
+      const tab = (e.target as HTMLElement).closest('.tab') as HTMLElement | null
+      if (tab) this.onFocus?.(tab.dataset.id || null)
+    })
+    $('progress').addEventListener('click', (e) => {
+      const row = (e.target as HTMLElement).closest('.prow') as HTMLElement | null
+      if (row?.dataset.id) this.onFocus?.(row.dataset.id)
+    })
+  }
+
+  private scope(): SessionState[] {
+    const all = this.store.list()
+    if (this.focus) return all.filter((s) => s.id === this.focus)
+    return all
+  }
+
+  render(now: number) {
+    const sessions = this.scope()
+    const all = this.store.list()
+    const focused = this.focus ? this.store.sessions.get(this.focus) : null
+    const scopeName = focused ? focused.name.toUpperCase() : 'GLOBAL'
+    $('credits-scope').textContent = scopeName
+    $('ops-scope').textContent = scopeName
+    $('clock').textContent = hms(Date.now())
+
+    this.renderTabs(all)
+    this.renderCredits(sessions, now)
+    this.renderTokens(sessions, now)
+    this.renderContext(sessions)
+    this.renderModels(sessions)
+    this.renderTools(sessions)
+    this.renderOps(sessions)
+    this.renderProgress(all, focused ?? null, now)
+  }
+
+  private renderTabs(all: SessionState[]) {
+    const totalCredits = all.reduce((a, s) => a + s.credits, 0)
+    const parts = [
+      `<div class="tab global ${this.focus ? '' : 'active'}" data-id="" style="--c:#e8fbff"><span class="key">ESC</span>
+        <div class="t1"><span class="dot"></span>GLOBAL</div>
+        <div class="t2"><span>${all.length} sessions</span><b>${totalCredits.toFixed(1)}</b></div></div>`
+    ]
+    all.forEach((s, i) => {
+      const p = s.progress
+      const state = s.info?.dormant ? 'dormant' : p?.state === 'working' ? 'working' : ''
+      parts.push(`<div class="tab ${state} ${this.focus === s.id ? 'active' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
+        <span class="key">${i < 9 ? i + 1 : ''}</span>
+        <div class="t1"><span class="dot"></span>${esc(s.name)}</div>
+        <div class="t2"><span>${esc(s.model || '…')}</span><b>${s.credits.toFixed(2)}</b></div>
+        <div class="bar"><i style="width:${Math.round((p?.ratio ?? 0) * 100)}%"></i></div></div>`)
+    })
+    const html = parts.join('')
+    if (html !== this.tabsHtml) {
+      this.tabsHtml = html
+      $('tabs').innerHTML = html
+    }
+  }
+
+  private renderCredits(sessions: SessionState[], now: number) {
+    const nano = sessions.reduce((a, s) => a + s.nano, 0)
+    const premium = sessions.reduce((a, s) => a + s.premiumTotal, 0)
+    const rate = sessions.reduce((a, s) => a + s.rate(now), 0) // nano/ms
+    this.credits.set(nano / 1e9)
+    $('credits-premium').textContent = String(premium)
+    $('credits-rate').textContent = ((rate * 60_000) / 1e9).toFixed(2)
+
+    // Projection : crédits supplémentaires d'ici la fin estimée de chaque session
+    let projectedExtra = 0
+    let until = now
+    for (const s of sessions) {
+      const p = s.progress
+      if (!p || p.state === 'done' || p.etaMs == null) continue
+      const r = s.rate(now)
+      projectedExtra += r * p.etaMs
+      until = Math.max(until, now + p.etaMs)
+    }
+    const projected = (nano + projectedExtra) / 1e9
+    $('credits-proj').textContent = until > now ? projected.toFixed(1) : '—'
+
+    const first = Math.min(...sessions.map((s) => s.credit[0]?.t ?? now), now)
+    // Fenêtre : depuis le premier crédit (max 3 h), au moins 10 min
+    const window0 = Math.min(Math.max(first, now - 3 * 3600_000), now - 3 * 60_000)
+    // Série totale échantillonnée + une série fine par session
+    const N = 140
+    const total: { t: number; v: number }[] = []
+    for (let i = 0; i <= N; i++) {
+      const t = window0 + ((now - window0) * i) / N
+      let v = 0
+      for (const s of sessions) v += valueAt(s.credit, t)
+      total.push({ t, v: v / 1e9 })
+    }
+    const series: Series[] = [{ color: this.focus ? sessions[0]?.color ?? '#00f0ff' : '#00f0ff', pts: total, width: 1.8, fill: true }]
+    if (!this.focus && sessions.length > 1)
+      for (const s of sessions) series.push({ color: s.color, pts: s.credit.map((p) => ({ t: p.t, v: p.v / 1e9 })), width: 0.8 })
+    // La projection ne dépasse pas 50 % de largeur supplémentaire
+    const maxUntil = now + (now - window0) * 0.5
+    const proj = until > now ? { until: Math.min(until, maxUntil), value: (nano + projectedExtra * Math.min(1, (maxUntil - now) / (until - now))) / 1e9 } : null
+    drawCredits($('c-credits') as HTMLCanvasElement, series, window0, now, proj)
+  }
+
+  private renderTokens(sessions: SessionState[], now: number) {
+    const t1 = Math.floor(now / BUCKET_MS) * BUCKET_MS
+    const t0 = t1 - WINDOW_MS
+    const map = new Map<number, number[]>()
+    for (let t = t0; t <= t1; t += BUCKET_MS) map.set(t, [0, 0, 0, 0])
+    for (const s of sessions)
+      for (const b of s.buckets) {
+        const v = map.get(b.t)
+        if (!v) continue
+        const k = 60_000 / BUCKET_MS
+        v[0] += b.cache * k
+        v[1] += b.input * k
+        v[2] += b.output * k
+        v[3] += b.reasoning * k
+      }
+    const data = [...map.entries()].map(([t, values]) => ({ t, values }))
+    drawStacked($('c-tokens') as HTMLCanvasElement, data, ['#1d5f7a', '#3cc8ff', '#ff2bd6', '#ffb300'], t0, t1)
+    const tin = sessions.reduce((a, s) => a + s.tokens.input, 0)
+    const tout = sessions.reduce((a, s) => a + s.tokens.output, 0)
+    const tcache = sessions.reduce((a, s) => a + s.tokens.cacheRead, 0)
+    $('tok-in').textContent = fmt(tin)
+    $('tok-out').textContent = fmt(tout)
+    $('tok-cache').textContent = tin ? Math.round((tcache / tin) * 100) + '%' : '0%'
+  }
+
+  private renderContext(sessions: SessionState[]) {
+    const rows = sessions.filter((s) => s.contextMax > 0).slice(0, 6)
+    const rings = rows.map((s) => ({ ratio: s.contextUsed / s.contextMax, color: s.color }))
+    const main = rows.length === 1 ? rings[0].ratio : rings.length ? Math.max(...rings.map((r) => r.ratio)) : 0
+    drawRings($('c-context') as HTMLCanvasElement, rings, `${Math.round(main * 100)}%`, rows.length > 1 ? 'MAX' : 'UTILISÉ')
+    $('ctx-list').innerHTML = rows.length
+      ? rows
+          .map((s) => {
+            const r = s.contextUsed / s.contextMax
+            return `<div class="row ${r > 0.8 ? 'warn' : ''}" style="--c:${s.color}"><span>${esc(s.name)}</span><b>${fmt(s.contextUsed)} / ${fmt(s.contextMax, 0)}</b></div>`
+          })
+          .join('')
+      : '<div class="row"><span>en attente de données…</span></div>'
+  }
+
+  private renderModels(sessions: SessionState[]) {
+    const agg = new Map<string, { nano: number; calls: number }>()
+    for (const s of sessions)
+      for (const [m, v] of s.models) {
+        const a = agg.get(m) ?? { nano: 0, calls: 0 }
+        a.nano += v.nano
+        a.calls += v.calls
+        agg.set(m, a)
+      }
+    const list = [...agg.entries()].sort((a, b) => b[1].nano - a[1].nano || b[1].calls - a[1].calls)
+    const useNano = list.some(([, v]) => v.nano > 0)
+    const colors = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c']
+    const slices = list.map(([, v], i) => ({ value: useNano ? v.nano : v.calls, color: colors[i % colors.length] }))
+    drawDonut($('c-models') as HTMLCanvasElement, slices, String(list.length), (performance.now() - this.start) / 1000)
+    const total = slices.reduce((a, s) => a + s.value, 0) || 1
+    $('models-list').innerHTML = list
+      .slice(0, 6)
+      .map(([m, v], i) => `<div class="row" style="--c:${colors[i % colors.length]}"><span>${esc(m)}</span><b>${Math.round(((useNano ? v.nano : v.calls) / total) * 100)}% · ${v.calls}</b></div>`)
+      .join('')
+  }
+
+  private renderTools(sessions: SessionState[]) {
+    const agg = new Map<string, { category: string; group: string; count: number; fails: number }>()
+    for (const s of sessions)
+      for (const t of s.tools.values()) {
+        const a = agg.get(t.key) ?? { category: t.category, group: t.group, count: 0, fails: 0 }
+        a.count += t.count
+        a.fails += t.fails
+        agg.set(t.key, a)
+      }
+    const list = [...agg.values()].sort((a, b) => b.count - a.count).slice(0, 11)
+    const max = Math.max(1, ...list.map((t) => t.count))
+    $('tools-list').innerHTML = list
+      .map((t) => {
+        const c = CAT_COLOR[t.category as keyof typeof CAT_COLOR]
+        const label = t.category === 'mcp' ? `${t.group} (mcp)` : t.category === 'skill' ? `${t.group} (skill)` : t.group
+        return `<div class="bar-row" style="--c:${c}"><span class="ic">${ICON[t.category] ?? '·'}</span>
+          <div class="bt"><i style="width:${(t.count / max) * 100}%"></i><span>${esc(label)}${t.fails ? ` <em class="fail">✕${t.fails}</em>` : ''}</span></div>
+          <span class="n">${t.count}</span></div>`
+      })
+      .join('')
+  }
+
+  private renderOps(sessions: SessionState[]) {
+    const sum = (f: (s: SessionState) => number) => sessions.reduce((a, s) => a + f(s), 0)
+    const count = (cat: string) => sum((s) => [...s.tools.values()].filter((t) => t.category === cat).length)
+    $('op-calls').textContent = fmt(sum((s) => s.calls), 1)
+    $('op-cmd').textContent = String(sum((s) => s.commands))
+    $('op-files').textContent = String(sum((s) => s.fileCount()))
+    $('op-lines').innerHTML = `<span class="add">+${fmt(sum((s) => s.linesAdded), 1)}</span> <span class="del">-${fmt(sum((s) => s.linesRemoved), 1)}</span>`
+    $('op-mcp').textContent = String(count('mcp'))
+    $('op-skills').textContent = String(count('skill'))
+    $('op-agents').textContent = String(sum((s) => s.agents.size))
+    $('op-turns').textContent = fmt(sum((s) => s.turns), 1)
+  }
+
+  private renderProgress(all: SessionState[], focused: SessionState | null, now: number) {
+    const el = $('progress')
+    if (focused) {
+      $('prog-scope').textContent = `${focused.name.toUpperCase()} · PLAN`
+      const p: ProgressInfo | null = focused.progress
+      const pct = Math.round((p?.ratio ?? 0) * 100)
+      const cost = this.projectedCost(focused, p)
+      const curIdx = p ? p.items.findIndex((i) => !i.done) : -1
+      el.innerHTML = `<div class="plan" style="--c:${focused.color}">
+        <div class="plan-head">
+          <div class="pct">${pct}%</div>
+          <div class="meta">
+            ÉTAT <b>${p ? (p.state === 'done' ? 'TERMINÉ' : p.state === 'waiting' ? 'EN ATTENTE' : 'EN COURS') : '—'}</b><br/>
+            PHASE <b>${esc(p?.phase ?? '—')}</b><br/>
+            ÉTAPES <b>${p ? `${p.done}/${p.total}` : '—'}</b>${p?.rough ? ' <i>(estimé grossier)</i>' : ''}<br/>
+            ETA <b>${fmtDur(p?.etaMs ?? null)}</b> · FIN <b>${p?.etaMs != null ? hms(now + p.etaMs, false) : '—'}</b><br/>
+            COÛT PROJETÉ <b>${cost}</b>
+          </div>
+        </div>
+        <div class="plan-items">${(p?.items ?? [])
+          .map((it, i) => `<div class="${it.done ? 'done' : i === curIdx ? 'cur' : 'todo'}">${esc(it.text)}</div>`)
+          .join('') || '<div class="todo">Aucun plan.md détecté — estimation par phases</div>'}</div>
+      </div>`
+      return
+    }
+    $('prog-scope').textContent = 'PROGRESSION · ETA · COÛT PROJETÉ'
+    el.innerHTML = all.length
+      ? all
+          .map((s) => {
+            const p = s.progress
+            const pct = Math.round((p?.ratio ?? 0) * 100)
+            return `<div class="prow ${p?.state === 'done' ? 'done' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
+              <span class="pn">${esc(s.name)}</span>
+              <div class="pb"><i style="width:${pct}%"></i>${p?.state === 'working' ? '<span class="scan"></span>' : ''}</div>
+              <span class="pp">${pct}%</span>
+              <span class="pe">ETA <b>${p?.state === 'done' ? 'OK' : p?.state === 'waiting' ? 'ATTENTE' : fmtDur(p?.etaMs ?? null)}</b></span>
+              <span class="pc">≈<b>${this.projectedCost(s, p)}</b></span>
+            </div>`
+          })
+          .join('')
+      : '<div class="prow"><span class="pn">AUCUNE SESSION</span></div>'
+  }
+
+  private projectedCost(s: SessionState, p: ProgressInfo | null): string {
+    if (!p) return '—'
+    if (p.state === 'done' || p.ratio >= 1) return s.credits.toFixed(1)
+    if (p.ratio > 0.02) return (s.credits / p.ratio).toFixed(1)
+    return '—'
+  }
+}
+

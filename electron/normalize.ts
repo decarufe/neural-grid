@@ -1,0 +1,122 @@
+import type { NeuralEvent } from '../shared/types'
+import { classifyTool } from './classify'
+
+type Raw = { type?: string; data?: any; timestamp?: string; agentId?: string }
+
+function num(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0
+}
+
+export function projectName(cwd: string): string {
+  const parts = cwd.replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts[parts.length - 1] || cwd || 'session'
+}
+
+export interface NormalizeContext {
+  sessionId: string
+  mcpServers: string[]
+  /** toolCallId → infos du start, pour enrichir l'événement de fin */
+  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[] }>
+}
+
+export function createContext(sessionId: string, mcpServers: string[]): NormalizeContext {
+  return { sessionId, mcpServers, pending: new Map() }
+}
+
+/**
+ * Convertit un événement brut d'events.jsonl en NeuralEvent.
+ * Seules des métadonnées sont conservées : jamais de contenu de message ni de résultat d'outil.
+ */
+export function normalize(raw: Raw, ctx: NormalizeContext): NeuralEvent | null {
+  if (!raw || typeof raw.type !== 'string') return null
+  const d = raw.data ?? {}
+  const ts = raw.timestamp ? Date.parse(raw.timestamp) || Date.now() : Date.now()
+  const sessionId = ctx.sessionId
+  const agentId = typeof raw.agentId === 'string' ? raw.agentId : undefined
+
+  switch (raw.type) {
+    case 'session.start':
+    case 'session.resume': {
+      const cwd = String(d.context?.cwd ?? d.cwd ?? '')
+      return { kind: 'session', sessionId, ts, cwd, project: projectName(cwd), version: String(d.copilotVersion ?? '') }
+    }
+    case 'session.model_change':
+      if (!d.newModel) return null
+      return { kind: 'model', sessionId, ts, model: String(d.newModel), effort: d.reasoningEffort ? String(d.reasoningEffort) : undefined }
+    case 'user.message':
+      return { kind: 'user', sessionId, ts }
+    case 'assistant.turn_start':
+      return { kind: 'turn', sessionId, ts, phase: 'start', agentId }
+    case 'assistant.turn_end':
+      return { kind: 'turn', sessionId, ts, phase: 'end', agentId }
+    case 'session.usage_record': {
+      const u = d.usage ?? {}
+      return {
+        kind: 'usage',
+        sessionId,
+        ts,
+        model: String(u.model ?? u.responseModel ?? 'unknown'),
+        input: num(u.inputTokens),
+        output: num(u.outputTokens),
+        cacheRead: num(u.cacheReadTokens),
+        cacheWrite: num(u.cacheWriteTokens),
+        reasoning: num(u.reasoningTokens),
+        nanoAiu: num(u.copilotUsage?.totalNanoAiu),
+        premium: num(u.cost),
+        durationMs: num(u.duration),
+        maxPrompt: num(u.maxPromptTokens),
+        agentId
+      }
+    }
+    case 'session.usage_checkpoint': {
+      const snap = d.accountingSnapshot ?? {}
+      const cc = snap.codeChanges ?? {}
+      return {
+        kind: 'checkpoint',
+        sessionId,
+        ts,
+        totalNanoAiu: num(d.totalNanoAiu ?? snap.totalNanoAiu),
+        premiumRequests: num(d.totalPremiumRequests ?? snap.totalPremiumRequestCost),
+        linesAdded: num(cc.linesAdded),
+        linesRemoved: num(cc.linesRemoved),
+        filesModified: num(cc.filesModifiedCount)
+      }
+    }
+    case 'tool.execution_start': {
+      const c = classifyTool(String(d.toolName ?? ''), d.arguments, ctx.mcpServers)
+      const callId = String(d.toolCallId ?? '')
+      const info = { tool: String(d.toolName ?? ''), ...c }
+      if (callId) ctx.pending.set(callId, info)
+      return { kind: 'tool', sessionId, ts, phase: 'start', callId, agentId, ...info }
+    }
+    case 'tool.execution_complete': {
+      const callId = String(d.toolCallId ?? '')
+      const info = ctx.pending.get(callId)
+      if (!info) return null
+      ctx.pending.delete(callId)
+      return { kind: 'tool', sessionId, ts, phase: 'end', callId, agentId, success: d.success !== false, ...info }
+    }
+    case 'subagent.started':
+      return {
+        kind: 'subagent',
+        sessionId,
+        ts,
+        phase: 'start',
+        agentId: String(raw.agentId ?? d.toolCallId ?? ''),
+        name: String(d.agentDisplayName ?? d.agentName ?? 'agent'),
+        model: d.model ? String(d.model) : undefined
+      }
+    case 'subagent.completed':
+    case 'subagent.failed':
+      return {
+        kind: 'subagent',
+        sessionId,
+        ts,
+        phase: 'end',
+        agentId: String(raw.agentId ?? d.toolCallId ?? ''),
+        name: String(d.agentDisplayName ?? d.agentName ?? 'agent')
+      }
+    default:
+      return null
+  }
+}
