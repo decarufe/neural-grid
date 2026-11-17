@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, globalShortcut } from 'electron'
 import { join } from 'node:path'
 import type { AppConfig, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import { vscodeUserDirs } from './vscodeChat'
 import { SessionManager, type WatcherSink } from './watcher'
 import { DemoEngine } from './demo'
 import { SysMonitor } from './sysmon'
@@ -47,7 +48,7 @@ function flush() {
   for (let i = 0; i < batch.length; i += 500) send('neural:events', batch.slice(i, i + 500))
 }
 
-const live = new SessionManager(makeSink('live'))
+const live = new SessionManager(makeSink('live'), undefined, undefined, vscodeUserDirs())
 const demo = new DemoEngine(makeSink('demo'))
 
 function setCurrent(mode: 'live' | 'demo') {

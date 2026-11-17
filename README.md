@@ -64,6 +64,8 @@ Le bouton ⟳ (ou `R`) ouvre la liste de **toutes les sessions présentes sur le
 
 Les journaux `~/.copilot/session-state/<id>/events.jsonl` (lus en continu, en ajout seulement), `plan.md`, `workspace.yaml` et `~/.copilot/mcp-config.json`. `COPILOT_HOME` permet de pointer ailleurs.
 
+Les sessions **Copilot Chat de VS Code** (stable et Insiders) sont aussi suivies : `<User>/workspaceStorage/<hash>/chatSessions/*.jsonl` (dossier de travail lu dans `workspace.json`) et `<User>/globalStorage/emptyWindowChatSessions/*.jsonl`. Leur identifiant est préfixé `vsc:`. Le plan et l'estimation autopilot ne s'y appliquent pas. Ce format est interne à VS Code ; les lignes non reconnues sont ignorées. `NEURAL_VSCODE_CHAT=0` désactive cette source.
+
 Les attentes de réponse viennent des événements `permission.requested` / `permission.completed` et des appels d'outil `ask_user`.
 
 Les temps de compilation et de tests sont déduits de la durée des appels d'outils shell (`pnpm test`, `dotnet build`, `playwright test`…) : seule la famille détectée est conservée, jamais la commande. L'utilisation CPU et mémoire est mesurée localement une fois par seconde (`os.cpus()`, `os.totalmem()`).

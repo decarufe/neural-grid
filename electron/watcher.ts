@@ -6,6 +6,7 @@ import { LineTailer } from './tail'
 import { createContext, normalize, projectName, type NormalizeContext } from './normalize'
 import { ProgressEstimator } from './progress'
 import { buildEstimate, MissionTracker, parseObjective } from './mission'
+import { listVsChatFiles, readVsTitle, readVsWorkspace, VsChatParser } from './vscodeChat'
 import { buildPrompt, createCopilotRunner, ESTIMATE_MIN_AGE_MS, ModelEstimator, resolveCopilot } from './estimator'
 
 export const DORMANT_MS = 10 * 60_000
@@ -87,6 +88,10 @@ export function copilotHome(): string {
 interface Tracked {
   info: SessionInfo
   dir: string
+  /** journal lu (events.jsonl, ou journal de chat VS Code) */
+  file: string
+  /** présent pour une session Copilot Chat de VS Code */
+  vsc?: VsChatParser
   tailer: LineTailer
   ctx: NormalizeContext
   progress: ProgressEstimator
@@ -110,6 +115,15 @@ function defaultEstimator(home: string): ModelEstimator {
   return new ModelEstimator({ enabled: cmd != null, run: cmd ? createCopilotRunner(cmd, home) : async () => '' })
 }
 
+/** Session trouvée sur le disque : Copilot CLI (`session-state/<id>`) ou Copilot Chat de VS Code. */
+interface Found extends SessionCandidate {
+  size: number
+  dir: string
+  file: string
+  wsDir?: string
+  vsc: boolean
+}
+
 /** Surveille toutes les sessions Copilot CLI actives et diffuse leurs événements normalisés. */
 export class SessionManager {
   private tracked = new Map<string, Tracked>()
@@ -125,7 +139,13 @@ export class SessionManager {
   private pinned = new Set<string>()
   private hidden = new Set<string>()
 
-  constructor(private sink: WatcherSink, home = copilotHome(), estimator?: ModelEstimator) {
+  /** `vscodeDirs` : dossiers `User` de VS Code dont on lit aussi les sessions Copilot Chat (voir vscodeUserDirs). */
+  constructor(
+    private sink: WatcherSink,
+    home = copilotHome(),
+    estimator?: ModelEstimator,
+    private vscodeDirs: string[] = []
+  ) {
     this.estimator = estimator ?? defaultEstimator(home)
     this.root = join(home, 'session-state')
     this.loadMcp(home)
@@ -171,31 +191,14 @@ export class SessionManager {
 
   /** Sessions présentes sur le disque (les plus récentes d'abord), avec titre et état de suivi. */
   async listAvailable(limit = 300): Promise<AvailableSession[]> {
-    let names: string[]
-    try {
-      names = (await fs.readdir(this.root, { withFileTypes: true }))
-        .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !this.estimator.ignored.has(d.name))
-        .map((d) => d.name)
-    } catch {
-      return []
-    }
-    const found = (
-      await Promise.all(
-        names.map(async (id) => {
-          try {
-            const st = await fs.stat(join(this.root, id, 'events.jsonl'))
-            return { id, mtime: st.mtimeMs, size: st.size }
-          } catch {
-            return null
-          }
-        })
-      )
-    ).filter((c): c is { id: string; mtime: number; size: number } => c !== null)
+    const found = await this.findAll()
     const states = sessionStates(found, Date.now(), this.keep, this.dropMs, this.selection())
     const top = found.sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id)).slice(0, limit)
     return Promise.all(
       top.map(async (c) => {
-        const meta = await readMeta(join(this.root, c.id))
+        const meta = c.vsc
+          ? { cwd: await readVsWorkspace(c.wsDir), title: await readVsTitle(c.file) }
+          : await readMeta(c.dir)
         const state = states.get(c.id) ?? 'off'
         return {
           id: c.id,
@@ -208,6 +211,36 @@ export class SessionManager {
         }
       })
     )
+  }
+
+  /** Toutes les sessions présentes sur le disque (CLI et VS Code). */
+  private async findAll(): Promise<Found[]> {
+    let names: string[] = []
+    try {
+      names = (await fs.readdir(this.root, { withFileTypes: true }))
+        // Les sessions créées par nos propres demandes d'estimation ne sont pas des sessions de l'utilisateur
+        .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !this.estimator.ignored.has(d.name))
+        .map((d) => d.name)
+    } catch {
+      /* pas de session CLI */
+    }
+    const cli = await Promise.all(
+      names.map(async (id): Promise<Found | null> => {
+        const dir = join(this.root, id)
+        const file = join(dir, 'events.jsonl')
+        try {
+          const st = await fs.stat(file)
+          return { id, mtime: st.mtimeMs, size: st.size, dir, file, vsc: false }
+        } catch {
+          return null
+        }
+      })
+    )
+    const vsc = this.vscodeDirs.length ? await listVsChatFiles(this.vscodeDirs) : []
+    return [
+      ...cli.filter((c): c is Found => c !== null),
+      ...vsc.map((v) => ({ id: v.id, mtime: v.mtime, size: v.size, dir: v.wsDir ?? '', file: v.file, wsDir: v.wsDir, vsc: true }))
+    ]
   }
 
   start() {
@@ -226,7 +259,8 @@ export class SessionManager {
   resend() {
     this.lastSessionsJson = ''
     for (const t of this.tracked.values()) {
-      t.tailer = new LineTailer(join(t.dir, 'events.jsonl'))
+      t.tailer = new LineTailer(t.file)
+      if (t.vsc) t.vsc = new VsChatParser(t.info.id, t.info.cwd, () => this.mcpServers)
       t.ctx = createContext(t.info.id, this.mcpServers)
       t.progress = new ProgressEstimator(t.info.id)
       t.planMtime = 0
@@ -248,46 +282,33 @@ export class SessionManager {
   }
 
   private async scan() {
-    let dirs: string[] = []
-    try {
-      dirs = (await fs.readdir(this.root, { withFileTypes: true }))
-        // Les sessions créées par nos propres demandes d'estimation ne sont pas des sessions de l'utilisateur
-        .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !this.estimator.ignored.has(d.name))
-        .map((d) => d.name)
-    } catch {
-      return
-    }
+    const all = await this.findAll()
+    const byId = new Map(all.map((f) => [f.id, f]))
+    const found: SessionCandidate[] = all.map(({ id, mtime }) => ({ id, mtime }))
     const now = Date.now()
     const seen = new Set<string>()
-    const found = (
-      await Promise.all(
-        dirs.map(async (id) => {
-          try {
-            return { id, mtime: (await fs.stat(join(this.root, id, 'events.jsonl'))).mtimeMs }
-          } catch {
-            return null
-          }
-        })
-      )
-    ).filter((c): c is SessionCandidate => c !== null)
     const selected = selectSessions(found, now, this.keep, this.dropMs, this.selection())
     await Promise.all(
       selected.map(async ({ id, mtime }) => {
-        const dir = join(this.root, id)
+        const f = byId.get(id)!
+        const dir = f.dir
         let locked = false
-        try {
-          locked = (await fs.readdir(dir)).some((f) => /^inuse\.\d+\.lock$/.test(f))
-        } catch {
-          /* ignore */
-        }
+        if (!f.vsc)
+          try {
+            locked = (await fs.readdir(dir)).some((n) => /^inuse\.\d+\.lock$/.test(n))
+          } catch {
+            /* ignore */
+          }
         seen.add(id)
         let t = this.tracked.get(id)
         if (!t) {
-          const cwd = await readCwd(dir)
+          const cwd = f.vsc ? await readVsWorkspace(f.wsDir) : await readCwd(dir)
           t = {
             dir,
+            file: f.file,
+            vsc: f.vsc ? new VsChatParser(id, cwd, () => this.mcpServers) : undefined,
             info: { id, cwd, project: projectName(cwd), lastActivity: mtime, active: false, dormant: false, demo: false },
-            tailer: new LineTailer(join(dir, 'events.jsonl')),
+            tailer: new LineTailer(f.file),
             ctx: createContext(id, this.mcpServers),
             progress: new ProgressEstimator(id),
             planMtime: 0,
@@ -325,6 +346,14 @@ export class SessionManager {
     for (const t of this.tracked.values()) {
       const lines = await t.tailer.read()
       for (const line of lines) {
+        if (t.vsc) {
+          for (const e of t.vsc.parse(line)) {
+            t.progress.onEvent(e)
+            t.mission.onEvent(e)
+            out.push(e)
+          }
+          continue
+        }
         let raw
         try {
           raw = JSON.parse(line)
@@ -345,6 +374,7 @@ export class SessionManager {
       }
       if (lines.length && t.replayed) t.info.lastActivity = Date.now()
       t.replayed = true
+      if (t.vsc) continue
       await this.checkPlan(t)
       await this.checkObjective(t)
     }
