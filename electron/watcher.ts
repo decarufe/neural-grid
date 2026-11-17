@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import type { AppConfig, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import type { AppConfig, AvailableSession, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { LineTailer } from './tail'
 import { createContext, normalize, projectName, type NormalizeContext } from './normalize'
 import { ProgressEstimator } from './progress'
@@ -20,14 +20,64 @@ export interface SessionCandidate {
   mtime: number
 }
 
+export type SessionState = AvailableSession['state']
+
+/** Choix de l'utilisateur : découverte automatique, sessions épinglées (toujours suivies) et masquées (jamais suivies). */
+export interface SelectionOptions {
+  autoDiscover?: boolean
+  pinned?: ReadonlySet<string>
+  hidden?: ReadonlySet<string>
+}
+
+/**
+ * État de suivi de chaque session. Masquée : jamais suivie. Épinglée : toujours suivie. Sinon, si la découverte
+ * automatique est active : suivie quand elle a été modifiée depuis moins de `dropMs`, ou si elle fait partie des
+ * `keep` plus récentes (les sessions masquées ne comptent pas dans ce quota).
+ */
+export function sessionStates(
+  candidates: SessionCandidate[],
+  now: number,
+  keep = KEEP_RECENT,
+  dropMs = DROP_MS,
+  opts: SelectionOptions = {}
+): Map<string, SessionState> {
+  const hidden = opts.hidden ?? new Set<string>()
+  const pinned = opts.pinned ?? new Set<string>()
+  const auto = new Set<string>()
+  if (opts.autoDiscover !== false) {
+    const byRecency = candidates.filter((c) => !hidden.has(c.id)).sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
+    byRecency.forEach((c, i) => {
+      if (i < keep || now - c.mtime <= dropMs) auto.add(c.id)
+    })
+  }
+  const out = new Map<string, SessionState>()
+  for (const c of candidates) out.set(c.id, hidden.has(c.id) ? 'hidden' : pinned.has(c.id) ? 'pinned' : auto.has(c.id) ? 'auto' : 'off')
+  return out
+}
+
 /**
  * Sessions à suivre : toutes celles modifiées depuis moins de DROP_MS, plus les `keep` plus récentes
- * quel que soit leur âge (elles apparaissent alors « dormantes »).
+ * quel que soit leur âge (elles apparaissent alors « dormantes »), plus les sessions épinglées, moins les masquées.
  */
-export function selectSessions(candidates: SessionCandidate[], now: number, keep = KEEP_RECENT, dropMs = DROP_MS): SessionCandidate[] {
-  const byRecency = [...candidates].sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
-  return byRecency.filter((c, i) => i < keep || now - c.mtime <= dropMs)
+export function selectSessions(
+  candidates: SessionCandidate[],
+  now: number,
+  keep = KEEP_RECENT,
+  dropMs = DROP_MS,
+  opts: SelectionOptions = {}
+): SessionCandidate[] {
+  const states = sessionStates(candidates, now, keep, dropMs, opts)
+  return [...candidates]
+    .sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
+    .filter((c) => {
+      const s = states.get(c.id)
+      return s === 'pinned' || s === 'auto'
+    })
 }
+
+const MAX_CHOICES = 500
+const idList = (v: unknown): Set<string> =>
+  new Set((Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 128).slice(0, MAX_CHOICES))
 const SCAN_MS = 2000
 
 export function copilotHome(): string {
@@ -71,6 +121,9 @@ export class SessionManager {
   private estimator: ModelEstimator
   private keep = KEEP_RECENT
   private dropMs = DROP_MS
+  private autoDiscover = true
+  private pinned = new Set<string>()
+  private hidden = new Set<string>()
 
   constructor(private sink: WatcherSink, home = copilotHome(), estimator?: ModelEstimator) {
     this.estimator = estimator ?? defaultEstimator(home)
@@ -93,7 +146,68 @@ export class SessionManager {
     this.keep = Math.max(0, Math.min(50, Math.round(c.keepRecent)))
     this.dropMs = Math.max(1, Math.min(24 * 60, Math.round(c.activeWindowMin))) * 60_000
     this.estimator.setUserEnabled(c.aiEstimate)
+    this.autoDiscover = c.autoDiscover !== false
+    this.hidden = idList(c.hidden)
+    this.pinned = idList(c.pinned)
+    for (const id of this.hidden) this.pinned.delete(id) // une session masquée ne peut pas être épinglée
     void this.scan()
+  }
+
+  private selection(): SelectionOptions {
+    return { autoDiscover: this.autoDiscover, pinned: this.pinned, hidden: this.hidden }
+  }
+
+  /**
+   * Relit le contenu disponible : nouvelles sessions, plans et objectifs modifiés. Les sessions déjà suivies ne sont pas
+   * rejouées (leurs événements ne sont lus qu'une fois) ; la liste suivie est recalculée d'après les choix courants.
+   */
+  async refresh(): Promise<void> {
+    for (const t of this.tracked.values()) {
+      t.planMtime = 0
+      t.objectiveMtime = 0
+    }
+    await this.scan()
+  }
+
+  /** Sessions présentes sur le disque (les plus récentes d'abord), avec titre et état de suivi. */
+  async listAvailable(limit = 300): Promise<AvailableSession[]> {
+    let names: string[]
+    try {
+      names = (await fs.readdir(this.root, { withFileTypes: true }))
+        .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !this.estimator.ignored.has(d.name))
+        .map((d) => d.name)
+    } catch {
+      return []
+    }
+    const found = (
+      await Promise.all(
+        names.map(async (id) => {
+          try {
+            const st = await fs.stat(join(this.root, id, 'events.jsonl'))
+            return { id, mtime: st.mtimeMs, size: st.size }
+          } catch {
+            return null
+          }
+        })
+      )
+    ).filter((c): c is { id: string; mtime: number; size: number } => c !== null)
+    const states = sessionStates(found, Date.now(), this.keep, this.dropMs, this.selection())
+    const top = found.sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id)).slice(0, limit)
+    return Promise.all(
+      top.map(async (c) => {
+        const meta = await readMeta(join(this.root, c.id))
+        const state = states.get(c.id) ?? 'off'
+        return {
+          id: c.id,
+          project: projectName(meta.cwd) || c.id.slice(0, 8),
+          title: meta.title,
+          lastActivity: c.mtime,
+          size: c.size,
+          state,
+          tracked: state === 'pinned' || state === 'auto'
+        }
+      })
+    )
   }
 
   start() {
@@ -156,7 +270,7 @@ export class SessionManager {
         })
       )
     ).filter((c): c is SessionCandidate => c !== null)
-    const selected = selectSessions(found, now, this.keep, this.dropMs)
+    const selected = selectSessions(found, now, this.keep, this.dropMs, this.selection())
     await Promise.all(
       selected.map(async ({ id, mtime }) => {
         const dir = join(this.root, id)
@@ -320,13 +434,18 @@ export class SessionManager {
   }
 }
 
-async function readCwd(dir: string): Promise<string> {
+/** Dossier de travail et titre d'une session, lus dans workspace.yaml (affichage local uniquement). */
+async function readMeta(dir: string): Promise<{ cwd: string; title: string }> {
   try {
     const y = await fs.readFile(join(dir, 'workspace.yaml'), 'utf8')
-    const m = /^\s*(?:cwd|git_root|gitRoot|workspace|path):\s*["']?(.+?)["']?\s*$/m.exec(y)
-    if (m) return m[1]
+    const cwd = /^\s*(?:cwd|git_root|gitRoot|workspace|path):\s*["']?(.+?)["']?\s*$/m.exec(y)?.[1] ?? ''
+    const title = /^name:\s*["']?(.+?)["']?\s*$/m.exec(y)?.[1] ?? ''
+    return { cwd, title: title.length > 90 ? title.slice(0, 89) + '…' : title }
   } catch {
-    /* ignore */
+    return { cwd: '', title: '' }
   }
-  return ''
+}
+
+async function readCwd(dir: string): Promise<string> {
+  return (await readMeta(dir)).cwd
 }

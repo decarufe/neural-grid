@@ -30,6 +30,7 @@ Les **5 sessions les plus récentes** restent visibles même inactives depuis lo
 | `D` | basculer démo / live |
 | `S` | ouvrir les réglages (bouton ⚙) |
 | `M` | couper / rétablir le son (bouton ♪) |
+| `R` | actualiser et choisir les sessions suivies (bouton ⟳) |
 | `Entrée` / `Espace` / `Échap` | acquitter l'alerte rouge quand elle est affichée |
 | `+` / `-` | vitesse de la simulation |
 | `F11` | plein écran |
@@ -48,6 +49,16 @@ Les **5 sessions les plus récentes** restent visibles même inactives depuis lo
 | INFO | tâche terminée, objectif atteint, nouvelle session | montée, carillon, clic très discret |
 
 **Réglages (⚙ ou `S`).** Volume global et mode muet ; pour chaque événement : activé, son (12 au choix), volume et bouton d'écoute ; options de l'alerte rouge (délai, répétition, clignotement de la fenêtre, notifications) avec boutons de test ; panneaux affichés et contenu (statistiques d'Operations, lignes des tableaux, colonnes de Task Vector…) ; types de nœuds affichés et portée des étiquettes ; historique de sessions ; couleurs (accents, catégories d'outils, sessions), halo et rotation. Tout est enregistré automatiquement dans le profil de l'application ; « Réinitialiser » rétablit les valeurs par défaut.
+
+## Choisir les sessions suivies
+
+Le bouton ⟳ (ou `R`) ouvre la liste de **toutes les sessions présentes sur le disque** (les 300 plus récentes), avec projet, titre, ancienneté, taille et état de suivi : `AUTO` (suivie automatiquement), `ÉPINGLÉE`, `MASQUÉE` ou non suivie. Une case à cocher suit ou masque chaque session ; boutons pour suivre ou masquer toutes les sessions filtrées, et pour réinitialiser le choix. **Actualiser** relit le contenu disponible (nouvelles sessions, plans, objectifs) ; la liste se met aussi à jour seule tant qu'elle est ouverte.
+
+- Une session **épinglée** est toujours suivie, même ancienne ; une session **masquée** ne l'est jamais et ne compte pas dans le quota des sessions récentes.
+- Désactivez le **suivi automatique** pour ne suivre que les sessions épinglées.
+- Le titre et le dossier de travail viennent de `workspace.yaml` et ne servent qu'à l'affichage local.
+
+**Nouvelle session.** Quand une session démarre, l'application affiche une notification « Nouvelle session · nom » (cliquable : elle amène sur la session), joue un son discret et, si la fenêtre n'a pas le focus, envoie une notification du bureau (réglable, comme celle des alertes critiques).
 
 ## Source des données
 

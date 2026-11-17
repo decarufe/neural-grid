@@ -86,9 +86,18 @@ export class AlertsUi implements Pick<AlertSink, 'toast'> {
     })
   }
 
-  toast(text: string, severity: Severity) {
+  toast(text: string, severity: Severity, sessionId?: string) {
     const el = document.createElement('div')
     el.className = 'toast'
+    if (sessionId) {
+      // Un clic sur la notification amène sur la session concernée
+      el.classList.add('click')
+      el.title = 'Voir la session'
+      el.addEventListener('click', () => {
+        this.onFocus?.(sessionId)
+        el.remove()
+      })
+    }
     el.style.setProperty('--c', SEVERITY_COLOR[severity])
     el.textContent = text
     this.toasts.append(el)

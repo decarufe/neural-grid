@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, globalShortcut } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, globalShortcut } from 'electron'
 import { join } from 'node:path'
 import type { AppConfig, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { SessionManager, type WatcherSink } from './watcher'
@@ -184,7 +184,30 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
     })
     ipcMain.on('neural:demo-speed', (_e, s: number) => demo.setSpeed(Number(s) || 1))
     ipcMain.on('neural:config', (_e, c: AppConfig) => {
-      if (c && typeof c === 'object') live.setConfig({ keepRecent: Number(c.keepRecent) || 0, activeWindowMin: Number(c.activeWindowMin) || 30, aiEstimate: c.aiEstimate !== false })
+      if (c && typeof c === 'object')
+        live.setConfig({
+          keepRecent: Number(c.keepRecent) || 0,
+          activeWindowMin: Number(c.activeWindowMin) || 30,
+          aiEstimate: c.aiEstimate !== false,
+          autoDiscover: c.autoDiscover !== false,
+          pinned: Array.isArray(c.pinned) ? c.pinned : [],
+          hidden: Array.isArray(c.hidden) ? c.hidden : []
+        })
+    })
+    ipcMain.handle('neural:list-sessions', () => live.listAvailable())
+    ipcMain.handle('neural:refresh-sessions', async () => {
+      await live.refresh()
+      return live.listAvailable()
+    })
+    // Notification du bureau (nouvelle session, alerte critique) : seulement si la fenêtre n'a pas le focus
+    ipcMain.on('neural:notify', (_e, n: { title?: unknown; body?: unknown }) => {
+      if (!win || win.isDestroyed() || win.isFocused() || !Notification.isSupported()) return
+      const note = new Notification({ title: String(n?.title ?? 'NeuralGrid').slice(0, 80), body: String(n?.body ?? '').slice(0, 200) })
+      note.on('click', () => {
+        win?.show()
+        win?.focus()
+      })
+      note.show()
     })
     // Alerte non acquittée : la fenêtre clignote dans la barre des tâches tant qu'elle n'a pas le focus
     ipcMain.on('neural:attention', (_e, on: boolean) => {

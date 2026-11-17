@@ -47,7 +47,7 @@ describe('réglages', () => {
     expect(s.panels.log).toBe(false)
     expect(s.content.toolsRows).toBe(20)
     expect(s.content.ops.calls).toBe(false)
-    expect(s.sessions).toEqual({ keepRecent: 0, activeWindowMin: 240 })
+    expect(s.sessions).toMatchObject({ keepRecent: 0, activeWindowMin: 240, autoDiscover: true, pinned: [], hidden: [] })
     expect(s.ai.estimate).toBe(false)
     expect(sanitizeSettings(null)).toEqual(defaultSettings())
     expect(sanitizeSettings('texte')).toEqual(defaultSettings())

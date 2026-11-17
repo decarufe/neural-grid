@@ -40,11 +40,15 @@ alerts = new AlertManager(store, settings, audio, {
     hud.waiting = waiting
     graph.setAlerts(waiting)
   },
-  toast: (text, severity) => alertsUi.toast(text, severity),
+  toast: (text, severity, sessionId) => alertsUi.toast(text, severity, sessionId),
+  // Notification du bureau seulement si la fenêtre n'a pas le focus (le processus principal revérifie)
+  notify: (title, body) => {
+    if (!document.hasFocus()) api?.notify(title, body)
+  },
   attention: (on) => api?.attention(on)
 })
 alertsUi.onFocus = (id) => graph.setFocus(id)
-const settingsPanel = new SettingsPanel(document.getElementById('settings')!, settings, audio, () => alerts)
+const settingsPanel = new SettingsPanel(document.getElementById('settings')!, settings, audio, () => alerts, api)
 setInterval(() => alerts.tick(), 500)
 
 const muteBtn = document.getElementById('btn-mute')!
@@ -53,7 +57,14 @@ let configTimer: ReturnType<typeof setTimeout> | undefined
 /** Envoie au processus principal les réglages qui le concernent (historique de sessions, estimation par le modèle). */
 function pushConfig() {
   const s = settings.value
-  const cfg = { keepRecent: s.sessions.keepRecent, activeWindowMin: s.sessions.activeWindowMin, aiEstimate: s.ai.estimate }
+  const cfg = {
+    keepRecent: s.sessions.keepRecent,
+    activeWindowMin: s.sessions.activeWindowMin,
+    aiEstimate: s.ai.estimate,
+    autoDiscover: s.sessions.autoDiscover,
+    pinned: s.sessions.pinned,
+    hidden: s.sessions.hidden
+  }
   const json = JSON.stringify(cfg)
   if (json === lastConfig) return
   lastConfig = json
@@ -72,6 +83,7 @@ function applyAll(s: Settings) {
 settings.onChange(applyAll)
 muteBtn.addEventListener('click', () => settings.update((s) => (s.muted = !s.muted)))
 document.getElementById('btn-settings')!.addEventListener('click', () => settingsPanel.toggle())
+document.getElementById('btn-sessions')!.addEventListener('click', () => settingsPanel.open('sessions'))
 
 const modeEl = document.getElementById('mode')!
 const speedEl = document.getElementById('speed')!
@@ -175,11 +187,16 @@ window.addEventListener('keydown', (e) => {
   }
   if (settingsPanel.isOpen) {
     if (e.key === 'Escape') settingsPanel.close()
-    if (typing || e.key.length > 1 || !/^[sm]$/i.test(e.key)) return
+    if (typing || e.key.length > 1 || !/^[smr]$/i.test(e.key)) return
   }
   if (!typing && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault()
     settingsPanel.toggle()
+    return
+  }
+  if (!typing && e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault()
+    settingsPanel.open('sessions')
     return
   }
   if (!typing && e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey) {

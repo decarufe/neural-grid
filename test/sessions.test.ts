@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AppConfig, SessionInfo } from '../shared/types'
+import { DROP_MS, selectSessions, SessionManager, sessionStates, type WatcherSink } from '../electron/watcher'
+import { ModelEstimator } from '../electron/estimator'
+import { sanitizeSettings } from '../src/settings'
+import { AlertManager } from '../src/alerts'
+import { Store } from '../src/state'
+import { SettingsStore } from '../src/settings'
+
+const NOW = 10_000_000_000
+const H = 3_600_000
+const cand = (id: string, ageMs: number) => ({ id, mtime: NOW - ageMs })
+
+describe('choix des sessions à suivre', () => {
+  const list = [cand('a', 1 * H), cand('b', 2 * H), cand('c', 3 * H), cand('d', 4 * H), cand('e', 5 * H)]
+
+  it('états : auto (quota), épinglée, masquée, non suivie', () => {
+    const st = sessionStates(list, NOW, 2, 10 * 60_000, { pinned: new Set(['d']), hidden: new Set(['a']) })
+    expect([...st]).toEqual([
+      ['a', 'hidden'],
+      ['b', 'auto'], // masquer « a » libère une place dans le quota : b et c sont les 2 plus récentes
+      ['c', 'auto'],
+      ['d', 'pinned'],
+      ['e', 'off']
+    ])
+  })
+  it('sans découverte automatique : seules les sessions épinglées sont suivies', () => {
+    const out = selectSessions(list, NOW, 5, DROP_MS, { autoDiscover: false, pinned: new Set(['c', 'e']) })
+    expect(out.map((c) => c.id)).toEqual(['c', 'e'])
+    expect(selectSessions(list, NOW, 5, DROP_MS, { autoDiscover: false })).toEqual([])
+  })
+  it('une session active récente reste suivie au-delà du quota, sauf si elle est masquée', () => {
+    const many = Array.from({ length: 8 }, (_, i) => cand('r' + i, 60_000 + i))
+    expect(selectSessions(many, NOW, 2, DROP_MS)).toHaveLength(8)
+    expect(selectSessions(many, NOW, 2, DROP_MS, { hidden: new Set(['r0', 'r1']) }).map((c) => c.id)).not.toContain('r0')
+  })
+  it('sans options : comportement historique inchangé', () => {
+    expect(selectSessions(list, NOW, 2, DROP_MS).map((c) => c.id)).toEqual(['a', 'b'])
+  })
+  it('sanitizeSettings : listes de sessions bornées, sans doublon ; masquée l’emporte sur épinglée', () => {
+    const s = sanitizeSettings({ sessions: { autoDiscover: false, pinned: ['x', 'x', 'y', 3, '', 'z'], hidden: ['y', 'q'] } })
+    expect(s.sessions.autoDiscover).toBe(false)
+    expect(s.sessions.pinned).toEqual(['x', 'z'])
+    expect(s.sessions.hidden).toEqual(['y', 'q'])
+    const big = sanitizeSettings({ sessions: { pinned: Array.from({ length: 2000 }, (_, i) => 'id' + i) } })
+    expect(big.sessions.pinned).toHaveLength(500)
+    expect(sanitizeSettings({ sessions: { pinned: 'pas une liste' } }).sessions.pinned).toEqual([])
+  })
+})
+
+describe('SessionManager : liste disponible et actualisation', () => {
+  function fakeHome() {
+    const home = mkdtempSync(join(tmpdir(), 'ng-sess-'))
+    const root = join(home, 'session-state')
+    const make = (id: string, ageMs: number, title = '', cwd = 'D:/git/' + id) => {
+      const dir = join(root, id)
+      mkdirSync(dir, { recursive: true })
+      const events = join(dir, 'events.jsonl')
+      writeFileSync(events, JSON.stringify({ type: 'session.start', timestamp: new Date(Date.now() - ageMs).toISOString(), data: { context: { cwd } } }) + '\n')
+      writeFileSync(join(dir, 'workspace.yaml'), `id: ${id}\ncwd: ${cwd}\nname: ${title}\n`)
+      const t = new Date(Date.now() - ageMs)
+      utimesSync(events, t, t)
+    }
+    return { home, root, make }
+  }
+  const cfg = (over: Partial<AppConfig> = {}): AppConfig => ({ keepRecent: 2, activeWindowMin: 30, aiEstimate: false, autoDiscover: true, pinned: [], hidden: [], ...over })
+  function manager(home: string) {
+    const sessions: SessionInfo[][] = []
+    const sink: WatcherSink = { events: () => {}, sessions: (s) => sessions.push(s), progress: () => {}, estimates: () => {} }
+    const m = new SessionManager(sink, home, new ModelEstimator({ enabled: false, run: async () => '' }))
+    return { m, last: () => sessions[sessions.length - 1] ?? [] }
+  }
+
+  it('liste les sessions du disque avec projet, titre, état de suivi ; l’actualisation voit les nouvelles', async () => {
+    const f = fakeHome()
+    f.make('s-new', 2 * 60_000, 'Refonte du module')
+    f.make('s-old1', 5 * H)
+    f.make('s-old2', 6 * H)
+    f.make('s-old3', 7 * H)
+    const { m, last } = manager(f.home)
+    m.setConfig(cfg())
+    await m.refresh()
+    const list = await m.listAvailable()
+    expect(list.map((s) => s.id)).toEqual(['s-new', 's-old1', 's-old2', 's-old3'])
+    expect(list[0]).toMatchObject({ project: 's-new', title: 'Refonte du module', state: 'auto', tracked: true })
+    expect(list.map((s) => s.state)).toEqual(['auto', 'auto', 'off', 'off']) // quota de 2, 1 active récente + 1 ancienne
+    expect(last().map((s) => s.id).sort()).toEqual(['s-new', 's-old1'])
+
+    f.make('s-fresh', 30_000) // apparaît sur le disque : l'actualisation la trouve
+    await m.refresh()
+    expect(last().map((s) => s.id)).toContain('s-fresh')
+  })
+  it('épingler une ancienne session la suit ; masquer une session la retire ; hors découverte automatique : seulement les épinglées', async () => {
+    const f = fakeHome()
+    f.make('s-a', 2 * 60_000)
+    f.make('s-b', 3 * 60_000)
+    f.make('s-ancienne', 9 * H)
+    const { m, last } = manager(f.home)
+    m.setConfig(cfg({ pinned: ['s-ancienne'], hidden: ['s-a'] }))
+    await m.refresh()
+    expect(last().map((s) => s.id).sort()).toEqual(['s-ancienne', 's-b'])
+    const states = Object.fromEntries((await m.listAvailable()).map((s) => [s.id, s.state]))
+    expect(states).toEqual({ 's-a': 'hidden', 's-b': 'auto', 's-ancienne': 'pinned' })
+
+    m.setConfig(cfg({ autoDiscover: false, pinned: ['s-b'] }))
+    await m.refresh()
+    expect(last().map((s) => s.id)).toEqual(['s-b'])
+    expect(m.hasSessions()).toBe(true)
+  })
+  it('ignore les identifiants invalides de la configuration et les dossiers sans journal', async () => {
+    const f = fakeHome()
+    f.make('s-ok', 60_000)
+    mkdirSync(join(f.root, 'sans-journal'), { recursive: true })
+    const { m, last } = manager(f.home)
+    m.setConfig({ ...cfg(), pinned: ['../..', 12 as unknown as string, 'x'.repeat(500)], hidden: [null as unknown as string] })
+    await m.refresh()
+    expect(last().map((s) => s.id)).toEqual(['s-ok'])
+    expect((await m.listAvailable()).map((s) => s.id)).toEqual(['s-ok'])
+  })
+})
+
+describe('notification de nouvelle session', () => {
+  function setup() {
+    const store = new Store()
+    const settings = new SettingsStore(null)
+    const toasts: [string, string | undefined][] = []
+    const notes: [string, string][] = []
+    const played: string[] = []
+    const m = new AlertManager(
+      store,
+      settings,
+      { playEvent: (id) => played.push(id) },
+      { changed: () => {}, toast: (t, _s, id) => toasts.push([t, id]), attention: () => {}, notify: (t, b) => notes.push([t, b]) }
+    )
+    return { m, store, settings, toasts, notes, played }
+  }
+  const info = (id: string, dormant = false): SessionInfo => ({ id, cwd: '', project: id, lastActivity: Date.now(), active: !dormant, dormant, demo: false })
+
+  it('toast cliquable, son et notification du bureau pour une session qui démarre', () => {
+    const t = setup()
+    t.store.setInfos([info('a'), info('b')])
+    t.m.onSessions([info('a')]) // liste initiale : silencieuse
+    expect(t.played).toEqual([])
+    t.m.onSessions([info('a'), info('b')])
+    expect(t.played).toEqual(['session'])
+    expect(t.toasts).toEqual([['Nouvelle session · b', 'b']])
+    expect(t.notes).toEqual([['Nouvelle session Copilot', 'b']])
+  })
+  it('les notifications du bureau se désactivent ; une session dormante épinglée n’est pas « nouvelle »', () => {
+    const t = setup()
+    t.settings.update((s) => (s.alert.desktop = false))
+    t.store.setInfos([info('a'), info('b'), info('c', true)])
+    t.m.onSessions([info('a')])
+    t.m.onSessions([info('a'), info('b'), info('c', true)])
+    expect(t.notes).toEqual([])
+    expect(t.toasts.map((x) => x[0])).toEqual(['Nouvelle session · b'])
+  })
+  it('une alerte critique notifie aussi le bureau', () => {
+    const t = setup()
+    t.store.setInfos([info('a')])
+    t.m.onEvent({ kind: 'wait', sessionId: 'a', ts: Date.now() - 10_000, phase: 'start', reason: 'permission', requestId: 'r' })
+    t.m.tick()
+    expect(t.notes).toEqual([['Réponse attendue', 'a attend une permission']])
+  })
+})

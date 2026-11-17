@@ -134,6 +134,27 @@ export interface AppConfig {
   activeWindowMin: number
   /** autorise les demandes d'estimation au modèle */
   aiEstimate: boolean
+  /** suit automatiquement les sessions récentes / actives (sinon : seulement les sessions épinglées) */
+  autoDiscover: boolean
+  /** sessions toujours suivies, même anciennes */
+  pinned: string[]
+  /** sessions jamais suivies */
+  hidden: string[]
+}
+
+/** Une session présente sur le disque, avec son état de suivi (liste de choix des sessions). */
+export interface AvailableSession {
+  id: string
+  /** dossier de travail (nom court) */
+  project: string
+  /** titre de la session s'il existe */
+  title: string
+  lastActivity: number
+  /** taille du journal d'événements, en octets */
+  size: number
+  /** pinned : épinglée · auto : suivie automatiquement · hidden : masquée · off : non suivie */
+  state: 'pinned' | 'auto' | 'hidden' | 'off'
+  tracked: boolean
 }
 
 export interface NeuralApi {
@@ -146,6 +167,12 @@ export interface NeuralApi {
   setMode(mode: 'auto' | 'demo'): void
   setDemoSpeed(speed: number): void
   setConfig(cfg: AppConfig): void
+  /** liste des sessions présentes sur le disque, avec leur état de suivi */
+  listSessions(): Promise<AvailableSession[]>
+  /** relit le contenu disponible (nouvelles sessions, plan, objectifs) puis renvoie la liste */
+  refreshSessions(): Promise<AvailableSession[]>
+  /** notification du bureau (ignorée si la fenêtre a le focus) */
+  notify(title: string, body: string): void
   /** fait clignoter la fenêtre dans la barre des tâches tant qu'une alerte n'est pas acquittée */
   attention(on: boolean): void
   ready(): void

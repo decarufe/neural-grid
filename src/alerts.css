@@ -98,3 +98,22 @@
 
 .no-eta .prow .pe { display: none; }
 .no-cost .prow .pc { display: none; }
+
+.toast.click { pointer-events: auto; cursor: pointer; }
+.toast.click:hover { background: color-mix(in srgb, var(--c) 25%, rgba(3, 10, 18, 0.95)); }
+
+/* Choix des sessions à suivre */
+.st-actions.wrap { flex-wrap: wrap; }
+.st-filter { width: 100%; box-sizing: border-box; background: #06121c; color: var(--text); border: 1px solid var(--line); padding: 6px 8px; font: 11px var(--mono); margin-top: 6px; }
+.st-sesslist { display: flex; flex-direction: column; max-height: 300px; overflow-y: auto; border: 1px solid var(--line); margin-top: 4px; }
+.st-sess { display: grid; grid-template-columns: 22px 1fr 82px 110px 58px; gap: 10px; align-items: center; padding: 5px 10px; border-bottom: 1px solid rgba(0, 240, 255, 0.07); cursor: pointer; }
+.st-sess:hover { background: rgba(0, 240, 255, 0.07); }
+.st-sess input { accent-color: var(--cyan); margin: 0; }
+.st-sess .sn { color: #fff; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.st-sess .sn small { display: block; color: var(--dim); font-size: 10px; overflow: hidden; text-overflow: ellipsis; }
+.st-sess .sb { font: 600 9px var(--display); letter-spacing: 1px; text-align: center; border: 1px solid var(--dim); color: var(--dim); padding: 1px 0; }
+.st-sess.pinned .sb { color: var(--cyan); border-color: var(--cyan); }
+.st-sess.auto .sb { color: var(--green); border-color: var(--green); }
+.st-sess.hidden .sb { color: var(--red); border-color: var(--red); }
+.st-sess.hidden .sn, .st-sess.off .sn { opacity: 0.55; }
+.st-sess .sa, .st-sess .sz { color: var(--dim); font-size: 10px; text-align: right; }

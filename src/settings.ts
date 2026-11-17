@@ -118,6 +118,8 @@ export interface Settings {
     flashWindow: boolean
     /** notifications visuelles brèves pour les événements non critiques */
     toasts: boolean
+    /** notifications du bureau (nouvelle session, alerte critique) quand la fenêtre n'a pas le focus */
+    desktop: boolean
   }
   theme: {
     cyan: string
@@ -154,6 +156,12 @@ export interface Settings {
     keepRecent: number
     /** minutes d'inactivité avant qu'une session cesse d'être suivie */
     activeWindowMin: number
+    /** suit automatiquement les sessions récentes ; sinon seules les sessions épinglées sont suivies */
+    autoDiscover: boolean
+    /** sessions toujours suivies, même anciennes */
+    pinned: string[]
+    /** sessions jamais suivies */
+    hidden: string[]
   }
   ai: { estimate: boolean }
 }
@@ -169,7 +177,7 @@ export function defaultSettings(): Settings {
     volume: 0.7,
     muted: false,
     sounds: Object.fromEntries(EVENTS.map((e) => [e.id, { enabled: true, sound: e.sound, volume: e.volume }])) as Record<EventId, SoundSetting>,
-    alert: { redAlert: true, graceSec: 3, repeatSec: 8, flashWindow: true, toasts: true },
+    alert: { redAlert: true, graceSec: 3, repeatSec: 8, flashWindow: true, toasts: true, desktop: true },
     theme: {
       cyan: '#00f0ff', magenta: '#ff2bd6', amber: '#ffb300', green: '#39ff88', red: '#ff2a4a',
       categories: { ...DEFAULT_CATEGORY_COLORS },
@@ -192,7 +200,7 @@ export function defaultSettings(): Settings {
       taskEta: true,
       taskCost: true
     },
-    sessions: { keepRecent: 5, activeWindowMin: 30 },
+    sessions: { keepRecent: 5, activeWindowMin: 30, autoDiscover: true, pinned: [], hidden: [] },
     ai: { estimate: true }
   }
 }
@@ -200,6 +208,14 @@ export function defaultSettings(): Settings {
 // ---------- validation ----------
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+/** Liste d'identifiants de sessions : chaînes non vides, sans doublon, bornée (les plus récents sont gardés). */
+function idList(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  const out = new Set<string>()
+  for (const x of v) if (typeof x === 'string' && x.length > 0 && x.length <= 128) out.add(x)
+  return [...out].slice(-500)
+}
 const COLOR = /^#[0-9a-f]{6}$/i
 
 /**
@@ -233,6 +249,7 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.alert.repeatSec = num(al.repeatSec, s.alert.repeatSec, 2, 120)
   s.alert.flashWindow = bool(al.flashWindow, s.alert.flashWindow)
   s.alert.toasts = bool(al.toasts, s.alert.toasts)
+  s.alert.desktop = bool(al.desktop, s.alert.desktop)
 
   const th = obj(r.theme)
   for (const k of ['cyan', 'magenta', 'amber', 'green', 'red'] as const) s.theme[k] = color(th[k], s.theme[k])
@@ -265,6 +282,9 @@ export function sanitizeSettings(raw: unknown): Settings {
   const se = obj(r.sessions)
   s.sessions.keepRecent = Math.round(num(se.keepRecent, s.sessions.keepRecent, 0, 20))
   s.sessions.activeWindowMin = Math.round(num(se.activeWindowMin, s.sessions.activeWindowMin, 5, 240))
+  s.sessions.autoDiscover = bool(se.autoDiscover, s.sessions.autoDiscover)
+  s.sessions.hidden = idList(se.hidden)
+  s.sessions.pinned = idList(se.pinned).filter((id) => !s.sessions.hidden.includes(id)) // masquée l'emporte sur épinglée
 
   s.ai.estimate = bool(obj(r.ai).estimate, s.ai.estimate)
   return s

@@ -1,3 +1,4 @@
+import type { AvailableSession, NeuralApi } from '../../shared/types'
 import type { AlertManager } from '../alerts'
 import type { SoundEngine } from '../audio'
 import {
@@ -17,6 +18,20 @@ const TABS = [
   { id: 'colors', label: 'COULEURS' }
 ] as const
 type TabId = (typeof TABS)[number]['id']
+
+function agoText(ts: number): string {
+  const min = Math.max(0, Math.round((Date.now() - ts) / 60_000))
+  if (min < 1) return 'à l’instant'
+  if (min < 60) return `il y a ${min} min`
+  if (min < 24 * 60) return `il y a ${Math.floor(min / 60)} h`
+  return `il y a ${Math.floor(min / 1440)} j`
+}
+
+function sizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} o`
+  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} Ko`
+  return `${(bytes / 1024 ** 2).toFixed(1)} Mo`
+}
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag)
@@ -40,7 +55,18 @@ export class SettingsPanel {
   private body!: HTMLElement
   private tabsEl!: HTMLElement
 
-  constructor(private root: HTMLElement, private store: SettingsStore, private audio: SoundEngine, private alerts: () => AlertManager) {
+  /** sessions présentes sur le disque (onglet Sessions) */
+  private sessionRows: AvailableSession[] = []
+  private sessionFilter = ''
+  private sessionTimer: ReturnType<typeof setInterval> | undefined
+
+  constructor(
+    private root: HTMLElement,
+    private store: SettingsStore,
+    private audio: SoundEngine,
+    private alerts: () => AlertManager,
+    private api?: NeuralApi
+  ) {
     root.addEventListener('pointerdown', (e) => {
       if (e.target === root) this.close()
     })
@@ -51,13 +77,23 @@ export class SettingsPanel {
     return !this.root.classList.contains('hidden')
   }
 
-  open() {
+  open(tab?: TabId) {
+    if (tab) {
+      this.tab = tab
+      this.renderTabs()
+    }
     this.root.classList.remove('hidden')
     this.renderBody()
   }
 
   close() {
     this.root.classList.add('hidden')
+    this.stopSessionRefresh()
+  }
+
+  private stopSessionRefresh() {
+    clearInterval(this.sessionTimer)
+    this.sessionTimer = undefined
   }
 
   toggle() {
@@ -103,6 +139,7 @@ export class SettingsPanel {
   }
 
   private renderBody() {
+    this.stopSessionRefresh()
     const s = this.store.value
     const sections: Record<TabId, () => Child[]> = {
       general: () => this.general(s),
@@ -245,10 +282,129 @@ export class SettingsPanel {
 
   private sessions(): Child[] {
     return [
-      this.title('Historique de sessions'),
+      this.title('Suivi automatique'),
+      this.row('Suivre automatiquement les sessions récentes', 'Désactivé : seules les sessions cochées ci-dessous sont suivies', this.toggle_(['sessions', 'autoDiscover'])),
       this.row('Sessions récentes conservées', 'Affichées même inactives depuis longtemps (estompées)', this.range(['sessions', 'keepRecent'], 0, 20, 1, (v) => String(v))),
-      this.row('Fenêtre d’activité', 'Une session modifiée depuis moins de ce délai reste suivie', this.range(['sessions', 'activeWindowMin'], 5, 240, 5, (v) => (v >= 60 ? `${Math.floor(v / 60)} h ${String(v % 60).padStart(2, '0')}` : `${v} min`)))
+      this.row('Fenêtre d’activité', 'Une session modifiée depuis moins de ce délai reste suivie', this.range(['sessions', 'activeWindowMin'], 5, 240, 5, (v) => (v >= 60 ? `${Math.floor(v / 60)} h ${String(v % 60).padStart(2, '0')}` : `${v} min`))),
+      this.row('Notification du bureau', 'Nouvelle session ou réponse attendue, quand la fenêtre n’a pas le focus', this.toggle_(['alert', 'desktop'])),
+      this.title('Choisir les sessions à suivre'),
+      ...this.sessionPicker()
     ]
+  }
+
+  /** Choisit ce qu'on veut voir : coche = suivie (épinglée), décoche = masquée. */
+  private setTracked(ids: string[], on: boolean) {
+    this.store.update((s) => {
+      const pinned = new Set(s.sessions.pinned)
+      const hidden = new Set(s.sessions.hidden)
+      for (const id of ids) {
+        if (on) {
+          hidden.delete(id)
+          pinned.add(id)
+        } else {
+          pinned.delete(id)
+          hidden.add(id)
+        }
+      }
+      s.sessions.pinned = [...pinned]
+      s.sessions.hidden = [...hidden]
+    })
+    // Optimiste : l'état affiché suit tout de suite, le processus principal confirme ensuite
+    const set = new Set(ids)
+    for (const r of this.sessionRows) {
+      if (set.has(r.id)) {
+        r.state = on ? 'pinned' : 'hidden'
+        r.tracked = on
+      }
+    }
+  }
+
+  private sessionPicker(): Child[] {
+    const api = this.api
+    const info = h('div', { class: 'st-note' })
+    const list = h('div', { class: 'st-sesslist' })
+    const filter = h('input', { type: 'search', class: 'st-filter', placeholder: 'Filtrer : projet, titre, identifiant…' })
+    filter.value = this.sessionFilter
+    let busy = false
+
+    const visible = () => {
+      const q = this.sessionFilter.trim().toLowerCase()
+      return q ? this.sessionRows.filter((r) => (r.project + ' ' + r.title + ' ' + r.id).toLowerCase().includes(q)) : this.sessionRows
+    }
+    const render = () => {
+      const rows = visible()
+      const tracked = this.sessionRows.filter((r) => r.tracked).length
+      info.textContent = api
+        ? `${tracked} session(s) suivie(s) · ${this.sessionRows.length} disponible(s) sur le disque (les 300 plus récentes)${rows.length !== this.sessionRows.length ? ` · ${rows.length} affichée(s)` : ''}`
+        : 'Liste indisponible hors de l’application.'
+      list.replaceChildren(
+        ...rows.map((s) => {
+          const chk = h('input', { type: 'checkbox' })
+          chk.checked = s.tracked
+          chk.addEventListener('change', () => {
+            this.setTracked([s.id], chk.checked)
+            render()
+            setTimeout(() => void load(false), 1200)
+          })
+          const live = Date.now() - s.lastActivity < 10 * 60_000
+          const badge = { pinned: 'ÉPINGLÉE', auto: 'AUTO', hidden: 'MASQUÉE', off: '—' }[s.state]
+          return h(
+            'label',
+            { class: `st-sess ${s.state}`, title: s.id },
+            chk,
+            h('span', { class: 'sn' }, s.project, s.title ? h('small', {}, s.title) : null),
+            h('span', { class: 'sb' }, badge),
+            h('span', { class: 'sa' }, live ? 'EN COURS' : agoText(s.lastActivity)),
+            h('span', { class: 'sz' }, sizeText(s.size))
+          )
+        })
+      )
+    }
+    const load = async (refresh: boolean) => {
+      if (!api || busy) return
+      busy = true
+      try {
+        this.sessionRows = await (refresh ? api.refreshSessions() : api.listSessions())
+      } catch {
+        this.sessionRows = []
+      } finally {
+        busy = false
+      }
+      // La liste a pu être remplacée par un changement d'onglet pendant la lecture
+      if (list.isConnected) render()
+    }
+    filter.addEventListener('input', () => {
+      this.sessionFilter = filter.value
+      render()
+    })
+
+    const bulk = (ids: () => string[], on: boolean) => () => {
+      this.setTracked(ids(), on)
+      render()
+      setTimeout(() => void load(false), 1200)
+    }
+    const refreshBtn = this.btn('⟳ ACTUALISER', () => void load(true))
+    refreshBtn.title = 'Relit le contenu disponible sur le disque (R)'
+    const toolbar = h(
+      'div',
+      { class: 'st-actions wrap' },
+      refreshBtn,
+      this.btn('SUIVRE LES AFFICHÉES', bulk(() => visible().map((r) => r.id), true)),
+      this.btn('MASQUER LES AFFICHÉES', bulk(() => visible().map((r) => r.id), false)),
+      this.btn('RÉINITIALISER LE CHOIX', () => {
+        this.store.update((s) => {
+          s.sessions.pinned = []
+          s.sessions.hidden = []
+        })
+        setTimeout(() => void load(false), 1200)
+      })
+    )
+
+    render()
+    void load(true)
+    // La liste suit le disque tant que l'onglet est ouvert (nouvelle session, activité)
+    this.sessionTimer = setInterval(() => void load(false), 6000)
+    return [toolbar, filter, info, list]
   }
 
   private colors(): Child[] {

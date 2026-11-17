@@ -31,7 +31,10 @@ export interface AlertView {
 export interface AlertSink {
   /** la liste des alertes a changé */
   changed(alerts: AlertView[]): void
-  toast(text: string, severity: Severity): void
+  /** notification brève ; cliquable (focalise la session) si `sessionId` est fourni */
+  toast(text: string, severity: Severity, sessionId?: string): void
+  /** notification du bureau, pour les événements qui comptent quand la fenêtre n'a pas le focus */
+  notify?(title: string, body: string): void
   /** demande à la fenêtre de clignoter dans la barre des tâches (true) ou d'arrêter (false) */
   attention(on: boolean): void
 }
@@ -189,6 +192,9 @@ export class AlertManager {
       if (!a) {
         this.active.set(key, { key, sessionId: w.sessionId, reason: w.reason, since: w.ts, acked: false, lastSound: now })
         this.fire(w.reason, w.sessionId)
+        if (this.settings.value.alert.desktop) {
+          this.sink.notify?.('Réponse attendue', `${this.name(w.sessionId)} ${w.reason === 'permission' ? 'attend une permission' : 'pose une question'}`)
+        }
       } else if (!a.acked && EVENT_BY_ID[w.reason].repeat && now - a.lastSound >= this.settings.value.alert.repeatSec * 1000) {
         a.lastSound = now
         this.sound.playEvent(w.reason)
@@ -244,7 +250,10 @@ export class AlertManager {
     if (!cfg?.enabled) return
     this.sound.playEvent(id)
     const def = EVENT_BY_ID[id]
-    if (this.settings.value.alert.toasts && def.severity !== 'critical') this.sink.toast(`${this.name(sessionId)} · ${def.label}`, def.severity)
+    if (id === 'session' && this.settings.value.alert.desktop) this.sink.notify?.('Nouvelle session Copilot', this.name(sessionId))
+    if (this.settings.value.alert.toasts && def.severity !== 'critical') {
+      this.sink.toast(id === 'session' ? `Nouvelle session · ${this.name(sessionId)}` : `${this.name(sessionId)} · ${def.label}`, def.severity, sessionId)
+    }
   }
 
   private emit() {
