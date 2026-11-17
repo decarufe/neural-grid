@@ -1,11 +1,12 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
-import type { Category, NeuralEvent } from '../../shared/types'
-import { CAT_COLOR, subKey, type SessionState, type Store, type ToolStat } from '../state'
-import { fmt, fmtDur } from '../hud/charts'
-import { glowTexture, ringTexture } from './fx'
+import type { Category, NeuralEvent, RunKind } from '../../shared/types'
+import { CAT_COLOR, MACHINE_COLOR, RUN_KINDS, RUN_META, subKey, type RunStat, type SessionState, type Store, type ToolStat } from '../state'
+import { fmt, fmtDur, sparkline } from '../hud/charts'
+import { focusTexture, glowTexture, ringTexture } from './fx'
+import type { Settings } from '../settings'
 
-type NodeKind = 'hub' | 'core' | 'input' | 'model' | 'group' | 'leaf' | 'agent'
+type NodeKind = 'hub' | 'core' | 'input' | 'model' | 'group' | 'leaf' | 'agent' | 'machine' | 'run'
 
 interface GNode {
   id: string
@@ -26,6 +27,8 @@ interface GNode {
   born: number
   dir?: THREE.Vector3
   category?: Category
+  /** famille d'exécution (neurones « run » : compilation, tests) */
+  run?: RunKind
   parent?: GNode
   /** activité récente (affichée dans le panneau de détail) */
   history: { ts: number; text: string; cls?: string }[]
@@ -83,8 +86,37 @@ const SIZE: Record<NodeKind, [number, number]> = {
   model: [2.2, 6.5],
   group: [1.6, 7],
   leaf: [1, 3.8],
-  agent: [2, 5.5]
+  agent: [2, 5.5],
+  machine: [4, 9],
+  run: [2.2, 6]
 }
+
+/** Position de l'ordinateur local, au-dessus du nœud central ; ses satellites l'entourent. */
+const MACHINE_POS = new THREE.Vector3(0, 34, 0)
+const SATELLITE_RADIUS = 36
+/** Étiquettes : nettes jusqu'à LABEL_NEAR sauts du focus, estompées jusqu'à LABEL_FAR, invisibles au-delà. */
+const LABEL_NEAR = 1
+const LABEL_FAR = 2
+const LABEL_FADED = 0.4
+/** Longueur maximale d'une étiquette de sous-élément (commande, fichier). */
+const LABEL_MAX = 28
+const RED = '#ff2a4a'
+const AMBER = '#ffb300'
+const C_AMBER = new THREE.Color(AMBER)
+const C_RED = new THREE.Color(RED)
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+
+/** Durée d'exécution : une décimale sous 10 s, sinon format habituel. */
+function fmtRun(ms: number): string {
+  return ms < 10_000 ? `${(ms / 1000).toFixed(1)}s` : fmtDur(ms)
+}
+
+const pct = (x: number) => `${Math.round(x * 100)}%`
+const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} Go`
 
 const CAT_DIR: Record<Category, THREE.Vector3> = {
   read: new THREE.Vector3(-0.2, 0.9, 0.3),
@@ -149,6 +181,22 @@ export class NeuralGraph {
   onSelect?: (n: GNode | null) => void
   private byId = new Map<string, GNode>()
   private selRing: THREE.Sprite
+  /** ordinateur local : taille = CPU, cube = mémoire */
+  private machine: GNode
+  private runNodes = new Map<RunKind, GNode>()
+  private machineShell: THREE.LineSegments
+  private memShown = 0
+  private machineRing!: THREE.Sprite
+  /** réglages d'affichage : étiquettes et types de nœuds masqués */
+  private labelNear = LABEL_NEAR
+  private labelFar = LABEL_FAR
+  private labelsOn = true
+  private hiddenKinds = new Set<NodeKind>()
+  /** sessions qui attendent une réponse (id → raison) : leur cerveau passe au rouge */
+  private alerts = new Map<string, string>()
+  /** distance de chaque neurone au focus, en sauts (voir computeLabelDistances) */
+  private labelDist = new Map<GNode, number>()
+  private tmpColor = new THREE.Color()
 
   get focusId(): string | null {
     return this.selected?.cluster?.id ?? null
@@ -170,9 +218,36 @@ export class NeuralGraph {
     const r2 = this.makeRing(new THREE.Color('#ff2bd6'), 29, 0.12)
     r2.userData.spin = -0.08
     this.root.add(r1, r2)
-    this.selRing = this.makeRing(new THREE.Color('#ffffff'), 6, 0.9)
+    this.selRing = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: focusTexture(), color: '#ffffff', transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })
+    )
     this.selRing.visible = false
     this.root.add(this.selRing)
+
+    // Ordinateur local : un neurone relié au centre, entouré des durées de compilation et de tests.
+    const mc = new THREE.Color(MACHINE_COLOR)
+    this.machine = this.makeNode('machine', 'machine', 'machine', 'MACHINE', mc, MACHINE_POS, 'machine')
+    this.edge(this.hub, this.machine, mc)
+    this.machineShell = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+      new THREE.LineBasicMaterial({ color: mc, transparent: true, opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false })
+    )
+    this.machineShell.position.copy(MACHINE_POS)
+    const mr = this.makeRing(mc, 14, 0.16)
+    mr.position.copy(MACHINE_POS)
+    mr.userData.spin = 0.25
+    this.machineRing = mr
+    this.root.add(this.machineShell, mr)
+    RUN_KINDS.forEach((kind, i) => {
+      const a = (i / RUN_KINDS.length) * Math.PI * 2 + Math.PI / 4
+      const pos = new THREE.Vector3(Math.cos(a) * SATELLITE_RADIUS, MACHINE_POS.y + Math.sin(a * 2) * 3, Math.sin(a) * SATELLITE_RADIUS)
+      const meta = RUN_META[kind]
+      const color = new THREE.Color(meta.color)
+      const n = this.makeNode(`run:${kind}`, 'run', kind, meta.title, color, pos, 'run')
+      n.run = kind
+      this.runNodes.set(kind, n)
+      this.edge(this.machine, n, color)
+    })
   }
 
   // ---------- construction ----------
@@ -469,6 +544,7 @@ export class NeuralGraph {
         const agentNode = e.agentId ? c.agents.get(e.agentId) ?? this.agent(c, e.agentId, s.agents.get(e.agentId) ?? 'agent') : null
         const modelNode = e.model ? this.model(c, e.model) : c.currentModel ?? c.core
         const src = agentNode ?? modelNode
+        const runNode = e.run ? this.runNodes.get(e.run) : undefined
         const leaves: GNode[] = []
         if (e.category === 'edit' || e.category === 'command' || e.category === 'mcp')
           for (const sub of subKey(e).slice(0, 4)) leaves.push(this.leaf(c, g, sub, e.category === 'edit' ? new THREE.Color('#39ff88') : color))
@@ -485,6 +561,17 @@ export class NeuralGraph {
             leaves.forEach((l) => this.fire(g, l, color, 1.2, 0.75, 0.5))
             this.running.set(e.callId, edge)
           } else edge.traffic++
+          if (runNode) {
+            // La commande sollicite l'ordinateur : l'outil alimente le satellite de compilation / tests
+            this.touch(runNode, e.ts, live)
+            this.touch(this.machine, e.ts, live)
+            this.hist(runNode, e.ts, `▶ ${e.label}`)
+            const runEdge = this.edge(g, runNode, runNode.color)
+            if (live) {
+              this.fire(g, runNode, runNode.color, 1.5, 0.3, 0.9)
+              this.running.set(e.callId + '#run', runEdge)
+            } else runEdge.traffic++
+          }
         } else {
           this.running.delete(e.callId)
           const ok = e.success !== false
@@ -498,6 +585,21 @@ export class NeuralGraph {
               this.glitch = 1
               g.sprite.material.color.set('#ff2a4a')
               setTimeout(() => g.sprite.material.color.copy(g.color), 900)
+            }
+          }
+          if (runNode) {
+            this.running.delete(e.callId + '#run')
+            const ok = e.success !== false
+            const st = this.store.machine.runs[runNode.run!]
+            const dur = st.lastMs ? ` · ${fmtRun(st.lastMs)}` : ''
+            this.hist(runNode, e.ts, `${ok ? '✓' : '✕'}${dur} · ${e.label}`, ok ? 'ok' : 'err')
+            this.hist(this.machine, e.ts, `${ok ? '✓' : '✕'} ${runNode.title}${dur}`, ok ? 'ok' : 'err')
+            if (live) {
+              this.fire(runNode, this.machine, ok ? runNode.color : C_RED, ok ? 1.2 : 2.2)
+              if (!ok) {
+                runNode.sprite.material.color.set(RED)
+                setTimeout(() => runNode.sprite.material.color.copy(runNode.color), 900)
+              }
             }
           }
         }
@@ -536,15 +638,26 @@ export class NeuralGraph {
         return `<a data-node="${esc(c.core.id)}" style="--c:${s!.color}"><i></i><span>${esc(s!.name)}</span><em>${esc(state)}</em><b>${s!.credits.toFixed(1)} AIU</b></a>`
       })
       .join('')
+    const sys = this.store.machine.latest
+    const machineRows =
+      `<a data-node="machine" style="--c:#${this.machine.color.getHexString()}"><i></i><span>MACHINE</span><em>${sys ? 'CPU ' + pct(sys.cpu) : ''}</em><b>${sys ? 'RAM ' + pct(sys.memUsed / sys.memTotal) : '—'}</b></a>` +
+      RUN_KINDS.map((k) => {
+        const r = this.store.machine.runs[k]
+        return `<a data-node="run:${k}" style="--c:${RUN_META[k].color}"><i></i><span>${esc(RUN_META[k].title)}</span><em>${r.count ? '×' + r.count : ''}</em><b>${r.done ? '⌀' + fmtRun(r.totalMs / r.done) : '—'}</b></a>`
+      }).join('')
     return `<div class="dt-crumbs"><a class="cur">GRID</a></div>
       <div class="dt-kind" style="--c:#00f0ff">VUE GLOBALE</div>
       <div class="dt-body">${this.describe(this.hub)}</div>
       <h3>SESSIONS · ${list.length}</h3><div class="dt-links">${rows || '<span class="dt-hint">aucune session</span>'}</div>
+      <h3>ORDINATEUR · COMPILATION · TESTS</h3><div class="dt-links">${machineRows}</div>
       <div class="dt-hint">Cliquez un neurone pour l’inspecter. <b>Échap</b>, <b>Retour arrière</b>, <b>Alt+←</b> ou le bouton <b>précédent</b> de la souris remontent au parent. Total : <b>${(total / 1e9).toFixed(1)} AIU</b>.</div>`
   }
 
   private hist(n: GNode, ts: number, text: string, cls?: string) {
-    n.history.push({ ts, text, cls })
+    // Insertion par horodatage : les nœuds partagés (machine, satellites) reçoivent un rejeu session par session
+    let i = n.history.length
+    while (i > 0 && n.history[i - 1].ts > ts) i--
+    n.history.splice(i, 0, { ts, text, cls })
     if (n.history.length > 14) n.history.shift()
   }
 
@@ -567,14 +680,22 @@ export class NeuralGraph {
     }
     linked.sort((a, b) => b.traffic - a.traffic)
     const s = n.cluster ? this.store.sessions.get(n.cluster.id) : undefined
-    const KIND: Record<NodeKind, string> = { hub: 'GRID', core: 'SESSION', input: 'ENTRÉE', model: 'MODÈLE', group: 'OUTIL', leaf: 'SOUS-ÉLÉMENT', agent: 'AGENT' }
+    const KIND: Record<NodeKind, string> = {
+      hub: 'GRID', core: 'SESSION', input: 'ENTRÉE', model: 'MODÈLE', group: 'OUTIL', leaf: 'SOUS-ÉLÉMENT', agent: 'AGENT',
+      machine: 'ORDINATEUR', run: 'EXÉCUTION'
+    }
     const linkedHtml = linked.length
       ? `<h3>RELIÉS · ${linked.length}</h3><div class="dt-links">${linked
           .slice(0, 14)
           .map(({ node, traffic }) => {
-            const w = this.weight(node, s)
+            const w = this.weight(node, node.cluster ? this.store.sessions.get(node.cluster.id) : s)
             const credit = node.kind === 'model' || node.kind === 'core'
-            const val = credit ? `${(w / 1e9).toFixed(1)} AIU` : w ? '×' + fmt(w) : traffic ? traffic + ' pkt' : ''
+            const val =
+              node.kind === 'run'
+                ? w ? '⌀' + fmtRun(w) : '—'
+                : node.kind === 'machine'
+                  ? this.store.machine.latest ? 'CPU ' + pct(this.store.machine.latest.cpu) : '—'
+                  : credit ? `${(w / 1e9).toFixed(1)} AIU` : w ? '×' + fmt(w) : traffic ? traffic + ' pkt' : ''
             return `<a data-node="${esc(node.id)}" style="--c:#${node.color.getHexString()}"><i></i><span>${esc(node.title)}</span><em>${KIND[node.kind]}</em><b>${val}</b></a>`
           })
           .join('')}</div>`
@@ -591,6 +712,51 @@ export class NeuralGraph {
       <div class="dt-body">${this.describe(n)}</div>${linkedHtml}${histHtml}`
   }
 
+  /** Sessions qui attendent une réponse (id → raison). */
+  setAlerts(waiting: Map<string, string>) {
+    this.alerts = waiting
+  }
+
+  /** Applique les réglages d'affichage : types de nœuds, étiquettes et couleurs. */
+  applySettings(s: Settings) {
+    const hidden = new Set<NodeKind>()
+    for (const k of ['input', 'model', 'group', 'leaf', 'agent'] as const) if (!s.nodes.show[k]) hidden.add(k)
+    if (!s.nodes.show.machine) {
+      hidden.add('machine')
+      hidden.add('run')
+    }
+    this.hiddenKinds = hidden
+    if (this.selected && hidden.has(this.selected.kind)) this.select(this.parentOf(this.selected))
+    this.labelsOn = s.nodes.labels
+    this.labelNear = s.nodes.labelNear
+    this.labelFar = Math.max(s.nodes.labelFar, s.nodes.labelNear)
+    this.labelClock = -1
+    this.recolor()
+  }
+
+  /** Recolore les nœuds et lignes existants d'après les couleurs courantes (session, catégorie d'outil). */
+  recolor() {
+    const paint = (n: GNode, color: THREE.Color) => {
+      n.color.copy(color)
+      n.sprite.material.color.copy(color)
+      n.labelEl?.style.setProperty('--c', '#' + color.getHexString())
+    }
+    for (const c of this.clusters.values()) {
+      const s = this.store.sessions.get(c.id)
+      if (s) {
+        c.color.set(s.color)
+        paint(c.core, c.color)
+      }
+      for (const g of c.groups.values()) if (g.category) paint(g, new THREE.Color(CAT_COLOR[g.category]))
+      for (const l of c.leaves.values()) if (l.category) paint(l, new THREE.Color(CAT_COLOR[l.category]))
+    }
+    for (const e of this.edges) {
+      const g = e.a.kind === 'group' ? e.a : e.b.kind === 'group' ? e.b : null
+      if (g?.category) e.color.set(CAT_COLOR[g.category])
+      else if (e.a.kind === 'core' && e.b.kind === 'model') e.color.copy(e.a.cluster!.color)
+    }
+  }
+
   syncSessions() {
     const ids = new Set(this.store.list().map((s) => s.id))
     for (const c of [...this.clusters.values()]) if (!ids.has(c.id)) this.removeCluster(c)
@@ -602,12 +768,53 @@ export class NeuralGraph {
     this.pulses.forEach((p) => p.sprites.forEach((s) => this.release(s)))
     this.pulses = []
     this.running.clear()
+    // Les neurones de l'ordinateur sont permanents : on n'efface que leur activité récente.
+    for (const n of [this.machine, ...this.runNodes.values()]) n.history = []
+    // Leurs lignes (hub–machine, machine–satellites) survivent : on efface le trafic de la source précédente
+    for (const e of this.edges) {
+      if (e.a.kind === 'machine' || e.b.kind === 'machine' || e.a.kind === 'run' || e.b.kind === 'run') {
+        e.traffic = 0
+        e.flash = 0
+        e.hold = 0
+      }
+    }
   }
 
   select(n: GNode | null) {
     if (n && !this.byId.has(n.id)) n = null
     this.selected = n
+    this.labelClock = -1 // recalcule aussitôt la visibilité des étiquettes
     this.onSelect?.(n)
+  }
+
+  /**
+   * Distance (en lignes du réseau) de chaque neurone au focus : le neurone sélectionné, sinon le hub.
+   * Calculée à la cadence de rafraîchissement des étiquettes ; au-delà de LABEL_FAR sauts, un neurone n'est pas listé.
+   */
+  private computeLabelDistances() {
+    const adj = new Map<GNode, GNode[]>()
+    for (const e of this.edges) {
+      let a = adj.get(e.a)
+      if (!a) adj.set(e.a, (a = []))
+      a.push(e.b)
+      let b = adj.get(e.b)
+      if (!b) adj.set(e.b, (b = []))
+      b.push(e.a)
+    }
+    const start = this.selected ?? this.hub
+    const dist = new Map<GNode, number>([[start, 0]])
+    let frontier = [start]
+    for (let d = 1; d <= this.labelFar && frontier.length; d++) {
+      const next: GNode[] = []
+      for (const n of frontier)
+        for (const m of adj.get(n) ?? [])
+          if (!dist.has(m)) {
+            dist.set(m, d)
+            next.push(m)
+          }
+      frontier = next
+    }
+    this.labelDist = dist
   }
 
   selectById(id: string) {
@@ -625,6 +832,7 @@ export class NeuralGraph {
   /** Hiérarchie : sous-outil → outil → session → vue globale. */
   parentOf(n: GNode | null): GNode | null {
     if (!n) return null
+    if (n.kind === 'run') return this.machine
     if (n.kind === 'leaf') return n.parent && this.byId.has(n.parent.id) ? n.parent : n.cluster?.core ?? null
     if (n.kind === 'core' || n.kind === 'hub') return null
     return n.cluster?.core ?? null
@@ -635,12 +843,15 @@ export class NeuralGraph {
   }
 
   focusCenter(): THREE.Vector3 | null {
-    return this.selected ? this.selected.pos : null
+    if (!this.selected) return null
+    // Un satellite est cadré avec sa machine : le groupe reste dans la zone libre entre les colonnes du HUD
+    if (this.selected.kind === 'run') return this.selected.pos.clone().lerp(this.machine.pos, 0.6)
+    return this.selected.pos
   }
 
   focusDistance(): number {
     const k = this.selected?.kind
-    return k === 'core' ? 72 : k === 'leaf' ? 30 : 40
+    return k === 'core' ? 72 : k === 'leaf' ? 30 : k === 'machine' ? 110 : k === 'run' ? 100 : 40
   }
 
   clusterCount() {
@@ -654,7 +865,7 @@ export class NeuralGraph {
 
   /** Neurone le plus proche du pointeur parmi ceux touchés par le rayon. */
   pickNode(raycaster: THREE.Raycaster, camera?: THREE.Camera, pointer?: THREE.Vector2): GNode | null {
-    const hits = raycaster.intersectObjects(this.nodes.map((n) => n.sprite), false)
+    const hits = raycaster.intersectObjects(this.nodes.filter((n) => !this.hiddenKinds.has(n.kind)).map((n) => n.sprite), false)
     if (!hits.length) return null
     if (!camera || !pointer) return hits[0].object.userData.node as GNode
     let best: GNode | null = null
@@ -674,7 +885,17 @@ export class NeuralGraph {
 
   // ---------- usage réel → taille / étiquettes / info-bulle ----------
 
+  private runStat(n: GNode): RunStat | undefined {
+    return n.run ? this.store.machine.runs[n.run] : undefined
+  }
+
   private weight(n: GNode, s: SessionState | undefined): number {
+    // Ordinateur : charge CPU ; satellites : durée moyenne d'exécution
+    if (n.kind === 'machine') return this.store.machine.latest?.cpu ?? 0
+    if (n.kind === 'run') {
+      const r = this.runStat(n)
+      return r && r.done ? r.totalMs / r.done : 0
+    }
     if (!s) return 0
     switch (n.kind) {
       case 'core':
@@ -697,33 +918,10 @@ export class NeuralGraph {
   }
 
   private labelText(n: GNode, s: SessionState | undefined): string {
-    if (!s) return n.title
-    switch (n.kind) {
-      case 'core':
-        return `${s.name.toUpperCase()} · ${s.credits.toFixed(1)} AIU`
-      case 'input':
-        return `INPUT · ${s.userMessages} prompt${s.userMessages > 1 ? 's' : ''}`
-      case 'model': {
-        const m = s.models.get(n.key)
-        return m ? `${n.key} · ${(m.nano / 1e9).toFixed(1)} AIU · ${m.calls} req` : n.key
-      }
-      case 'group': {
-        const t = s.tools.get(n.key)
-        if (!t) return n.title
-        const avg = t.done ? ` ⌀${fmtDur(t.totalMs / t.done)}` : ''
-        const fail = t.fails ? ` ✕${t.fails}` : ''
-        const run = t.running && !s.info?.dormant ? ` ●${t.running}` : ''
-        return `${n.title} ×${t.count}${fail}${avg}${run}`
-      }
-      case 'leaf': {
-        const w = this.weight(n, s)
-        return `${n.title} ×${w}`
-      }
-      case 'agent':
-        return `${n.title} · ${s.agentCalls.get(n.key) ?? 0} appels`
-      default:
-        return n.title
-    }
+    // Étiquette = identification courte seulement ; les chiffres sont dans l'info-bulle (describe) au survol.
+    if (n.kind === 'core' && s) return s.name.toUpperCase()
+    if (n.kind === 'leaf') return n.title.length > LABEL_MAX ? n.title.slice(0, LABEL_MAX - 1) + '…' : n.title
+    return n.title
   }
 
   /** Détails HTML (échappés) pour l'info-bulle d'un neurone. */
@@ -738,6 +936,8 @@ export class NeuralGraph {
       const calls = all.reduce((a, x) => a + x.calls, 0)
       return head('COPILOT//GRID', 'nœud central — crédits partagés', '#00f0ff') + row('Sessions', String(all.length)) + row('Crédits', `${(nano / 1e9).toFixed(2)} AIU`) + row('Appels d’outils', String(calls))
     }
+    if (n.kind === 'machine') return this.describeMachine(row, head)
+    if (n.kind === 'run') return this.describeRun(n, row, head)
     if (!s) return head(n.title, '', '#fff')
     const color = '#' + n.color.getHexString()
     switch (n.kind) {
@@ -788,6 +988,53 @@ export class NeuralGraph {
     return head(n.title, '', color)
   }
 
+  private describeMachine(row: (k: string, v: string) => string, head: (t: string, s: string, c: string) => string): string {
+    const m = this.store.machine
+    const l = m.latest
+    // Couleur dynamique : la même que le nœud (menthe → ambre → rouge selon la charge)
+    const color = '#' + this.machine.color.getHexString()
+    const top = head('MACHINE', l?.model || 'ordinateur local', color)
+    if (!l) return top + row('Mesures', 'en attente…')
+    const min1 = m.cpuStats(60_000)
+    const min10 = m.cpuStats(600_000)
+    const recent = m.samples.slice(-120)
+    // Courbes à échelle fixe 0–100 % ; valeurs numériques uniquement, rien d'externe
+    const spark = (label: string, pts: number[]) =>
+      `<div class="spark" style="--c:${color}"><label>${esc(label)}</label>${sparkline(pts, color, 1)}</div>`
+    return (
+      top +
+      row('CPU', pct(l.cpu)) +
+      row('CPU moyen · 1 min', pct(min1.avg)) +
+      row('CPU pic · 10 min', pct(min10.peak)) +
+      row('Mémoire', `${gb(l.memUsed)} / ${gb(l.memTotal)} (${pct(l.memUsed / l.memTotal)})`) +
+      row('Cœurs logiques', String(l.cores)) +
+      spark('CPU · 2 MIN', recent.map((x) => x.cpu)) +
+      spark('MÉMOIRE · 2 MIN', recent.map((x) => x.memUsed / x.memTotal))
+    )
+  }
+
+  private describeRun(n: GNode, row: (k: string, v: string) => string, head: (t: string, s: string, c: string) => string): string {
+    const color = '#' + n.color.getHexString()
+    const r = this.runStat(n)!
+    const top = head(n.title, 'temps d’exécution', color)
+    if (!r.count)
+      return top + row('Lancements', '0') + `<div class="tt-note">Aucune exécution détectée dans les commandes des sessions (ex. pnpm test, dotnet build, playwright test).</div>`
+    const failPct = r.done ? Math.round((r.fails / r.done) * 100) : 0
+    const running = this.store.machine.running(n.run!)
+    return (
+      top +
+      row('Lancements', String(r.count)) +
+      row('Échecs', `${r.fails} (${failPct}%)`) +
+      row('Durée moyenne', r.done ? fmtRun(r.totalMs / r.done) : '—') +
+      row('Dernière durée', r.done ? fmtRun(r.lastMs) : '—') +
+      row('Plus longue', r.done ? fmtRun(r.maxMs) : '—') +
+      row('Temps cumulé', r.done ? fmtDur(r.totalMs) : '—') +
+      row('En cours', String(running)) +
+      row('Dernier lancement', ago(r.last)) +
+      (r.recent.length > 1 ? `<div class="spark" style="--c:${color}"><label>DERNIÈRES DURÉES</label>${sparkline(r.recent, color)}</div>` : '')
+    )
+  }
+
   // ---------- animation ----------
 
   update(dt: number) {
@@ -810,40 +1057,65 @@ export class NeuralGraph {
       maxes.set(key, m)
     }
 
-    const neighbors = new Set<GNode>()
-    if (this.selected) for (const e of this.edges) {
-      if (e.a === this.selected) neighbors.add(e.b)
-      else if (e.b === this.selected) neighbors.add(e.a)
-    }
     const refreshLabels = t - this.labelClock > 0.4
-    if (refreshLabels) this.labelClock = t
-    if (refreshLabels && this.hub.labelEl) {
-      const total = this.store.list().reduce((a, s) => a + s.credits, 0)
-      this.hub.labelEl.textContent = `COPILOT//GRID · ${total.toFixed(1)} AIU`
+    if (refreshLabels) {
+      this.labelClock = t
+      this.computeLabelDistances()
     }
+
+    // Ordinateur local : taille = CPU, cube = mémoire, couleur = charge (menthe → ambre → rouge)
+    const sys = this.store.machine.latest
+    const cpu = sys?.cpu ?? 0
+    const mem = sys ? sys.memUsed / sys.memTotal : 0
+    this.memShown += (mem - this.memShown) * k
+    const load = Math.max(cpu, Math.max(0, (mem - 0.7) / 0.3))
+    this.tmpColor.set(MACHINE_COLOR).lerp(C_AMBER, smooth(0.5, 0.8, load)).lerp(C_RED, smooth(0.8, 1, load))
+    this.machine.sprite.material.color.copy(this.tmpColor)
+    this.machine.color.copy(this.tmpColor)
+    const machineOn = !this.hiddenKinds.has('machine')
+    this.machineShell.visible = machineOn
+    this.machineRing.visible = machineOn
+    this.machineShell.scale.setScalar(3 + 7 * this.memShown)
+    this.machineShell.rotation.y += dt * 0.4
+    this.machineShell.rotation.x += dt * 0.15
+    const shellMat = this.machineShell.material as THREE.LineBasicMaterial
+    shellMat.color.copy(this.tmpColor)
+    shellMat.opacity = 0.25 + 0.4 * this.memShown
 
     for (const n of this.nodes) {
       n.pos.lerp(n.target, k)
       n.energy *= Math.exp(-dt * 1.6)
+      // Type de nœud masqué dans les réglages
+      const hiddenKind = this.hiddenKinds.has(n.kind)
+      n.sprite.visible = !hiddenKind
+      if (hiddenKind) {
+        if (n.labelEl) n.labelEl.style.opacity = '0'
+        continue
+      }
+      if (n.kind === 'machine') n.energy = Math.max(n.energy, cpu * 0.6)
       const dormant = n.cluster?.dormant ?? false
       const w = weights.get(n) ?? 0
       const max = n.kind === 'core' ? maxCore : maxes.get(n.cluster ?? null)?.[n.kind] ?? 0
       const [lo, hi] = SIZE[n.kind]
-      const target = max > 0 ? lo + (hi - lo) * Math.sqrt(w / max) : lo
+      const frac = n.kind === 'machine' ? cpu : max > 0 ? Math.sqrt(w / max) : 0
+      const target = lo + (hi - lo) * frac
       n.size += (target - n.size) * k
       const age = Math.min(1, (t - n.born) / 0.8)
-      const scale = n.size * (1 + 0.18 * Math.min(1, n.energy)) * age
+      const beat = n.kind === 'machine' ? 1 + 0.06 * Math.sin(t * (2 + cpu * 8)) : 1
+      const scale = n.size * (1 + 0.18 * Math.min(1, n.energy)) * age * beat
       n.sprite.scale.setScalar(Math.max(0.01, scale))
       n.sprite.position.copy(n.pos)
-      n.sprite.material.opacity = (dormant ? 0.22 : 0.55 + 0.35 * Math.min(1, n.energy)) * age
+      // Un satellite sans aucune exécution reste en retrait
+      const idle = n.kind === 'run' && w === 0 ? 0.55 : 1
+      n.sprite.material.opacity = (dormant ? 0.22 : 0.55 + 0.35 * Math.min(1, n.energy)) * age * idle
       if (n.labelEl) {
         if (refreshLabels) n.labelEl.textContent = this.labelText(n, n.cluster ? this.store.sessions.get(n.cluster.id) : undefined)
-        // Vue globale : sessions + activité récente seulement ; vue focalisée : tout le cerveau ciblé
-        const focused = this.focusId != null && this.focusId === n.cluster?.id
-        const always = n.kind === 'hub' || n.kind === 'core' || n === this.selected || neighbors.has(n)
-        const important = max > 0 && w / max > 0.6 && n.kind !== 'leaf'
-        const show = always || focused || n.energy > 0.35 || (this.focusId == null && this.clusters.size <= 1 && important)
-        n.labelEl.style.opacity = String(dormant ? 0.35 : show ? 1 : 0)
+        // Lisibilité : plein près du focus (≤ 1 saut), estompé à 2 sauts, invisible au-delà
+        const d = n === this.selected ? 0 : this.labelDist.get(n) ?? Infinity
+        const alerted = n.kind === 'core' && !!n.cluster && this.alerts.has(n.cluster.id)
+        const vis = alerted ? 1 : !this.labelsOn ? 0 : d <= this.labelNear ? 1 : d <= this.labelFar ? LABEL_FADED : 0
+        n.labelEl.style.opacity = String(vis * (dormant && !alerted ? 0.35 : 1))
+        n.labelEl.classList.toggle('alert', alerted)
         n.labelEl.classList.toggle('hot', n.energy > 0.5)
         n.labelEl.classList.toggle('selected', n === this.selected)
       }
@@ -853,8 +1125,9 @@ export class NeuralGraph {
     if (this.selected) {
       this.selRing.visible = true
       this.selRing.position.copy(this.selected.pos)
-      this.selRing.scale.setScalar(this.selected.size * 1.1 + 2.5 + Math.sin(t * 4) * 0.3)
-      ;(this.selRing.material as THREE.SpriteMaterial).rotation = -t * 0.8
+      // Anneau fin et fixe, collé au cœur lumineux du neurone ; seule l'opacité respire légèrement
+      this.selRing.scale.setScalar(Math.max(2.4, this.selected.size * 0.7))
+      ;(this.selRing.material as THREE.SpriteMaterial).opacity = 0.75 + 0.15 * Math.sin(t * 3)
     } else this.selRing.visible = false
 
     for (const c of this.clusters.values()) {
@@ -869,13 +1142,30 @@ export class NeuralGraph {
       c.shell.rotation.x += dt * 0.08
       c.fill.scale.setScalar((0.6 + r * 0.6) * (0.25 + c.context * 0.9))
       const fm = c.fill.material as THREE.MeshBasicMaterial
-      fm.color.copy(c.context > 0.8 ? new THREE.Color('#ff2a4a') : c.color)
+      const sm = c.shell.material as THREE.LineBasicMaterial
+      const rm = c.ring.material as THREE.SpriteMaterial
+      fm.color.copy(c.context > 0.8 ? C_RED : c.color)
       fm.opacity = c.dormant ? 0.03 : 0.06 + c.context * 0.14
-      ;(c.shell.material as THREE.LineBasicMaterial).opacity = c.dormant ? 0.08 : 0.22
+      sm.color.copy(c.color)
+      sm.opacity = c.dormant ? 0.08 : 0.22
       c.ring.position.copy(c.core.pos)
       c.ring.scale.setScalar(12 + r * 10)
-      ;(c.ring.material as THREE.SpriteMaterial).rotation = t * 0.3
-      ;(c.ring.material as THREE.SpriteMaterial).opacity = c.dormant ? 0.05 : 0.16
+      rm.color.copy(c.color)
+      rm.rotation = t * 0.3
+      rm.opacity = c.dormant ? 0.05 : 0.16
+      // Session qui attend une réponse : tout le cerveau pulse en rouge
+      const alerted = this.alerts.has(c.id)
+      c.core.sprite.material.color.copy(alerted ? C_RED : c.core.color)
+      if (alerted) {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 6)
+        fm.color.copy(C_RED)
+        fm.opacity = 0.16 + 0.24 * pulse
+        sm.color.copy(C_RED)
+        sm.opacity = 0.5 + 0.4 * pulse
+        rm.color.copy(C_RED)
+        rm.opacity = 0.35 + 0.4 * pulse
+        c.ring.scale.setScalar(12 + r * 10 + pulse * 6)
+      }
     }
     this.root.children.forEach((o) => {
       if (o.userData.spin) ((o as THREE.Sprite).material as THREE.SpriteMaterial).rotation = t * o.userData.spin
@@ -891,7 +1181,8 @@ export class NeuralGraph {
       e.hold = 0
       const dorm = e.a.cluster?.dormant || e.b.cluster?.dormant
       const base = 0.06 + 0.22 * Math.min(1, Math.log10(1 + e.traffic) / 2)
-      const inten = (dorm ? base * 0.35 : base) + e.flash * 0.6 + run
+      const hide = this.hiddenKinds.has(e.a.kind) || this.hiddenKinds.has(e.b.kind)
+      const inten = hide ? 0 : (dorm ? base * 0.35 : base) + e.flash * 0.6 + run
       const o = i * 6
       this.edgePos[o] = e.a.pos.x
       this.edgePos[o + 1] = e.a.pos.y
@@ -921,7 +1212,9 @@ export class NeuralGraph {
         const e = this.edge(p.a, p.b)
         e.flash = Math.max(e.flash, 0.8)
       }
+      const hid = this.hiddenKinds.has(p.a.kind) || this.hiddenKinds.has(p.b.kind)
       p.sprites.forEach((s, i) => {
+        s.visible = !hid
         const uu = Math.min(1, Math.max(0, u - i * 0.04))
         s.position.lerpVectors(p.a.pos, p.b.pos, uu)
         const fade = u > 1 ? Math.max(0, 1 - (u - 1) / 0.1) : 1

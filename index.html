@@ -24,6 +24,8 @@
           <div id="speed" class="speed" title="Vitesse de simulation (+ / -)">1×</div>
           <div id="clock" class="clock">--:--:--</div>
           <div class="winbtns">
+            <button id="btn-mute" title="Couper / rétablir le son (M)">♪</button>
+            <button id="btn-settings" title="Réglages (S)">⚙</button>
             <button id="btn-demo" title="Basculer démo / live (D)">◈</button>
             <button id="btn-full" title="Plein écran (F11)">⛶</button>
             <button id="btn-min" title="Réduire">—</button>
@@ -93,6 +95,10 @@
           <h2><span>TASK VECTOR</span><em id="prog-scope">PROGRESSION · ETA</em></h2>
           <div id="progress" class="progress"></div>
         </section>
+        <section class="panel" id="p-estimate">
+          <h2><span>GLOBAL ESTIMATE</span><em id="est-scope">AUTOPILOT · GOAL</em></h2>
+          <div id="estimate" class="estimate"></div>
+        </section>
         <section class="panel" id="p-ops">
           <h2><span>OPERATIONS</span><em id="ops-scope">TOTAL</em></h2>
           <div class="ops">
@@ -116,12 +122,24 @@
         </section>
       </footer>
 
-      <div class="legend3d">
+      <div class="legend3d" id="p-legend">
         <div><i class="lg-size"></i>taille ∝ utilisation réelle</div>
         <div><i class="lg-pkt"></i>paquet = interaction réelle</div>
         <div><i style="--c:#00f0ff"></i>requête LLM <i style="--c:#ff2bd6"></i>réponse <i style="--c:#ffb300"></i>crédits</div>
         <div><i style="--c:#39ff88"></i>résultat OK <i style="--c:#ff2a4a"></i>échec · ligne vive = appel en cours</div>
+        <div><i style="--c:#5ef0c8"></i>machine : taille = CPU, cube = RAM · satellites = durées build / tests</div>
       </div>
+      <div id="redalert" class="redalert hidden" role="alert" aria-live="assertive">
+        <div class="ra-vignette"></div>
+        <div class="ra-banner">
+          <div class="ra-stripes"></div>
+          <div class="ra-head"><span class="ra-icon">⚠</span><span class="ra-title">ALERTE · RÉPONSE ATTENDUE</span><span class="ra-icon">⚠</span></div>
+          <div id="ra-list" class="ra-list"></div>
+          <div class="ra-actions"><button id="ra-ack" class="ra-ack">ACQUITTER <kbd>Entrée</kbd></button></div>
+        </div>
+      </div>
+      <div id="toasts" class="toasts" aria-live="polite"></div>
+      <div id="settings" class="settings hidden"></div>
       <div id="banner" class="banner hidden">SIMULATION — AUCUNE SESSION COPILOT ACTIVE</div>
       <div class="frame"><i></i><i></i><i></i><i></i></div>
       <div id="boot" class="boot"><pre id="boot-text"></pre></div>

@@ -27,6 +27,7 @@ export class NeuralScene {
   private raycaster = new THREE.Raycaster()
   private tooltip: HTMLDivElement
   private hoverAt = 0
+  private bloomBase = 0.45
 
   constructor(private host: HTMLElement, private graph: NeuralGraph) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
@@ -77,7 +78,12 @@ export class NeuralScene {
     this.controls.maxDistance = 600
     this.controls.addEventListener('start', () => (this.lastInteract = this.clock.elapsedTime))
 
-    this.composer = new EffectComposer(this.renderer)
+    // Le rendu passe par des cibles hors écran : sans MSAA, les lignes fines (liaisons, paquets) apparaissent crénelées,
+    // car `antialias: true` du renderer ne s'applique qu'au rendu direct à l'écran.
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
+    target.texture.name = 'EffectComposer.rt1'
+    this.composer = new EffectComposer(this.renderer, target)
+    this.composer.setPixelRatio(this.renderer.getPixelRatio())
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.3, 0.35)
     this.composer.addPass(this.bloom)
@@ -99,6 +105,12 @@ export class NeuralScene {
     new ResizeObserver(() => this.resize()).observe(host)
     this.resize()
     this.loop()
+  }
+
+  /** Réglages de rendu : intensité du halo et rotation automatique de la caméra. */
+  setLook(look: { bloom: number; autoRotate: boolean }) {
+    this.bloomBase = look.bloom
+    this.controls.autoRotate = look.autoRotate
   }
 
   private onPick(ev: MouseEvent, singleOnly = false) {
@@ -185,7 +197,7 @@ export class NeuralScene {
     this.dust.position.y = Math.sin(t * 0.2) * 3
     this.cyber.uniforms.uTime.value = t
     this.cyber.uniforms.uGlitch.value = this.graph.glitch
-    this.bloom.strength = 0.45 + this.graph.glitch * 0.4
+    this.bloom.strength = this.bloomBase + this.graph.glitch * 0.4
 
     this.composer.render()
     this.labels.render(this.scene, this.camera)

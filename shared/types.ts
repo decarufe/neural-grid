@@ -2,6 +2,12 @@
 
 export type Category = 'command' | 'edit' | 'read' | 'skill' | 'mcp' | 'subagent' | 'web' | 'system'
 
+/** Mode de travail d'une session Copilot. `autopilot` = exécution autonome vers un objectif (goal). */
+export type SessionMode = 'interactive' | 'plan' | 'autopilot'
+
+/** Nature d'une commande chronométrée : compilation ou famille de tests. */
+export type RunKind = 'build' | 'unit' | 'ui' | 'system'
+
 interface Base {
   sessionId: string
   ts: number
@@ -46,12 +52,32 @@ export type NeuralEvent =
       label: string
       /** Fichiers touchés (éditions) */
       files?: string[]
+      /** Compilation / tests détectés dans la commande (jamais le contenu de la commande) */
+      run?: RunKind
       agentId?: string
       /** Modèle qui a émis l'appel */
       model?: string
       success?: boolean
     })
+  | (Base & { kind: 'mode'; mode: SessionMode })
+  /** La session attend une décision de l'utilisateur (permission à accorder) ; les questions passent par l'outil ask_user. */
+  | (Base & { kind: 'wait'; phase: 'start' | 'end'; reason: 'permission'; requestId: string })
+  /** Fin de tâche déclarée par l'agent. */
+  | (Base & { kind: 'done'; success: boolean })
   | (Base & { kind: 'subagent'; phase: 'start' | 'end'; agentId: string; name: string; model?: string })
+
+/** Échantillon de charge de l'ordinateur local (1 Hz), calculé dans le processus principal. */
+export interface SysMetrics {
+  ts: number
+  /** utilisation CPU globale, 0..1 */
+  cpu: number
+  /** mémoire utilisée / totale, en octets */
+  memUsed: number
+  memTotal: number
+  cores: number
+  /** modèle de processeur (affichage seulement) */
+  model: string
+}
 
 export interface SessionInfo {
   id: string
@@ -81,13 +107,47 @@ export interface ProgressInfo {
   phase?: string
 }
 
+/** Estimation globale d'une session longue (autopilot ou objectif / goal). */
+export interface EstimateInfo {
+  sessionId: string
+  startTs: number
+  /** fin estimée (fin réelle si l'objectif est atteint) ; null tant qu'aucune estimation n'est possible */
+  endTs: number | null
+  /** 0..1 */
+  ratio: number
+  state: 'working' | 'waiting' | 'done'
+  /** d'où vient l'estimation : modèle (mise à jour périodique), plan.md ou heuristique */
+  source: 'model' | 'plan' | 'heuristic'
+  /** horodatage de la dernière estimation du modèle */
+  modelAt: number | null
+  /** prochaine demande au modèle prévue (null = aucune) */
+  nextAt: number | null
+  /** une demande au modèle est en cours */
+  pending: boolean
+}
+
+/** Réglages que le processus principal doit connaître (le reste de la configuration vit dans le renderer). */
+export interface AppConfig {
+  /** nombre minimal de sessions récentes conservées à l'écran, même inactives */
+  keepRecent: number
+  /** une session modifiée depuis moins de ce nombre de minutes reste suivie */
+  activeWindowMin: number
+  /** autorise les demandes d'estimation au modèle */
+  aiEstimate: boolean
+}
+
 export interface NeuralApi {
   onEvents(cb: (events: NeuralEvent[]) => void): () => void
   onSessions(cb: (sessions: SessionInfo[]) => void): () => void
   onProgress(cb: (p: ProgressInfo) => void): () => void
+  onEstimates(cb: (list: EstimateInfo[]) => void): () => void
   onMode(cb: (mode: 'live' | 'demo') => void): () => void
+  onSys(cb: (m: SysMetrics) => void): () => void
   setMode(mode: 'auto' | 'demo'): void
   setDemoSpeed(speed: number): void
+  setConfig(cfg: AppConfig): void
+  /** fait clignoter la fenêtre dans la barre des tâches tant qu'une alerte n'est pas acquittée */
+  attention(on: boolean): void
   ready(): void
   toggleFullscreen(): void
   minimize(): void

@@ -1,0 +1,272 @@
+import type { AlertManager } from '../alerts'
+import type { SoundEngine } from '../audio'
+import {
+  CATEGORIES, CATEGORY_LABELS, EVENTS, NODE_LABELS, NODE_TYPES, OPS_IDS, OPS_LABELS, PANEL_IDS, PANEL_LABELS, SEVERITY_COLOR, SEVERITY_LABEL,
+  SOUND_IDS, SOUND_LABELS, type Settings, type SettingsStore
+} from '../settings'
+
+type Path = (string | number)[]
+type Child = Node | string | null | undefined
+
+const TABS = [
+  { id: 'general', label: 'GÉNÉRAL' },
+  { id: 'sounds', label: 'SONS & ALERTES' },
+  { id: 'display', label: 'AFFICHAGE' },
+  { id: 'nodes', label: 'NŒUDS' },
+  { id: 'sessions', label: 'SESSIONS' },
+  { id: 'colors', label: 'COULEURS' }
+] as const
+type TabId = (typeof TABS)[number]['id']
+
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...kids: Child[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+  for (const c of kids) if (c != null) el.append(c)
+  return el
+}
+
+const getAt = (o: any, p: Path) => p.reduce((a, k) => a?.[k], o)
+const setAt = (o: any, p: Path, v: unknown) => {
+  const parent = getAt(o, p.slice(0, -1))
+  if (parent) parent[p[p.length - 1]] = v
+}
+
+/**
+ * Panneau de configuration : sons et alertes, volume global, panneaux et contenus affichés, types de nœuds,
+ * historique de sessions, couleurs. Chaque contrôle écrit directement dans le SettingsStore (sauvegarde + application immédiates).
+ */
+export class SettingsPanel {
+  private tab: TabId = 'general'
+  private body!: HTMLElement
+  private tabsEl!: HTMLElement
+
+  constructor(private root: HTMLElement, private store: SettingsStore, private audio: SoundEngine, private alerts: () => AlertManager) {
+    root.addEventListener('pointerdown', (e) => {
+      if (e.target === root) this.close()
+    })
+    this.build()
+  }
+
+  get isOpen(): boolean {
+    return !this.root.classList.contains('hidden')
+  }
+
+  open() {
+    this.root.classList.remove('hidden')
+    this.renderBody()
+  }
+
+  close() {
+    this.root.classList.add('hidden')
+  }
+
+  toggle() {
+    if (this.isOpen) this.close()
+    else this.open()
+  }
+
+  private build() {
+    const close = h('button', { class: 'st-close', title: 'Fermer (Échap)' }, '✕')
+    close.addEventListener('click', () => this.close())
+    this.tabsEl = h('nav', { class: 'st-tabs' })
+    this.body = h('div', { class: 'st-body' })
+    const reset = h('button', { class: 'st-btn danger' }, 'RÉINITIALISER TOUT')
+    reset.addEventListener('click', () => {
+      if (confirm('Remettre tous les réglages à leurs valeurs par défaut ?')) {
+        this.store.reset()
+        this.renderBody()
+      }
+    })
+    const win = h(
+      'div',
+      { class: 'st-window', role: 'dialog', 'aria-label': 'Réglages' },
+      h('header', {}, h('h2', {}, 'RÉGLAGES'), close),
+      h('div', { class: 'st-main' }, this.tabsEl, this.body),
+      h('footer', {}, h('span', { class: 'st-note' }, 'Les réglages sont enregistrés automatiquement.'), reset)
+    )
+    this.root.replaceChildren(win)
+    this.renderTabs()
+  }
+
+  private renderTabs() {
+    this.tabsEl.replaceChildren(
+      ...TABS.map((t) => {
+        const b = h('button', { class: 'st-tab' + (t.id === this.tab ? ' on' : '') }, t.label)
+        b.addEventListener('click', () => {
+          this.tab = t.id
+          this.renderTabs()
+          this.renderBody()
+        })
+        return b
+      })
+    )
+  }
+
+  private renderBody() {
+    const s = this.store.value
+    const sections: Record<TabId, () => Child[]> = {
+      general: () => this.general(s),
+      sounds: () => this.sounds(s),
+      display: () => this.display(),
+      nodes: () => this.nodes(),
+      sessions: () => this.sessions(),
+      colors: () => this.colors()
+    }
+    this.body.replaceChildren(...(sections[this.tab]().filter(Boolean) as Node[]))
+  }
+
+  // ---------- contrôles ----------
+
+  private mutate(path: Path, value: unknown) {
+    this.store.update((s) => setAt(s, path, value))
+  }
+
+  private toggle_(path: Path): HTMLElement {
+    const input = h('input', { type: 'checkbox' })
+    input.checked = !!getAt(this.store.value, path)
+    input.addEventListener('change', () => this.mutate(path, input.checked))
+    return h('label', { class: 'sw' }, input, h('i'))
+  }
+
+  private range(path: Path, min: number, max: number, step: number, fmt: (v: number) => string): HTMLElement {
+    const input = h('input', { type: 'range', min: String(min), max: String(max), step: String(step) })
+    const out = h('output')
+    const v = Number(getAt(this.store.value, path))
+    input.value = String(v)
+    out.textContent = fmt(v)
+    input.addEventListener('input', () => {
+      out.textContent = fmt(Number(input.value))
+      this.mutate(path, Number(input.value))
+    })
+    return h('span', { class: 'rng' }, input, out)
+  }
+
+  private select(path: Path, options: [string, string][]): HTMLSelectElement {
+    const sel = h('select')
+    for (const [value, label] of options) sel.append(h('option', { value }, label))
+    sel.value = String(getAt(this.store.value, path))
+    sel.addEventListener('change', () => this.mutate(path, sel.value))
+    return sel
+  }
+
+  private color(path: Path): HTMLElement {
+    const input = h('input', { type: 'color' })
+    input.value = String(getAt(this.store.value, path))
+    input.addEventListener('input', () => this.mutate(path, input.value))
+    return input
+  }
+
+  private row(label: string, hint: string | null, control: Child): HTMLElement {
+    return h('div', { class: 'st-row' }, h('div', { class: 'st-lbl' }, h('b', {}, label), hint ? h('small', {}, hint) : null), h('div', { class: 'st-ctl' }, control))
+  }
+
+  private title(text: string): HTMLElement {
+    return h('h3', {}, text)
+  }
+
+  private btn(label: string, onClick: () => void, cls = ''): HTMLElement {
+    const b = h('button', { class: 'st-btn ' + cls }, label)
+    b.addEventListener('click', onClick)
+    return b
+  }
+
+  private grid(items: [string, Path][]): HTMLElement {
+    return h('div', { class: 'st-grid' }, ...items.map(([label, path]) => h('label', { class: 'st-chk' }, this.toggle_(path), h('span', {}, label))))
+  }
+
+  // ---------- onglets ----------
+
+  private general(s: Settings): Child[] {
+    const pct = (v: number) => `${Math.round(v * 100)} %`
+    return [
+      this.title('Son'),
+      this.row('Volume global', 'S’applique à tous les sons de l’application', this.range(['volume'], 0, 1, 0.01, pct)),
+      this.row('Muet', 'Coupe tous les sons ; les alertes visuelles restent actives', this.toggle_(['muted'])),
+      this.title('Alerte quand une session attend une réponse'),
+      this.row('Alerte rouge plein écran', 'Vignette rouge pulsante, bandeau et minuteur ; Entrée pour acquitter', this.toggle_(['alert', 'redAlert'])),
+      this.row('Délai avant alerte', 'Les permissions accordées automatiquement en quelques instants ne déclenchent rien', this.range(['alert', 'graceSec'], 0, 30, 1, (v) => `${v} s`)),
+      this.row('Répétition du son', 'Les alertes critiques se répètent tant qu’elles ne sont pas acquittées', this.range(['alert', 'repeatSec'], 2, 120, 1, (v) => `${v} s`)),
+      this.row('Clignotement de la fenêtre', 'Dans la barre des tâches, si l’application n’a pas le focus', this.toggle_(['alert', 'flashWindow'])),
+      this.row('Notifications brèves', 'Petit message à l’écran pour les événements non critiques', this.toggle_(['alert', 'toasts'])),
+      h('div', { class: 'st-actions' }, this.btn('TESTER : PERMISSION', () => this.alerts().test('permission')), this.btn('TESTER : QUESTION', () => this.alerts().test('question'))),
+      this.title('Estimation par le modèle'),
+      this.row('Estimation globale par le modèle', 'Toutes les 10 min pour les sessions autopilot / goal actives (≈ 0,5 AIU par demande)', this.toggle_(['ai', 'estimate']))
+    ]
+  }
+
+  private sounds(_s: Settings): Child[] {
+    const opts = SOUND_IDS.map((id) => [id, SOUND_LABELS[id]] as [string, string])
+    const head = h('div', { class: 'st-note' }, 'Plus la gravité est élevée, plus le son par défaut est fort et intrusif. Chaque son est réglable ; le volume global s’applique par-dessus.')
+    const rows = EVENTS.map((ev) => {
+      const test = this.btn('▶', () => {
+        const cur = this.store.value.sounds[ev.id]
+        this.audio.play(cur.sound, cur.volume)
+      })
+      test.title = 'Écouter'
+      return h(
+        'div',
+        { class: 'st-sound' },
+        h('span', { class: 'sev', style: `--c:${SEVERITY_COLOR[ev.severity]}` }, SEVERITY_LABEL[ev.severity]),
+        h('div', { class: 'st-lbl' }, h('b', {}, ev.label), h('small', {}, ev.hint + (ev.repeat ? ' · répété jusqu’à acquittement' : ''))),
+        this.toggle_(['sounds', ev.id, 'enabled']),
+        this.select(['sounds', ev.id, 'sound'], opts),
+        this.range(['sounds', ev.id, 'volume'], 0, 1, 0.01, (v) => `${Math.round(v * 100)} %`),
+        test
+      )
+    })
+    return [head, h('div', { class: 'st-sounds' }, ...rows)]
+  }
+
+  private display(): Child[] {
+    return [
+      this.title('Panneaux affichés'),
+      this.grid(PANEL_IDS.map((p) => [PANEL_LABELS[p], ['panels', p]] as [string, Path])),
+      this.title('Contenu des panneaux'),
+      h('div', { class: 'st-sub' }, 'Operations — statistiques affichées'),
+      this.grid(OPS_IDS.map((o) => [OPS_LABELS[o], ['content', 'ops', o]] as [string, Path])),
+      this.row('Lignes du tableau d’outils', 'Synaptic Load', this.range(['content', 'toolsRows'], 3, 20, 1, (v) => String(v))),
+      this.row('Sessions listées dans l’estimation globale', 'Global Estimate', this.range(['content', 'estimateRows'], 1, 8, 1, (v) => String(v))),
+      this.row('Lignes conservées dans le flux d’événements', 'Event Stream', this.range(['content', 'logLines'], 20, 300, 10, (v) => String(v))),
+      this.row('Colonne ETA', 'Task Vector', this.toggle_(['content', 'taskEta'])),
+      this.row('Colonne coût projeté', 'Task Vector', this.toggle_(['content', 'taskCost']))
+    ]
+  }
+
+  private nodes(): Child[] {
+    return [
+      this.title('Types de nœuds affichés'),
+      this.grid(NODE_TYPES.map((t) => [NODE_LABELS[t], ['nodes', 'show', t]] as [string, Path])),
+      this.title('Étiquettes'),
+      this.row('Afficher les étiquettes', null, this.toggle_(['nodes', 'labels'])),
+      this.row('Étiquettes nettes jusqu’à', 'Nombre de sauts depuis le nœud sélectionné (ou le centre)', this.range(['nodes', 'labelNear'], 0, 4, 1, (v) => `${v} saut${v > 1 ? 's' : ''}`)),
+      this.row('Étiquettes estompées jusqu’à', 'Au-delà, l’étiquette est invisible', this.range(['nodes', 'labelFar'], 0, 6, 1, (v) => `${v} saut${v > 1 ? 's' : ''}`))
+    ]
+  }
+
+  private sessions(): Child[] {
+    return [
+      this.title('Historique de sessions'),
+      this.row('Sessions récentes conservées', 'Affichées même inactives depuis longtemps (estompées)', this.range(['sessions', 'keepRecent'], 0, 20, 1, (v) => String(v))),
+      this.row('Fenêtre d’activité', 'Une session modifiée depuis moins de ce délai reste suivie', this.range(['sessions', 'activeWindowMin'], 5, 240, 5, (v) => (v >= 60 ? `${Math.floor(v / 60)} h ${String(v % 60).padStart(2, '0')}` : `${v} min`)))
+    ]
+  }
+
+  private colors(): Child[] {
+    const picker = (label: string, path: Path) => h('label', { class: 'st-color' }, this.color(path), h('span', {}, label))
+    return [
+      this.title('Accents de l’interface'),
+      h('div', { class: 'st-colors' }, picker('Cyan', ['theme', 'cyan']), picker('Magenta', ['theme', 'magenta']), picker('Ambre', ['theme', 'amber']), picker('Vert', ['theme', 'green']), picker('Rouge (échecs)', ['theme', 'red'])),
+      this.title('Catégories d’outils'),
+      h('div', { class: 'st-colors' }, ...CATEGORIES.map((c) => picker(CATEGORY_LABELS[c], ['theme', 'categories', c]))),
+      this.title('Couleurs des sessions (dans l’ordre)'),
+      h('div', { class: 'st-colors' }, ...Array.from({ length: 8 }, (_, i) => picker(`Session ${i + 1}`, ['theme', 'palette', i]))),
+      this.title('Rendu'),
+      this.row('Intensité du halo (bloom)', null, this.range(['theme', 'bloom'], 0, 1.5, 0.05, (v) => v.toFixed(2))),
+      this.row('Rotation automatique de la caméra', null, this.toggle_(['theme', 'autoRotate'])),
+      h('div', { class: 'st-actions' }, this.btn('RÉINITIALISER LES COULEURS', () => {
+        this.store.reset('theme')
+        this.renderBody()
+      }))
+    ]
+  }
+}

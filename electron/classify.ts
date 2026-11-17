@@ -1,10 +1,99 @@
-import type { Category } from '../shared/types'
+import type { Category, RunKind } from '../shared/types'
 
 export interface Classified {
   category: Category
   group: string
   label: string
   files?: string[]
+  run?: RunKind
+}
+
+// ---------- compilation / tests ----------
+
+/** Commandes qui lisent, écrivent ou manipulent du texte : un mot « build » ou « test » n'y désigne pas une exécution. */
+const NOT_A_RUN =
+  /^(git|gh|grep|egrep|rg|findstr|select-string|cat|type|echo|printf|write-host|write-output|ls|dir|get-childitem|get-content|set-content|add-content|out-file|new-item|test-path|resolve-path|rename-item|sed|awk|head|tail|more|less|cd|set-location|pushd|popd|mkdir|md|rm|del|remove-item|cp|copy|copy-item|mv|move|move-item|touch|code|open|start|explorer|which|where|get-command|curl|wget|invoke-webrequest|man|help|kill|pkill|taskkill|stop-process|pip3?|rimraf|prettier|eslint|node\s+-e)\b/i
+
+/** Installation, inspection ou aide d'un outil : il n'exécute ni compilation ni test. */
+const NO_EXEC =
+  /\b(?:npm|pnpm|yarn|bun)\b[^&|;]*?\s(?:install|i|add|remove|rm|uninstall|update|upgrade|up|ls|list|why|info|view|outdated|audit|init|link|dedupe|prune)\b|\bdotnet\s+(?:add|new|tool|restore|nuget)\b|\b(?:playwright|cypress)\s+(?:install|install-deps|open|show-report|codegen)\b|\b(?:go|cargo)\s+(?:install|get|mod|add|remove|new|init)\b|(?:^|\s)--(?:version|help)(?:\s|$)/i
+
+/** Options dont la valeur ne doit jamais compter : filtres de dossier/paquet et exclusions. */
+const VALUE_OPTIONS =
+  /(?:^|\s)(?:--filter|-F|--dir|-C|--prefix|--cwd|--workspace|--exclude|--ignore|--testPathIgnorePatterns|--grep-invert|-x)(?:=|\s+)\S+/g
+
+/** Une famille « par mot-clé » n'a de sens que si un lanceur ou un gestionnaire de paquets est présent. */
+const RUNNER =
+  /\b(npm|pnpm|yarn|bun|npx|bunx|vitest|jest|mocha|pytest|dotnet|go|cargo|mvnw?|gradlew?|make|ctest|python3?|node|deno|ng|php|rspec|bundle|rake|tox|nox)\b/
+
+const UI_RUN =
+  /\b(playwright|cypress|puppeteer|selenium|webdriver|wdio|testcafe|nightwatch|detox|appium)\b/
+const UI_KEYWORD = /\be2e\b|\bui[-_]tests?\b|\btests?[:\-_.](ui|visual|browser|gui)\b/
+const SYSTEM_KEYWORD =
+  /\b(system|integration|acceptance|smoke|functional|contract)[-_ :]?tests?\b|\btests?[:\-_.](system|integration|int|acceptance|smoke|functional|contract)\b|\btests?[\\/](system|integration|acceptance|smoke)(?=[\\/\s]|$)/
+/** `dotnet test --filter Category=UI` / `FullyQualifiedName~Integration` (mais pas `Category!=UI`). */
+const DOTNET_FILTER_UI = /\bdotnet\b.*--filter\s+[\w.]*(?<!!)[=~]\s*[\w.]*\b(?:ui|gui|e2e)\b/
+const DOTNET_FILTER_SYSTEM = /\bdotnet\b.*--filter\s+[\w.]*(?<!!)[=~]\s*[\w.]*(?:integration|system|acceptance|smoke)/
+
+const UNIT_RUN =
+  /\b(vitest|jest|mocha|jasmine|karma|pytest|nosetests|phpunit|rspec|minitest|xunit|nunit|mstest|ctest|bats)\b|\bdotnet\s+(?:\S+\s+)*test\b|\bpython3?\s+-m\s+(?:pytest|unittest)\b|\b(?:go|cargo|ng|deno|bun|swift|flutter|dart|mix)\s+test\b|\bmvnw?\b.*\btest\b|\bgradlew?\b.*\btest\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:-[\w-]+\s+)*test(?::[\w-]+)?(?=[\s"')};&|]|$)|\btest:unit\b|\bmake\s+(?:-\S+\s+)*(?:tests?|check)\b/
+const BUILD_RUN =
+  /\b(tsc|msbuild|webpack|rollup|esbuild|tsup|javac|kotlinc|rustc)\b|\bdotnet\s+(?:\S+\s+)*(?:build|publish|msbuild|pack)\b|\bcargo\s+(?:build|check|clippy)\b|\bgo\s+(?:build|vet)\b|\bmvnw?\b.*\b(?:compile|package|install|verify)\b|\bgradlew?\b.*\b(?:build|assemble\w*|compile\w*)\b|(?:^|\s)(?:sudo\s+)?(?:make(?!\s+(?:\S+\s+)*?(?:tests?|check|clean|distclean|install|help|-n|--version)\b)|ninja(?!\s+-t\b)|gcc|g\+\+|clang|clang\+\+)\b|\bcmake\s+--build\b|\b(?:vite|electron-vite|next|nuxt|ng|astro|remix|gatsby|turbo|nx)\s+(?:run\s+)?build\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:-[\w-]+\s+)*(?:build|compile|typecheck|tsc)(?::[\w-]+)?(?=[\s"')};&|]|$)|\bpython3?\s+-m\s+(?:py_compile|compileall)\b/
+
+const RUN_ORDER: RunKind[] = ['ui', 'system', 'unit', 'build']
+
+/** Retire les corps de here-string PowerShell et de heredoc bash : ce sont des données, pas des commandes. */
+function stripInlineData(command: string): string {
+  return command
+    .replace(/@(['"])[\s\S]*?\1@/g, ' ')
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, ' ')
+}
+
+function matches(kind: RunKind, raw: string, seg: string): boolean {
+  const withRunner = RUNNER.test(seg)
+  switch (kind) {
+    case 'ui':
+      return UI_RUN.test(seg) || (withRunner && UI_KEYWORD.test(seg)) || DOTNET_FILTER_UI.test(raw)
+    case 'system':
+      return (withRunner && SYSTEM_KEYWORD.test(seg)) || DOTNET_FILTER_SYSTEM.test(raw)
+    case 'unit':
+      return UNIT_RUN.test(seg)
+    case 'build':
+      return BUILD_RUN.test(seg)
+  }
+}
+
+/**
+ * Détecte si une commande shell lance une compilation ou une famille de tests.
+ * Une commande composée (`pnpm build && pnpm test:e2e`) retient la famille la plus « haute » :
+ * UI > système > unitaire > compilation. Seule la nature est conservée, jamais la commande.
+ */
+export function classifyRun(command: string): RunKind | undefined {
+  if (!command) return undefined
+  const text = stripInlineData(command.slice(0, 8000))
+    .slice(0, 3000)
+    .replace(/\.(cmd|exe|bat|ps1)\b/gi, '')
+    // Guillemets et parenthèses : `cmd /c "pnpm test"`, `(cd app && pnpm test)`, `Measure-Command { … }`
+    .replace(/["'`(){}]/g, ' ')
+  let best = -1
+  for (let seg of text.split(/&&|\|\||[;|\r\n]+/)) {
+    seg = seg.trim().replace(/^[&@]\s*/, '').replace(/^(?:\w+=\S*\s+)+/, '').replace(/^call\s+/i, '')
+    if (!seg || NOT_A_RUN.test(seg)) continue
+    const raw = seg.replace(/\s+/g, ' ')
+    // Les options à valeur (--filter web, -C app, --exclude e2e, -x test) ne désignent pas ce qui est exécuté
+    const cleaned = raw.replace(VALUE_OPTIONS, ' ').replace(/\byarn\s+workspaces?\s+\S+/g, 'yarn').replace(/\s--?[\w-]+=\S+/g, ' ')
+    const lower = cleaned.toLowerCase()
+    if (NO_EXEC.test(lower)) continue
+    // Fichiers de configuration (vitest.config.ts, jest.config.js…) : jamais un lancement
+    const seg2 = lower.replace(/[\w@./\-]*\.config(?:\.\w+)?/g, ' ')
+    for (let i = 0; i < RUN_ORDER.length; i++) {
+      if (matches(RUN_ORDER[i], raw.toLowerCase(), seg2)) {
+        if (best === -1 || i < best) best = i
+        break
+      }
+    }
+  }
+  return best === -1 ? undefined : RUN_ORDER[best]
 }
 
 const COMMAND = /^(powershell|pwsh|bash|shell|sh|cmd|run_in_terminal|terminal|exec|write_powershell|write_bash)$/i
@@ -56,7 +145,8 @@ export function classifyTool(toolName: string, args: unknown, mcpServers: string
 
   if (COMMAND.test(name)) {
     const cmd = str(a.command) ?? str(a.cmd) ?? str(a.input) ?? ''
-    return { category: 'command', group: name.toLowerCase(), label: truncate(cmd || name) }
+    const run = classifyRun(cmd)
+    return { category: 'command', group: name.toLowerCase(), label: truncate(cmd || name), ...(run ? { run } : {}) }
   }
   if (COMMAND_AUX.test(name)) {
     return { category: 'command', group: name.replace(/^(read|stop|list)_/i, '').toLowerCase(), label: name }

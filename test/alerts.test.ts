@@ -1,0 +1,275 @@
+import { describe, expect, it } from 'vitest'
+import type { NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import { createContext, normalize } from '../electron/normalize'
+import { selectSessions } from '../electron/watcher'
+import { Store } from '../src/state'
+import { AlertManager, QUESTION_TOOLS, type AlertSink, type AlertView } from '../src/alerts'
+import { defaultSettings, EVENTS, SettingsStore, sanitizeSettings, SOUND_IDS } from '../src/settings'
+import { PRESETS, soundDuration } from '../src/audio'
+
+class MemoryStorage {
+  data = new Map<string, string>()
+  getItem(k: string) {
+    return this.data.get(k) ?? null
+  }
+  setItem(k: string, v: string) {
+    this.data.set(k, v)
+  }
+}
+
+describe('réglages', () => {
+  it('valeurs par défaut : un son par événement, volumes plus forts pour les alertes critiques', () => {
+    const d = defaultSettings()
+    for (const e of EVENTS) expect(d.sounds[e.id]).toMatchObject({ enabled: true, sound: e.sound, volume: e.volume })
+    const vol = (id: string) => d.sounds[id as keyof typeof d.sounds].volume
+    expect(vol('permission')).toBeGreaterThan(vol('idle'))
+    expect(vol('idle')).toBeGreaterThan(vol('failure'))
+    expect(vol('failure')).toBeGreaterThan(vol('session') - 0.01)
+  })
+  it('sanitizeSettings : ignore ce qui est invalide et borne les nombres', () => {
+    const s = sanitizeSettings({
+      volume: 9, muted: 'oui', sounds: { permission: { sound: 'inconnu', volume: -3, enabled: false }, idle: { sound: 'ping' } },
+      alert: { graceSec: 999, repeatSec: 0 }, theme: { cyan: 'rouge', magenta: '#ABCDEF', palette: ['#111111', 'x'] },
+      nodes: { labelNear: 4, labelFar: 1, show: { leaf: false } }, panels: { log: false }, content: { toolsRows: 1000, ops: { calls: false } },
+      sessions: { keepRecent: -5, activeWindowMin: 99999 }, ai: { estimate: false }, extra: 'ignoré'
+    })
+    expect(s.volume).toBe(1)
+    expect(s.muted).toBe(false) // mauvais type → défaut
+    expect(s.sounds.permission).toMatchObject({ sound: 'klaxon', volume: 0, enabled: false })
+    expect(s.sounds.idle.sound).toBe('ping')
+    expect(s.alert).toMatchObject({ graceSec: 30, repeatSec: 2 })
+    expect(s.theme.cyan).toBe('#00f0ff')
+    expect(s.theme.magenta).toBe('#abcdef')
+    expect(s.theme.palette[0]).toBe('#111111')
+    expect(s.theme.palette[1]).toBe(defaultSettings().theme.palette[1])
+    expect(s.nodes.labelFar).toBe(4) // jamais en dessous de labelNear
+    expect(s.nodes.show.leaf).toBe(false)
+    expect(s.panels.log).toBe(false)
+    expect(s.content.toolsRows).toBe(20)
+    expect(s.content.ops.calls).toBe(false)
+    expect(s.sessions).toEqual({ keepRecent: 0, activeWindowMin: 240 })
+    expect(s.ai.estimate).toBe(false)
+    expect(sanitizeSettings(null)).toEqual(defaultSettings())
+    expect(sanitizeSettings('texte')).toEqual(defaultSettings())
+  })
+  it('SettingsStore : persistance, notification, réinitialisation, stockage illisible', () => {
+    const storage = new MemoryStorage()
+    const a = new SettingsStore(storage)
+    let calls = 0
+    a.onChange(() => calls++)
+    a.update((s) => {
+      s.volume = 0.25
+      s.sounds.idle.sound = 'ping'
+    })
+    expect(calls).toBe(1)
+    const b = new SettingsStore(storage) // relecture
+    expect(b.value.volume).toBe(0.25)
+    expect(b.value.sounds.idle.sound).toBe('ping')
+    b.reset('sounds')
+    expect(b.value.sounds.idle.sound).toBe('chime')
+    expect(b.value.volume).toBe(0.25)
+    b.reset()
+    expect(b.value.volume).toBe(defaultSettings().volume)
+    storage.setItem('neuralgrid.settings.v1', '{pas du json')
+    expect(new SettingsStore(storage).value).toEqual(defaultSettings())
+    expect(new SettingsStore(null).value).toEqual(defaultSettings()) // sans stockage
+  })
+  it('chaque son proposé est défini ; la gravité détermine l’intrusion par défaut', () => {
+    for (const id of SOUND_IDS) expect(PRESETS[id]).toBeDefined()
+    expect(PRESETS.none).toEqual([])
+    expect(soundDuration('klaxon')).toBeGreaterThan(1.5)
+    expect(soundDuration('blip')).toBeLessThan(0.2)
+    const d = defaultSettings()
+    expect(soundDuration(d.sounds.permission.sound)).toBeGreaterThan(soundDuration(d.sounds.session.sound))
+  })
+})
+
+describe('événements d’attente', () => {
+  it('normalize : permission.requested / completed et session.task_complete', () => {
+    const ctx = createContext('s', [])
+    expect(normalize({ type: 'permission.requested', timestamp: '2026-11-17T05:00:00Z', data: { requestId: 'r1' } }, ctx)).toMatchObject({ kind: 'wait', phase: 'start', reason: 'permission', requestId: 'r1' })
+    expect(normalize({ type: 'permission.completed', data: { requestId: 'r1' } }, ctx)).toMatchObject({ kind: 'wait', phase: 'end', requestId: 'r1' })
+    expect(normalize({ type: 'permission.requested', data: {} }, ctx)).toBeNull()
+    expect(normalize({ type: 'session.task_complete', data: { success: true, summary: 'texte' } }, ctx)).toEqual(expect.objectContaining({ kind: 'done', success: true }))
+    expect(JSON.stringify(normalize({ type: 'session.task_complete', data: { success: false, summary: 'SECRET' } }, ctx))).not.toContain('SECRET')
+  })
+  it('QUESTION_TOOLS reconnaît les outils qui attendent une réponse', () => {
+    expect(QUESTION_TOOLS.test('ask_user')).toBe(true)
+    expect(QUESTION_TOOLS.test('vscode_askQuestions')).toBe(true)
+    expect(QUESTION_TOOLS.test('view')).toBe(false)
+  })
+})
+
+describe('AlertManager', () => {
+  const NOW = 1_700_000_000_000
+  function setup(over: (s: ReturnType<typeof defaultSettings>) => void = () => {}) {
+    const store = new Store()
+    store.setInfos([info('a'), info('b', { dormant: true })])
+    const settings = new SettingsStore(new MemoryStorage())
+    settings.update(over)
+    const played: string[] = []
+    const toasts: string[] = []
+    let attention = false
+    const changes: AlertView[][] = []
+    const sink: AlertSink = { changed: (l) => changes.push(l), toast: (t) => toasts.push(t), attention: (on) => (attention = on) }
+    let now = NOW
+    const m = new AlertManager(store, settings, { playEvent: (id) => played.push(id) }, sink, () => now)
+    return { m, store, settings, played, toasts, changes, advance: (ms: number) => (now += ms), get attention() { return attention } }
+  }
+  function info(id: string, over: Partial<SessionInfo> = {}): SessionInfo {
+    return { id, cwd: '', project: id, lastActivity: NOW, active: true, dormant: false, demo: false, ...over }
+  }
+  const perm = (id: string, phase: 'start' | 'end', ts: number, sessionId = 'a'): NeuralEvent => ({ kind: 'wait', sessionId, ts, phase, reason: 'permission', requestId: id })
+  const tool = (phase: 'start' | 'end', ts: number, extra: Partial<Extract<NeuralEvent, { kind: 'tool' }>> = {}): NeuralEvent => ({
+    kind: 'tool', sessionId: 'a', ts, phase, callId: 'c1', tool: 'ask_user', category: 'system', group: 'ask_user', label: 'q', ...extra
+  })
+
+  it('permission : alerte seulement après le délai de grâce ; une permission accordée aussitôt ne fait rien', () => {
+    const t = setup()
+    t.m.onEvent(perm('r1', 'start', NOW))
+    t.m.tick()
+    expect(t.played).toEqual([])
+    t.advance(1000)
+    t.m.onEvent(perm('r1', 'end', NOW + 1000)) // accordée automatiquement en 1 s
+    t.advance(5000)
+    t.m.tick()
+    expect(t.played).toEqual([])
+    expect(t.m.list()).toEqual([])
+    // une vraie attente
+    t.m.onEvent(perm('r2', 'start', NOW + 6000))
+    t.advance(3000)
+    t.m.tick()
+    expect(t.played).toEqual(['permission'])
+    expect(t.m.list()).toHaveLength(1)
+    expect(t.m.waiting().get('a')).toBe('permission')
+    expect(t.attention).toBe(true)
+  })
+  it('l’alerte critique se répète jusqu’à l’acquittement, puis cesse ; elle se ferme quand l’attente est résolue', () => {
+    const t = setup((s) => (s.alert.repeatSec = 10))
+    t.m.onEvent(perm('r1', 'start', NOW))
+    t.advance(3500)
+    t.m.tick()
+    expect(t.played).toEqual(['permission'])
+    t.advance(5000)
+    t.m.tick()
+    expect(t.played).toHaveLength(1) // pas encore 10 s
+    t.advance(6000)
+    t.m.tick()
+    expect(t.played).toHaveLength(2)
+    t.m.ack()
+    expect(t.attention).toBe(false)
+    t.advance(60_000)
+    t.m.tick()
+    expect(t.played).toHaveLength(2) // acquittée : silence
+    expect(t.m.waiting().has('a')).toBe(true) // mais la session reste marquée
+    t.m.onEvent(perm('r1', 'end', NOW + 70_000))
+    t.m.tick()
+    expect(t.m.list()).toEqual([])
+    expect(t.m.waiting().size).toBe(0)
+  })
+  it('question (ask_user) : alerte après 0,5 s ; résolue par la fin de l’appel ou par un message de l’utilisateur', () => {
+    const t = setup()
+    t.m.onEvent(tool('start', NOW))
+    t.advance(600)
+    t.m.tick()
+    expect(t.played).toEqual(['question'])
+    t.m.onEvent(tool('end', NOW + 700))
+    t.m.tick()
+    expect(t.m.list()).toEqual([])
+    t.m.onEvent(tool('start', NOW + 800, { callId: 'c2' }))
+    t.advance(2000)
+    t.m.tick()
+    expect(t.m.list()).toHaveLength(1)
+    t.m.onEvent({ kind: 'user', sessionId: 'a', ts: NOW + 3000 })
+    t.m.tick()
+    expect(t.m.list()).toEqual([])
+  })
+  it('ignore les sessions dormantes et les attentes de l’historique abandonnées', () => {
+    const t = setup()
+    t.m.onEvent(perm('old', 'start', NOW - 2 * 3_600_000 - 1, 'b')) // session dormante
+    t.m.onEvent(perm('stale', 'start', NOW - 7 * 3_600_000)) // ouverte depuis plus de 6 h
+    t.m.tick()
+    expect(t.played).toEqual([])
+    expect(t.m.list()).toEqual([])
+  })
+  it('un événement désactivé ne sonne pas mais l’alerte visuelle reste', () => {
+    const t = setup((s) => (s.sounds.permission.enabled = false))
+    t.m.onEvent(perm('r1', 'start', NOW))
+    t.advance(4000)
+    t.m.tick()
+    expect(t.played).toEqual([])
+    expect(t.m.list()).toHaveLength(1)
+  })
+  it('échec, tâche terminée : seulement pour les événements récents, échecs limités à un son / 10 s', () => {
+    const t = setup()
+    t.m.onEvent(tool('end', NOW - 60_000, { tool: 'powershell', success: false })) // historique
+    t.m.onEvent({ kind: 'done', sessionId: 'a', ts: NOW - 60_000, success: true })
+    expect(t.played).toEqual([])
+    t.m.onEvent(tool('end', NOW - 1000, { tool: 'powershell', success: false }))
+    t.m.onEvent(tool('end', NOW - 500, { tool: 'powershell', success: false, callId: 'c2' }))
+    expect(t.played).toEqual(['failure'])
+    t.m.onEvent({ kind: 'done', sessionId: 'a', ts: NOW - 100, success: true })
+    expect(t.played).toEqual(['failure', 'complete'])
+    expect(t.toasts.length).toBeGreaterThan(0)
+  })
+  it('session en attente (working → waiting), contexte saturé, nouvelle session, objectif atteint', () => {
+    const t = setup()
+    const prog = (state: ProgressInfo['state']): ProgressInfo => ({ sessionId: 'a', items: [], done: 0, total: 0, ratio: 0, etaMs: null, rough: true, state })
+    t.m.onProgress(prog('waiting')) // état initial : rien
+    expect(t.played).toEqual([])
+    t.m.onProgress(prog('working'))
+    t.m.onProgress(prog('waiting'))
+    expect(t.played).toEqual(['idle'])
+
+    const s = t.store.get('a')
+    s.contextMax = 100
+    s.contextUsed = 90
+    t.m.tick()
+    t.m.tick()
+    expect(t.played).toEqual(['idle', 'context']) // une seule fois
+    s.contextUsed = 50
+    t.m.tick()
+    s.contextUsed = 95
+    t.m.tick()
+    expect(t.played.filter((p) => p === 'context')).toHaveLength(2) // ré-armé après retour sous 75 %
+
+    t.m.onSessions([info('a')]) // première liste : silencieuse
+    t.m.onSessions([info('a'), info('c')])
+    expect(t.played).toContain('session')
+    const before = t.played.length
+    t.m.onSessions([info('a'), info('c'), info('d', { dormant: true })]) // dormante : silencieuse
+    expect(t.played).toHaveLength(before)
+
+    const est = (state: 'working' | 'done') => ({ sessionId: 'a', startTs: 0, endTs: 1, ratio: 1, state, source: 'plan' as const, modelAt: null, nextAt: null, pending: false })
+    t.m.onEstimates([est('done')]) // première réception : référence silencieuse
+    expect(t.played).not.toContain('mission')
+    t.m.onEstimates([est('working')])
+    t.m.onEstimates([est('done')])
+    expect(t.played).toContain('mission')
+  })
+  it('test() simule une attente qui expire seule ; reset() efface tout', () => {
+    const t = setup()
+    t.m.test('question')
+    expect(t.m.list()).toHaveLength(1)
+    expect(t.played).toEqual(['question'])
+    t.advance(10_000)
+    t.m.tick()
+    expect(t.m.list()).toEqual([])
+    t.m.onEvent(perm('r1', 'start', NOW + 10_000))
+    t.advance(14_000)
+    t.m.tick()
+    expect(t.m.list()).toHaveLength(1)
+    t.m.reset()
+    expect(t.m.list()).toEqual([])
+  })
+})
+
+describe('configuration de l’historique de sessions', () => {
+  it('selectSessions respecte le nombre conservé et la fenêtre d’activité configurables', () => {
+    const now = 10_000_000_000
+    const list = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, mtime: now - (i + 1) * 3_600_000 })) // 1 h, 2 h, 3 h, 4 h
+    expect(selectSessions(list, now, 2, 5 * 60_000).map((c) => c.id)).toEqual(['a', 'b'])
+    expect(selectSessions(list, now, 0, 150 * 60_000).map((c) => c.id)).toEqual(['a', 'b'])
+    expect(selectSessions(list, now, 0, 60_000)).toEqual([])
+  })
+})

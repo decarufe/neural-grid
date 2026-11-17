@@ -1,14 +1,33 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import type { NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import type { AppConfig, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { LineTailer } from './tail'
 import { createContext, normalize, projectName, type NormalizeContext } from './normalize'
 import { ProgressEstimator } from './progress'
+import { buildEstimate, MissionTracker, parseObjective } from './mission'
+import { buildPrompt, createCopilotRunner, ESTIMATE_MIN_AGE_MS, ModelEstimator, resolveCopilot } from './estimator'
 
 export const DORMANT_MS = 10 * 60_000
 export const DROP_MS = 30 * 60_000
+/** Nombre minimal de sessions récentes conservées à l'écran, même inactives depuis longtemps. */
+export const KEEP_RECENT = 5
 const POLL_MS = 300
+
+export interface SessionCandidate {
+  id: string
+  /** dernière modification de events.jsonl */
+  mtime: number
+}
+
+/**
+ * Sessions à suivre : toutes celles modifiées depuis moins de DROP_MS, plus les `keep` plus récentes
+ * quel que soit leur âge (elles apparaissent alors « dormantes »).
+ */
+export function selectSessions(candidates: SessionCandidate[], now: number, keep = KEEP_RECENT, dropMs = DROP_MS): SessionCandidate[] {
+  const byRecency = [...candidates].sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
+  return byRecency.filter((c, i) => i < keep || now - c.mtime <= dropMs)
+}
 const SCAN_MS = 2000
 
 export function copilotHome(): string {
@@ -22,6 +41,9 @@ interface Tracked {
   ctx: NormalizeContext
   progress: ProgressEstimator
   planMtime: number
+  /** suivi du mode (autopilot) et de l'objectif / goal, pour l'estimation globale */
+  mission: MissionTracker
+  objectiveMtime: number
   replayed: boolean
 }
 
@@ -29,6 +51,13 @@ export interface WatcherSink {
   events(e: NeuralEvent[]): void
   sessions(s: SessionInfo[]): void
   progress(p: ProgressInfo): void
+  estimates(list: EstimateInfo[]): void
+}
+
+/** Estimateur par défaut : actif si le CLI Copilot est trouvé et si NEURAL_AI_ESTIMATE n'est pas « 0 ». */
+function defaultEstimator(home: string): ModelEstimator {
+  const cmd = process.env.NEURAL_AI_ESTIMATE === '0' ? null : resolveCopilot()
+  return new ModelEstimator({ enabled: cmd != null, run: cmd ? createCopilotRunner(cmd, home) : async () => '' })
 }
 
 /** Surveille toutes les sessions Copilot CLI actives et diffuse leurs événements normalisés. */
@@ -39,7 +68,12 @@ export class SessionManager {
   private root: string
   private lastSessionsJson = ''
 
-  constructor(private sink: WatcherSink, home = copilotHome()) {
+  private estimator: ModelEstimator
+  private keep = KEEP_RECENT
+  private dropMs = DROP_MS
+
+  constructor(private sink: WatcherSink, home = copilotHome(), estimator?: ModelEstimator) {
+    this.estimator = estimator ?? defaultEstimator(home)
     this.root = join(home, 'session-state')
     this.loadMcp(home)
   }
@@ -52,6 +86,14 @@ export class SessionManager {
       this.mcpServers = []
     }
     for (const t of this.tracked.values()) t.ctx.mcpServers = this.mcpServers
+  }
+
+  /** Applique les réglages de l'utilisateur (historique de sessions, fenêtre d'activité, estimation par le modèle). */
+  setConfig(c: AppConfig) {
+    this.keep = Math.max(0, Math.min(50, Math.round(c.keepRecent)))
+    this.dropMs = Math.max(1, Math.min(24 * 60, Math.round(c.activeWindowMin))) * 60_000
+    this.estimator.setUserEnabled(c.aiEstimate)
+    void this.scan()
   }
 
   start() {
@@ -74,6 +116,8 @@ export class SessionManager {
       t.ctx = createContext(t.info.id, this.mcpServers)
       t.progress = new ProgressEstimator(t.info.id)
       t.planMtime = 0
+      t.mission = new MissionTracker()
+      t.objectiveMtime = 0
       t.replayed = false
     }
     this.publishSessions()
@@ -84,29 +128,39 @@ export class SessionManager {
     return false
   }
 
+  /** Au moins une session à afficher (active ou récente, même dormante). */
+  hasSessions(): boolean {
+    return this.tracked.size > 0
+  }
+
   private async scan() {
     let dirs: string[] = []
     try {
       dirs = (await fs.readdir(this.root, { withFileTypes: true }))
-        .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+        // Les sessions créées par nos propres demandes d'estimation ne sont pas des sessions de l'utilisateur
+        .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !this.estimator.ignored.has(d.name))
         .map((d) => d.name)
     } catch {
       return
     }
     const now = Date.now()
     const seen = new Set<string>()
+    const found = (
+      await Promise.all(
+        dirs.map(async (id) => {
+          try {
+            return { id, mtime: (await fs.stat(join(this.root, id, 'events.jsonl'))).mtimeMs }
+          } catch {
+            return null
+          }
+        })
+      )
+    ).filter((c): c is SessionCandidate => c !== null)
+    const selected = selectSessions(found, now, this.keep, this.dropMs)
     await Promise.all(
-      dirs.map(async (id) => {
+      selected.map(async ({ id, mtime }) => {
         const dir = join(this.root, id)
-        let mtime = 0
         let locked = false
-        try {
-          const st = await fs.stat(join(dir, 'events.jsonl'))
-          mtime = st.mtimeMs
-        } catch {
-          return
-        }
-        if (now - mtime > DROP_MS) return
         try {
           locked = (await fs.readdir(dir)).some((f) => /^inuse\.\d+\.lock$/.test(f))
         } catch {
@@ -123,17 +177,23 @@ export class SessionManager {
             ctx: createContext(id, this.mcpServers),
             progress: new ProgressEstimator(id),
             planMtime: 0,
+            mission: new MissionTracker(),
+            objectiveMtime: 0,
             replayed: false
           }
           this.tracked.set(id, t)
         }
         t.info.lastActivity = Math.max(t.info.lastActivity, mtime)
         const recent = now - t.info.lastActivity < DORMANT_MS
-        t.info.active = recent || (locked && now - t.info.lastActivity < DROP_MS)
+        t.info.active = recent || (locked && now - t.info.lastActivity < this.dropMs)
         t.info.dormant = !recent
       })
     )
-    for (const id of [...this.tracked.keys()]) if (!seen.has(id)) this.tracked.delete(id)
+    for (const id of [...this.tracked.keys()])
+      if (!seen.has(id)) {
+        this.tracked.delete(id)
+        this.estimator.forget(id)
+      }
     this.publishSessions()
   }
 
@@ -164,11 +224,15 @@ export class SessionManager {
           t.info.project = e.project
         }
         t.progress.onEvent(e)
+        t.mission.onEvent(e)
+        // Le changement de mode ne concerne que l'estimation globale : le renderer n'en a pas besoin
+        if (e.kind === 'mode') continue
         out.push(e)
       }
       if (lines.length && t.replayed) t.info.lastActivity = Date.now()
       t.replayed = true
       await this.checkPlan(t)
+      await this.checkObjective(t)
     }
     if (out.length) {
       // Envoi par lots pour ne pas saturer l'IPC lors des rejeux.
@@ -189,8 +253,70 @@ export class SessionManager {
     }
   }
 
+  private async checkObjective(t: Tracked) {
+    try {
+      const p = join(t.dir, 'autopilot-objective.json')
+      const st = await fs.stat(p)
+      if (st.mtimeMs === t.objectiveMtime) return
+      const o = parseObjective(JSON.parse(await fs.readFile(p, 'utf8')))
+      t.objectiveMtime = st.mtimeMs
+      t.mission.setObjective(o)
+    } catch {
+      /* pas d'objectif, ou fichier en cours d'écriture : on réessaie au prochain passage */
+    }
+  }
+
   private emitProgress() {
     for (const t of this.tracked.values()) this.sink.progress(t.progress.snapshot())
+    this.emitEstimates()
+  }
+
+  /** Invite d'estimation d'une session (null = rien à estimer). */
+  private promptFor(t: Tracked, now: number): string | null {
+    const m = t.mission
+    const start = m.startTs
+    if (start == null || m.completed || now - start < ESTIMATE_MIN_AGE_MS) return null
+    const plan = t.progress.snapshot(now)
+    const o = m.objective
+    return buildPrompt({
+      objective: o?.objective ?? '',
+      elapsedMs: now - start,
+      turns: o?.turns ?? 0,
+      tokens: o?.tokens ?? 0,
+      credits: (o?.nanoAiu ?? 0) / 1e9,
+      tools: m.tools,
+      recentTools: m.recentTools(now),
+      edits: m.edits,
+      runs: m.runs,
+      runFails: m.runFails,
+      plan: plan.rough ? [] : plan.items,
+      previous: this.estimator.get(t.info.id).est,
+      now
+    })
+  }
+
+  /** Estimation globale des sessions longues (autopilot / goal) ; demande périodique au modèle pour les sessions actives. */
+  private emitEstimates() {
+    const now = Date.now()
+    const list: EstimateInfo[] = []
+    for (const t of this.tracked.values()) {
+      const m = t.mission
+      if (!t.replayed || !m.qualifies) continue
+      if (!m.completed) this.estimator.tick(t.info.id, t.info.active && !t.info.dormant, () => this.promptFor(t, now))
+      const st = this.estimator.get(t.info.id)
+      const e = buildEstimate({
+        sessionId: t.info.id,
+        tracker: m,
+        plan: t.progress.snapshot(now),
+        model: st.est,
+        now,
+        dormant: t.info.dormant,
+        nextAt: st.nextAt,
+        pending: st.pending
+      })
+      if (e) list.push(e)
+    }
+    this.sink.estimates(list)
   }
 }
 

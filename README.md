@@ -7,33 +7,67 @@ Chaque session Copilot active devient un « cerveau » relié au nœud central `
 - les **modèles** utilisés, les **skills**, les **serveurs MCP** et leurs outils, les **sous-agents** ;
 - la saturation de la **fenêtre de contexte** ;
 - les **commandes** exécutées et les **fichiers** édités (lignes +/-) ;
-- la **progression** de la tâche (cases de `plan.md`, ou à défaut une heuristique par phases) avec ETA et coût projeté.
+- la **progression** de la tâche (cases de `plan.md`, ou à défaut une heuristique par phases) avec ETA et coût projeté ;
+- l'**estimation globale** des sessions longues (autopilot ou objectif / goal) : heure de début, fin estimée et % de progression, par session et au global. Le plan (`plan.md`) ou une heuristique donnent une première estimation ; toutes les 10 minutes, pour les sessions actives, le modèle la réévalue (voir « Estimation par le modèle ») ;
+- l'**ordinateur local** : un nœud `MACHINE` au-dessus du centre (taille = CPU, cube filaire = mémoire, couleur = charge) entouré de quatre satellites — **compilation**, **tests unitaires**, **tests UI**, **tests système** — dont la taille et l'étiquette donnent le temps d'exécution (dernier, moyen, échecs, en cours).
 
 ## Utilisation
 
 ```bash
-npm install
-npm run dev      # application avec rechargement à chaud
-npm run demo     # simulation de 3 sessions parallèles
-npm test         # tests unitaires
-npm run dist     # produit dist/NeuralGrid.exe (portable, autonome)
+pnpm install
+pnpm dev         # application avec rechargement à chaud
+pnpm demo        # simulation de 3 sessions parallèles
+pnpm test        # tests unitaires
+pnpm dist        # produit dist/NeuralGrid.exe (portable, autonome)
 ```
 
-S'il n'y a aucune session Copilot active, l'application bascule automatiquement en simulation. Elle revient au live dès qu'une session démarre.
+Les **5 sessions les plus récentes** restent visibles même inactives depuis longtemps (affichées estompées, « dormantes »), en plus de toutes celles actives depuis moins de 30 minutes (les deux valeurs sont réglables). L'application ne bascule en simulation que s'il n'existe aucune session sur le disque ; elle revient au live dès qu'une session apparaît (touche `D` pour forcer la démo).
 
 | Touche | Action |
 |---|---|
 | `1`–`9` / `Tab` | focaliser une session (clic sur un cerveau ou un onglet aussi) |
 | `Échap` | vue globale |
 | `D` | basculer démo / live |
+| `S` | ouvrir les réglages (bouton ⚙) |
+| `M` | couper / rétablir le son (bouton ♪) |
+| `Entrée` / `Espace` / `Échap` | acquitter l'alerte rouge quand elle est affichée |
 | `+` / `-` | vitesse de la simulation |
 | `F11` | plein écran |
+
+## Alertes, sons et réglages
+
+**Alerte rouge.** Quand une session attend une réponse — une **permission** à accorder (`permission.requested`) ou une **question** de l'agent (outil `ask_user`) — l'application affiche un écran « red alert » : vignette rouge pulsante, bandeau de danger, minuteur par session, bouton **VOIR**. L'onglet et le cerveau de la session clignotent en rouge, et la fenêtre clignote dans la barre des tâches si elle n'a pas le focus. Le son se répète tant que l'alerte n'est pas acquittée (`Entrée`) ; la session reste marquée jusqu'à ce qu'elle reçoive sa réponse. Une permission accordée automatiquement en quelques secondes ne déclenche rien (délai réglable).
+
+**Sons par gravité.** Chaque événement a une gravité, donc un son par défaut plus ou moins intrusif ; tous sont synthétisés (aucun fichier audio) :
+
+| Gravité | Événements | Son par défaut |
+|---|---|---|
+| CRITIQUE | permission requise, question posée | klaxon / sirène, fort, répété |
+| ALERTE | session en attente de votre message, contexte saturé (> 85 %) | carillon, bip |
+| AVIS | échec d'un outil ou d'une tâche | descente discrète (au plus 1 fois / 10 s) |
+| INFO | tâche terminée, objectif atteint, nouvelle session | montée, carillon, clic très discret |
+
+**Réglages (⚙ ou `S`).** Volume global et mode muet ; pour chaque événement : activé, son (12 au choix), volume et bouton d'écoute ; options de l'alerte rouge (délai, répétition, clignotement de la fenêtre, notifications) avec boutons de test ; panneaux affichés et contenu (statistiques d'Operations, lignes des tableaux, colonnes de Task Vector…) ; types de nœuds affichés et portée des étiquettes ; historique de sessions ; couleurs (accents, catégories d'outils, sessions), halo et rotation. Tout est enregistré automatiquement dans le profil de l'application ; « Réinitialiser » rétablit les valeurs par défaut.
 
 ## Source des données
 
 Les journaux `~/.copilot/session-state/<id>/events.jsonl` (lus en continu, en ajout seulement), `plan.md`, `workspace.yaml` et `~/.copilot/mcp-config.json`. `COPILOT_HOME` permet de pointer ailleurs.
 
-Seules des métadonnées sont affichées : noms d'outils, chemins, commandes tronquées, compteurs. Le contenu des messages et les résultats des outils ne quittent jamais le processus principal. Aucun port réseau n'est ouvert.
+Les attentes de réponse viennent des événements `permission.requested` / `permission.completed` et des appels d'outil `ask_user`.
+
+Les temps de compilation et de tests sont déduits de la durée des appels d'outils shell (`pnpm test`, `dotnet build`, `playwright test`…) : seule la famille détectée est conservée, jamais la commande. L'utilisation CPU et mémoire est mesurée localement une fois par seconde (`os.cpus()`, `os.totalmem()`).
+
+Seules des métadonnées sont affichées : noms d'outils, chemins, commandes tronquées, compteurs. Le contenu des messages et les résultats des outils ne quittent jamais le processus principal, à une exception : le texte de l'objectif d'une session autopilot, envoyé au modèle pour l'estimation globale (voir ci-dessous). Aucun port réseau n'est ouvert ; la seule communication sortante est l'estimation par le modèle décrite ci-dessous.
+
+## Estimation par le modèle
+
+Pour une session en autopilot ou avec un objectif actif, l'application demande toutes les 10 minutes au modèle d'estimer l'avancement et le temps restant. C'est la seule fonction qui envoie du contenu hors de l'application :
+
+- **Ce qui est envoyé** : le texte de l'objectif (tronqué à 1 200 caractères), les cases du plan, et des compteurs (durée, tours, appels d'outils, éditions, tests, tokens, crédits). Jamais de contenu de fichier, de commande ni de résultat d'outil.
+- **Comment** : via votre CLI Copilot local (`copilot -p`, sans shell), donc avec votre authentification et votre abonnement existants. Modèle `claude-haiku-4.5` par défaut (`NEURAL_ESTIMATE_MODEL` pour en changer), outils restreints, plafond de 30 crédits par appel.
+- **Coût** : environ 0,5 AIU par demande, soit de l'ordre de 4 AIU par heure et par session suivie. Aucune demande pour une session inactive depuis plus de 10 minutes ni pour un objectif terminé.
+- **Traces** : chaque appel crée une session Copilot éphémère ; elle est masquée dans l'application puis supprimée de `session-state`.
+- **Désactiver** : `NEURAL_AI_ESTIMATE=0`. Sans modèle (CLI introuvable, échec, désactivé), l'estimation retombe sur le plan puis sur l'heuristique.
 
 ## Auto-test visuel
 

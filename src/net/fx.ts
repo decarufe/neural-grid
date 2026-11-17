@@ -47,6 +47,22 @@ export function ringTexture(): THREE.Texture {
   return t
 }
 
+/** Anneau de focus : un simple trait fin et plein, destiné à épouser le neurone sélectionné. */
+export function focusTexture(): THREE.Texture {
+  const s = 256
+  const c = document.createElement('canvas')
+  c.width = c.height = s
+  const g = c.getContext('2d')!
+  g.strokeStyle = 'rgba(255,255,255,1)'
+  g.lineWidth = 5
+  g.beginPath()
+  g.arc(s / 2, s / 2, s / 2 - 6, 0, Math.PI * 2)
+  g.stroke()
+  const t = new THREE.CanvasTexture(c)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+}
+
 /** Passe de post-traitement : aberration chromatique, scanlines, vignette, grain. */
 export const CyberShader = {
   uniforms: {

@@ -282,9 +282,9 @@ export function drawDonut(canvas: HTMLCanvasElement, slices: { value: number; co
 }
 
 /** Mini-courbe pour les cartes de session. */
-export function sparkline(pts: number[], color: string): string {
+export function sparkline(pts: number[], color: string, scaleMax?: number): string {
   if (pts.length < 2) return ''
-  const max = Math.max(...pts, 1e-9)
-  const d = pts.map((v, i) => `${(i / (pts.length - 1)) * 100},${20 - (v / max) * 18}`).join(' ')
+  const max = scaleMax && scaleMax > 0 ? scaleMax : Math.max(...pts, 1e-9)
+  const d = pts.map((v, i) => `${(i / (pts.length - 1)) * 100},${(20 - Math.min(1, v / max) * 18).toFixed(2)}`).join(' ')
   return `<svg viewBox="0 0 100 20" preserveAspectRatio="none"><polyline points="${d}" fill="none" stroke="${color}" stroke-width="1.5"/></svg>`
 }

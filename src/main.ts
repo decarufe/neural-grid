@@ -1,6 +1,13 @@
 import './style.css'
+import './alerts.css'
 import type { NeuralApi, NeuralEvent } from '../shared/types'
 import { Store } from './state'
+import { SettingsStore, type Settings } from './settings'
+import { SoundEngine } from './audio'
+import { AlertManager } from './alerts'
+import { AlertsUi } from './ui/alerts-ui'
+import { SettingsPanel } from './ui/settings-panel'
+import { applyLayout, applyTheme } from './apply'
 import { NeuralGraph } from './net/graph'
 import { NeuralScene } from './net/scene'
 import { Hud } from './hud/hud'
@@ -13,11 +20,58 @@ declare global {
 }
 
 const api = window.neural
+const settings = new SettingsStore()
+// Les couleurs doivent être en place avant la création des sessions et des nœuds
+applyTheme(settings.value)
 const store = new Store()
 const graph = new NeuralGraph(store)
-new NeuralScene(document.getElementById('stage')!, graph)
-const hud = new Hud(store)
+const view = new NeuralScene(document.getElementById('stage')!, graph)
+const hud = new Hud(store, settings)
 const log = new EventLog(document.getElementById('log')!, document.getElementById('log-count')!, store)
+
+// Sons, alertes et réglages
+const audio = new SoundEngine(settings)
+let alerts: AlertManager
+const alertsUi = new AlertsUi(store, settings, () => alerts)
+alerts = new AlertManager(store, settings, audio, {
+  changed(list) {
+    alertsUi.setAlerts(list)
+    const waiting = alerts.waiting()
+    hud.waiting = waiting
+    graph.setAlerts(waiting)
+  },
+  toast: (text, severity) => alertsUi.toast(text, severity),
+  attention: (on) => api?.attention(on)
+})
+alertsUi.onFocus = (id) => graph.setFocus(id)
+const settingsPanel = new SettingsPanel(document.getElementById('settings')!, settings, audio, () => alerts)
+setInterval(() => alerts.tick(), 500)
+
+const muteBtn = document.getElementById('btn-mute')!
+let lastConfig = ''
+let configTimer: ReturnType<typeof setTimeout> | undefined
+/** Envoie au processus principal les réglages qui le concernent (historique de sessions, estimation par le modèle). */
+function pushConfig() {
+  const s = settings.value
+  const cfg = { keepRecent: s.sessions.keepRecent, activeWindowMin: s.sessions.activeWindowMin, aiEstimate: s.ai.estimate }
+  const json = JSON.stringify(cfg)
+  if (json === lastConfig) return
+  lastConfig = json
+  api?.setConfig(cfg)
+}
+function applyAll(s: Settings) {
+  applyTheme(s)
+  applyLayout(s)
+  graph.applySettings(s)
+  view.setLook({ bloom: s.theme.bloom, autoRotate: s.theme.autoRotate })
+  log.setMax(s.content.logLines)
+  muteBtn.classList.toggle('muted', s.muted)
+  clearTimeout(configTimer)
+  configTimer = setTimeout(pushConfig, 300)
+}
+settings.onChange(applyAll)
+muteBtn.addEventListener('click', () => settings.update((s) => (s.muted = !s.muted)))
+document.getElementById('btn-settings')!.addEventListener('click', () => settingsPanel.toggle())
 
 const modeEl = document.getElementById('mode')!
 const speedEl = document.getElementById('speed')!
@@ -49,7 +103,7 @@ graph.onSelect = (n) => {
   }
 }
 hud.onFocus = setFocus
-;(window as any).__neural = { graph, store }
+;(window as any).__neural = { graph, store, view, alerts, settings, settingsPanel, audio }
 setInterval(renderDetail, 500)
 // Navigation dans le panneau : fil d'Ariane et éléments reliés
 detailEl.addEventListener('pointerdown', (e) => {
@@ -69,7 +123,9 @@ window.addEventListener('mouseup', (e) => {
 function ingest(events: NeuralEvent[]) {
   for (const e of events) {
     store.get(e.sessionId).apply(e)
+    store.machine.onEvent(e)
     graph.handle(e)
+    alerts.onEvent(e)
     log.push(e, hud.focus)
   }
 }
@@ -78,16 +134,24 @@ if (api) {
   api.onSessions((list) => {
     store.setInfos(list)
     graph.syncSessions()
+    alerts.onSessions(list)
   })
   api.onEvents(ingest)
+  api.onSys((m) => store.machine.onSys(m))
+  api.onEstimates((list) => {
+    store.setEstimates(list)
+    alerts.onEstimates(list)
+  })
   api.onProgress((p) => {
     const s = store.sessions.get(p.sessionId)
     if (s) s.progress = p
+    alerts.onProgress(p)
   })
   api.onMode((mode) => {
     store.mode = mode
     store.reset()
     graph.reset()
+    alerts.reset()
     log.clear()
     setFocus(null)
     modeEl.textContent = mode === 'demo' ? 'DEMO' : 'LIVE'
@@ -101,6 +165,27 @@ if (api) {
 
 // Raccourcis clavier
 window.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement | null)?.tagName
+  const typing = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA'
+  // Alerte rouge : Entrée, Espace ou Échap acquittent
+  if (alertsUi.visible && !typing && (e.key === 'Enter' || e.key === ' ' || e.key === 'Escape')) {
+    e.preventDefault()
+    alerts.ack()
+    return
+  }
+  if (settingsPanel.isOpen) {
+    if (e.key === 'Escape') settingsPanel.close()
+    if (typing || e.key.length > 1 || !/^[sm]$/i.test(e.key)) return
+  }
+  if (!typing && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault()
+    settingsPanel.toggle()
+    return
+  }
+  if (!typing && e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    settings.update((s) => (s.muted = !s.muted))
+    return
+  }
   const ids = store.list().map((s) => s.id)
   if (e.key === 'Escape' || e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft')) {
     e.preventDefault()
@@ -155,6 +240,8 @@ const bootTimer = setInterval(() => {
     setTimeout(() => {
       bootEl.classList.add('off')
       setTimeout(() => bootEl.remove(), 900)
+      applyAll(settings.value)
+      pushConfig()
       api?.ready()
     }, 350)
   }

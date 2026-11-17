@@ -1,4 +1,4 @@
-import type { Category, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import type { Category, EstimateInfo, NeuralEvent, ProgressInfo, RunKind, SessionInfo, SysMetrics } from '../shared/types'
 
 export const PALETTE = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c', '#3cc8ff', '#e6ff3c']
 export const CAT_COLOR: Record<Category, string> = {
@@ -239,16 +239,143 @@ export class SessionState {
   }
 }
 
+// ---------- ordinateur local : charge CPU/RAM + durées de compilation et de tests ----------
+
+export const MACHINE_COLOR = '#5ef0c8'
+export const RUN_KINDS: RunKind[] = ['build', 'unit', 'ui', 'system']
+export const RUN_META: Record<RunKind, { title: string; color: string }> = {
+  build: { title: 'COMPILATION', color: '#ffb300' },
+  unit: { title: 'TESTS UNITAIRES', color: '#3cc8ff' },
+  ui: { title: 'TESTS UI', color: '#ff2bd6' },
+  system: { title: 'TESTS SYSTÈME', color: '#8a7dff' }
+}
+/** Au-delà, un appel sans fin connue (session plantée, rejeu tronqué) n'est plus considéré « en cours ». */
+export const RUN_STALE_MS = 30 * 60_000
+const MAX_SAMPLES = 900
+const MAX_RECENT = 30
+
+export interface RunStat {
+  kind: RunKind
+  /** lancements */
+  count: number
+  fails: number
+  /** exécutions terminées dont la durée est connue */
+  done: number
+  totalMs: number
+  lastMs: number
+  maxMs: number
+  /** horodatage du dernier lancement */
+  last: number
+  /** dernières durées (ms), de la plus ancienne à la plus récente (ordre de fin) */
+  recent: number[]
+  /** mêmes durées avec leur horodatage de fin : un rejeu session par session arrive dans le désordre */
+  recentAt: { ts: number; ms: number }[]
+}
+
+function newRunStat(kind: RunKind): RunStat {
+  return { kind, count: 0, fails: 0, done: 0, totalMs: 0, lastMs: 0, maxMs: 0, last: 0, recent: [], recentAt: [] }
+}
+
+export class Machine {
+  samples: SysMetrics[] = []
+  runs: Record<RunKind, RunStat> = {
+    build: newRunStat('build'),
+    unit: newRunStat('unit'),
+    ui: newRunStat('ui'),
+    system: newRunStat('system')
+  }
+  private pending = new Map<string, { ts: number; kind: RunKind }>()
+
+  /** Remet à zéro les exécutions (changement de source d'événements) ; la charge CPU/RAM, elle, ne dépend pas de la source. */
+  resetRuns() {
+    for (const k of RUN_KINDS) this.runs[k] = newRunStat(k)
+    this.pending.clear()
+  }
+
+  reset() {
+    this.samples = []
+    this.resetRuns()
+  }
+
+  get latest(): SysMetrics | null {
+    return this.samples[this.samples.length - 1] ?? null
+  }
+
+  onSys(m: SysMetrics) {
+    this.samples.push(m)
+    if (this.samples.length > MAX_SAMPLES) this.samples.splice(0, this.samples.length - MAX_SAMPLES)
+  }
+
+  /** Moyenne et pic de CPU sur les `windowMs` derniers millisecondes. */
+  cpuStats(windowMs: number): { avg: number; peak: number } {
+    const last = this.latest
+    if (!last) return { avg: 0, peak: 0 }
+    let sum = 0
+    let n = 0
+    let peak = 0
+    for (let i = this.samples.length - 1; i >= 0 && last.ts - this.samples[i].ts <= windowMs; i--) {
+      const c = this.samples[i].cpu
+      sum += c
+      n++
+      if (c > peak) peak = c
+    }
+    return { avg: n ? sum / n : 0, peak }
+  }
+
+  /** Exécutions en cours (hors appels périmés). */
+  running(kind: RunKind, now = Date.now()): number {
+    let n = 0
+    for (const p of this.pending.values()) if (p.kind === kind && now - p.ts < RUN_STALE_MS) n++
+    return n
+  }
+
+  onEvent(e: NeuralEvent) {
+    if (e.kind !== 'tool' || !e.run) return
+    const st = this.runs[e.run]
+    if (e.phase === 'start') {
+      st.count++
+      st.last = Math.max(st.last, e.ts)
+      this.pending.set(e.callId, { ts: e.ts, kind: e.run })
+      if (this.pending.size > 200) this.pending.delete(this.pending.keys().next().value!)
+      return
+    }
+    const p = this.pending.get(e.callId)
+    if (!p) return
+    this.pending.delete(e.callId)
+    const ms = Math.max(0, e.ts - p.ts)
+    st.done++
+    st.totalMs += ms
+    st.maxMs = Math.max(st.maxMs, ms)
+    if (e.success === false) st.fails++
+    // Insertion par horodatage de fin : « dernière durée » reste la plus récente même si le rejeu arrive dans le désordre
+    let i = st.recentAt.length
+    while (i > 0 && st.recentAt[i - 1].ts > e.ts) i--
+    st.recentAt.splice(i, 0, { ts: e.ts, ms })
+    if (st.recentAt.length > MAX_RECENT) st.recentAt.shift()
+    st.recent = st.recentAt.map((x) => x.ms)
+    st.lastMs = st.recent[st.recent.length - 1]
+  }
+}
+
 export class Store {
   sessions = new Map<string, SessionState>()
   infos: SessionInfo[] = []
   mode: 'live' | 'demo' = 'live'
+  readonly machine = new Machine()
+  /** estimation globale des sessions longues (autopilot / goal), par session */
+  estimates = new Map<string, EstimateInfo>()
   private nextColor = 0
 
+  setEstimates(list: EstimateInfo[]) {
+    this.estimates = new Map(list.map((e) => [e.sessionId, e]))
+  }
+
   reset() {
+    this.estimates.clear()
     this.sessions.clear()
     this.infos = []
     this.nextColor = 0
+    this.machine.resetRuns()
   }
 
   get(id: string): SessionState {

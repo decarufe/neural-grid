@@ -1,9 +1,11 @@
 import { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, globalShortcut } from 'electron'
 import { join } from 'node:path'
-import type { NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import type { AppConfig, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { SessionManager, type WatcherSink } from './watcher'
 import { DemoEngine } from './demo'
+import { SysMonitor } from './sysmon'
 
+const sys = new SysMonitor()
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let requested: 'auto' | 'demo' = process.env.NEURAL_DEMO === '1' ? 'demo' : 'auto'
@@ -30,6 +32,9 @@ function makeSink(tag: 'live' | 'demo'): WatcherSink {
     },
     progress(p: ProgressInfo) {
       if (current === tag) send('neural:progress', p)
+    },
+    estimates(list: EstimateInfo[]) {
+      if (current === tag) send('neural:estimates', list)
     }
   }
 }
@@ -61,7 +66,7 @@ function setCurrent(mode: 'live' | 'demo') {
 function evaluateMode() {
   if (!rendererReady) return
   if (requested === 'demo') setCurrent('demo')
-  else setCurrent(live.hasActive() ? 'live' : 'demo')
+  else setCurrent(live.hasSessions() ? 'live' : 'demo')
 }
 
 function createWindow() {
@@ -78,10 +83,13 @@ function createWindow() {
       preload: join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
       sandbox: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      // Les alertes sonores doivent retentir sans geste préalable de l'utilisateur
+      autoplayPolicy: 'no-user-gesture-required'
     }
   })
   win.once('ready-to-show', () => win?.show())
+  win.on('focus', () => win?.flashFrame(false))
   // Auto-test : NEURAL_SCREENSHOT=chemin.png [NEURAL_SCREENSHOT_DELAY=ms] capture la fenêtre puis quitte.
   const shot = process.env.NEURAL_SCREENSHOT
   if (shot) {
@@ -168,17 +176,28 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
       rendererReady = true
       current = null
       evaluateMode()
+      if (sys.last) send('neural:sys', sys.last)
     })
     ipcMain.on('neural:set-mode', (_e, m: 'auto' | 'demo') => {
       requested = m === 'demo' ? 'demo' : 'auto'
       evaluateMode()
     })
     ipcMain.on('neural:demo-speed', (_e, s: number) => demo.setSpeed(Number(s) || 1))
+    ipcMain.on('neural:config', (_e, c: AppConfig) => {
+      if (c && typeof c === 'object') live.setConfig({ keepRecent: Number(c.keepRecent) || 0, activeWindowMin: Number(c.activeWindowMin) || 30, aiEstimate: c.aiEstimate !== false })
+    })
+    // Alerte non acquittée : la fenêtre clignote dans la barre des tâches tant qu'elle n'a pas le focus
+    ipcMain.on('neural:attention', (_e, on: boolean) => {
+      if (!win || win.isDestroyed()) return
+      if (on && !win.isFocused()) win.flashFrame(true)
+      else win.flashFrame(false)
+    })
     ipcMain.on('neural:fullscreen', () => win?.setFullScreen(!win.isFullScreen()))
     ipcMain.on('neural:minimize', () => win?.minimize())
     ipcMain.on('neural:close', () => win?.close())
 
     live.start()
+    sys.start((m) => send('neural:sys', m))
     setInterval(evaluateMode, 3000)
     createWindow()
     createTray()
@@ -188,6 +207,7 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     live.stop()
     demo.stop()
+    sys.stop()
     app.quit()
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())

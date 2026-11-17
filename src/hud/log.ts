@@ -6,7 +6,7 @@ import { hms } from './hud'
 const ICON: Record<string, string> = {
   command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·'
 }
-const MAX = 120
+const DEFAULT_MAX = 120
 
 function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -15,6 +15,13 @@ function esc(s: string) {
 export class EventLog {
   private count = 0
   private pending: string[] = []
+  private max = DEFAULT_MAX
+
+  /** Nombre de lignes conservées dans le flux. */
+  setMax(n: number) {
+    this.max = n
+    while (this.el.childElementCount > n) this.el.lastElementChild!.remove()
+  }
 
   constructor(private el: HTMLElement, private countEl: HTMLElement, private store: Store) {
     setInterval(() => this.flush(), 120)
@@ -32,7 +39,7 @@ export class EventLog {
     const line = this.format(e)
     if (!line) return
     this.pending.push(line)
-    if (this.pending.length > MAX) this.pending.splice(0, this.pending.length - MAX)
+    if (this.pending.length > this.max) this.pending.splice(0, this.pending.length - this.max)
   }
 
   private format(e: NeuralEvent): string | null {
@@ -75,6 +82,6 @@ export class EventLog {
     const frag = document.createElement('div')
     frag.innerHTML = lines.reverse().join('')
     while (frag.firstChild) this.el.insertBefore(frag.lastChild!, this.el.firstChild)
-    while (this.el.childElementCount > MAX) this.el.lastElementChild!.remove()
+    while (this.el.childElementCount > this.max) this.el.lastElementChild!.remove()
   }
 }

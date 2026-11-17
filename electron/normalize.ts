@@ -1,4 +1,4 @@
-import type { NeuralEvent } from '../shared/types'
+import type { NeuralEvent, RunKind } from '../shared/types'
 import { classifyTool } from './classify'
 
 type Raw = { type?: string; data?: any; timestamp?: string; agentId?: string }
@@ -16,7 +16,7 @@ export interface NormalizeContext {
   sessionId: string
   mcpServers: string[]
   /** toolCallId → infos du start, pour enrichir l'événement de fin */
-  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[]; model?: string }>
+  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[]; run?: RunKind; model?: string }>
 }
 
 export function createContext(sessionId: string, mcpServers: string[]): NormalizeContext {
@@ -43,6 +43,19 @@ export function normalize(raw: Raw, ctx: NormalizeContext): NeuralEvent | null {
     case 'session.model_change':
       if (!d.newModel) return null
       return { kind: 'model', sessionId, ts, model: String(d.newModel), effort: d.reasoningEffort ? String(d.reasoningEffort) : undefined }
+    case 'permission.requested':
+    case 'permission.completed': {
+      const requestId = String(d.requestId ?? '')
+      if (!requestId) return null
+      return { kind: 'wait', sessionId, ts, phase: raw.type === 'permission.requested' ? 'start' : 'end', reason: 'permission', requestId }
+    }
+    case 'session.task_complete':
+      return { kind: 'done', sessionId, ts, success: d.success !== false }
+    case 'session.mode_changed': {
+      const m = d.newMode
+      if (m !== 'interactive' && m !== 'plan' && m !== 'autopilot') return null
+      return { kind: 'mode', sessionId, ts, mode: m }
+    }
     case 'user.message':
       return { kind: 'user', sessionId, ts }
     case 'assistant.turn_start':

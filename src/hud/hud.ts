@@ -1,4 +1,5 @@
-import type { ProgressInfo } from '../../shared/types'
+import type { EstimateInfo, ProgressInfo } from '../../shared/types'
+import type { SettingsStore } from '../settings'
 import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, type Series } from './charts'
 
@@ -43,12 +44,20 @@ export class Hud {
   onFocus?: (id: string | null) => void
   private credits = new Tween($('credits-total'), 2)
   private tabsHtml = ''
+  private estHtml = ''
   private start = performance.now()
 
-  constructor(private store: Store) {
+  /** sessions qui attendent une réponse (id → raison) : leur onglet clignote en rouge */
+  waiting = new Map<string, string>()
+
+  constructor(private store: Store, private settings: SettingsStore) {
     $('tabs').addEventListener('click', (e) => {
       const tab = (e.target as HTMLElement).closest('.tab') as HTMLElement | null
       if (tab) this.onFocus?.(tab.dataset.id || null)
+    })
+    $('estimate').addEventListener('click', (e) => {
+      const row = (e.target as HTMLElement).closest('.erow') as HTMLElement | null
+      if (row?.dataset.id) this.onFocus?.(row.dataset.id)
     })
     $('progress').addEventListener('click', (e) => {
       const row = (e.target as HTMLElement).closest('.prow') as HTMLElement | null
@@ -80,6 +89,7 @@ export class Hud {
     $('tools-scope').textContent = scopeName
     this.renderOps(sessions)
     this.renderProgress(all, focused ?? null, now)
+    this.renderEstimate(all, now)
   }
 
   private renderTabs(all: SessionState[]) {
@@ -92,7 +102,8 @@ export class Hud {
     all.forEach((s, i) => {
       const p = s.progress
       const state = s.info?.dormant ? 'dormant' : p?.state === 'working' ? 'working' : ''
-      parts.push(`<div class="tab ${state} ${this.focus === s.id ? 'active' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
+      const wait = this.waiting.get(s.id)
+      parts.push(`<div class="tab ${state} ${wait ? 'alert' : ''} ${this.focus === s.id ? 'active' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
         <span class="key">${i < 9 ? i + 1 : ''}</span>
         <div class="t1"><span class="dot"></span>${esc(s.name)}</div>
         <div class="t2"><span>${esc(s.model || '…')}</span><b>${s.credits.toFixed(2)}</b></div>
@@ -236,7 +247,7 @@ export class Hud {
       .map(([c, n]) => `<span style="--c:${CAT_COLOR[c as keyof typeof CAT_COLOR]}">${CAT_LABEL[c] ?? c} <b>${n}</b> <em>${Math.round((n / total) * 100)}%</em></span>`)
       .join('')
 
-    const list = [...agg.values()].sort((a, b) => b.count - a.count).slice(0, 12)
+    const list = [...agg.values()].sort((a, b) => b.count - a.count).slice(0, this.settings.value.content.toolsRows)
     const max = Math.max(1, ...list.map((t) => t.count))
     $('tools-list').innerHTML = list
       .map((t) => {
@@ -324,6 +335,82 @@ export class Hud {
           })
           .join('')
       : '<div class="prow"><span class="pn">AUCUNE SESSION</span></div>'
+  }
+
+  /** Heure du jour ; préfixe « +1j » / « -1j » quand ce n'est pas aujourd'hui. */
+  private hmDay(ts: number, now: number): string {
+    const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
+    const diff = Math.round((day(ts) - day(now)) / 86_400_000)
+    return (diff ? `${diff > 0 ? '+' : ''}${diff}j ` : '') + hms(ts, false)
+  }
+
+  /** Estimation globale des sessions longues (autopilot / goal) : début, fin estimée, progression. */
+  private renderEstimate(all: SessionState[], now: number) {
+    type Row = { s: SessionState; e: EstimateInfo }
+    const rows = all
+      .map((s) => ({ s, e: this.store.estimates.get(s.id) }))
+      .filter((x): x is Row => !!x.e)
+      .sort((a, b) => Number(a.e.state === 'done') - Number(b.e.state === 'done') || a.e.startTs - b.e.startTs)
+    if (!rows.length) {
+      const html = '<div class="est-empty">Aucune session autopilot ou goal détectée.<br/>Ce panneau estime le début, la fin et la progression des sessions longues.</div>'
+      if (html !== this.estHtml) $('estimate').innerHTML = this.estHtml = html
+      return
+    }
+    const start = Math.min(...rows.map((r) => r.e.startTs))
+    const ends = rows.map((r) => r.e.endTs).filter((x): x is number => x != null)
+    const unknownEnd = rows.some((r) => r.e.state !== 'done' && r.e.endTs == null)
+    const end = ends.length ? Math.max(...ends) : null
+    // Progression globale : moyenne des sessions pondérée par leur durée totale estimée
+    let weight = 0
+    let acc = 0
+    for (const { e } of rows) {
+      const span = Math.max(60_000, (e.endTs ?? now) - e.startTs)
+      weight += span
+      acc += e.ratio * span
+    }
+    const ratio = weight ? acc / weight : 0
+    const pct = Math.round(ratio * 100)
+    const left = end != null && end > now ? `<small>reste ${fmtDur(end - now)}</small>` : end != null && rows.some((r) => r.e.state !== 'done') ? '<small>dépassée</small>' : ''
+    const summary = `<div class="est-sum">
+        <div><label>DÉBUT</label><b>${this.hmDay(start, now)}</b></div>
+        <div><label>FIN ESTIMÉE</label><b>${end != null ? (unknownEnd ? '≥ ' : '') + this.hmDay(end, now) : '—'}${left}</b></div>
+        <div><label>PROGRESSION</label><b>${pct}%</b></div>
+      </div>
+      <div class="est-bar"><i style="width:${pct}%"></i></div>`
+    const shown = rows.slice(0, this.settings.value.content.estimateRows)
+    const list = shown
+      .map(({ s, e }) => {
+        const p = Math.round(e.ratio * 100)
+        const rem = e.endTs != null && e.state !== 'done' ? (e.endTs > now ? `reste <b>${fmtDur(e.endTs - now)}</b>` : '<span class="late">dépassée</span>') : e.state === 'done' ? 'terminée' : ''
+        const mins = (t: number) => Math.max(0, Math.round((t - now) / 60_000))
+        let badge = ''
+        let tip = ''
+        if (e.source === 'model') {
+          badge = '<em class="model">IA</em>'
+          tip = e.pending
+            ? 'Estimation du modèle en cours de mise à jour'
+            : `Estimation du modèle il y a ${-mins(e.modelAt ?? now)} min${e.nextAt ? ` · prochaine mise à jour dans ${Math.max(0, mins(e.nextAt))} min` : ''}`
+        } else if (e.source === 'plan') {
+          badge = '<em>PLAN</em>'
+          tip = 'Déduit des cases cochées du plan' + (e.pending ? ' · demande au modèle en cours' : e.nextAt ? ` · estimation du modèle dans ${Math.max(0, mins(e.nextAt))} min` : '')
+        } else if (e.state === 'done') {
+          tip = 'Objectif atteint'
+        } else {
+          badge = '<em>ESTIMÉ</em>'
+          tip = 'Estimation grossière par phases' + (e.pending ? ' · demande au modèle en cours' : e.nextAt ? ` · estimation du modèle dans ${Math.max(0, mins(e.nextAt))} min` : '')
+        }
+        const refresh = e.pending ? ' ⟳' : ''
+        return `<div class="erow ${e.state} ${this.focus === s.id ? 'focus' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}" title="${esc(tip)}">
+          <span class="en">${esc(s.name)}</span>
+          <div class="eb"><i style="width:${p}%"></i></div>
+          <span class="ep">${p}%</span>
+          <span class="et">${badge}<b>${this.hmDay(e.startTs, now)}</b> → <b>${e.endTs != null ? this.hmDay(e.endTs, now) : '—'}</b>${rem ? ' · ' + rem : ''}${refresh}</span>
+        </div>`
+      })
+      .join('')
+    const more = rows.length > shown.length ? `<div class="est-empty">+ ${rows.length - shown.length} autre(s) session(s)</div>` : ''
+    const html = summary + `<div class="est-list">${list}${more}</div>`
+    if (html !== this.estHtml) $('estimate').innerHTML = this.estHtml = html
   }
 
   private projectedCost(s: SessionState, p: ProgressInfo | null): string {

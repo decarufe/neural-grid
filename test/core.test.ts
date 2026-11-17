@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync, writeFileSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { classifyTool, patchFiles } from '../electron/classify'
+import { classifyRun, classifyTool, patchFiles } from '../electron/classify'
+import { cpuUsage } from '../electron/sysmon'
+import { DROP_MS, selectSessions } from '../electron/watcher'
+import { Machine } from '../src/state'
+import type { NeuralEvent } from '../shared/types'
 import { createContext, normalize } from '../electron/normalize'
 import { LineTailer } from '../electron/tail'
 import { parsePlan, ProgressEstimator } from '../electron/progress'
@@ -150,5 +154,190 @@ describe('progression', () => {
     const idle = p.snapshot(t0 + 120_000)
     expect(idle.state).toBe('waiting')
     expect(idle.ratio).toBe(1)
+  })
+})
+
+describe('classifyRun', () => {
+  it('compilation', () => {
+    for (const c of ['pnpm build', 'npm run build', 'npx tsc --noEmit', 'dotnet build -c Release', 'cargo build --release', 'electron-vite build', 'make -j8', 'pnpm typecheck', 'python -m compileall src', 'go build ./...'])
+      expect(classifyRun(c), c).toBe('build')
+  })
+  it('tests unitaires', () => {
+    for (const c of ['pnpm test', 'npm test -- --watch=false', 'pnpm run test:unit', 'vitest run', 'npx jest --ci', 'pytest -q', 'python -m pytest tests/unit', 'dotnet test', 'go test ./...', 'cargo test'])
+      expect(classifyRun(c), c).toBe('unit')
+  })
+  it('tests UI / E2E', () => {
+    for (const c of ['npx playwright test', 'pnpm test:e2e', 'pnpm exec cypress run', 'npm run test:ui', 'pnpm test:visual'])
+      expect(classifyRun(c), c).toBe('ui')
+  })
+  it('tests système / intégration', () => {
+    for (const c of ['pnpm test:system', 'npm run test:integration', 'pytest tests/system -q', 'dotnet test tests/IntegrationTests.csproj', 'dotnet test SystemTests'])
+      expect(classifyRun(c), c).toBe('system')
+  })
+  it('commande composée : la famille la plus haute l’emporte', () => {
+    expect(classifyRun('pnpm build && pnpm test')).toBe('unit')
+    expect(classifyRun('cd app; pnpm build; pnpm test:e2e')).toBe('ui')
+    expect(classifyRun('cd D:\git\app && pnpm build')).toBe('build')
+  })
+  it('PowerShell : .cmd, appel &, variables d’environnement', () => {
+    expect(classifyRun('& pnpm.cmd test')).toBe('unit')
+    expect(classifyRun('CI=1 pnpm test')).toBe('unit')
+    expect(classifyRun('Measure-Command { dotnet build }')).toBe('build')
+  })
+  it('ignore les commandes qui ne font que mentionner un mot-clé', () => {
+    for (const c of ['git commit -m "fix build and test"', 'grep -r "pnpm test" docs', 'echo build', 'cat build.log', 'rg tsc src', 'git status', 'pnpm install', 'ls tests/system'])
+      expect(classifyRun(c), c).toBeUndefined()
+  })
+  it('monorepos : options avec valeur avant la sous-commande', () => {
+    for (const c of ['pnpm --filter web test', 'pnpm --filter=web test', 'pnpm -C app test', 'pnpm --dir app test', 'pnpm --workspace-concurrency=1 -r test', 'npm --prefix web test', 'yarn workspace web test', 'pnpm --filter ./packages/* test'])
+      expect(classifyRun(c), c).toBe('unit')
+    for (const c of ['pnpm --filter @scope/x build', 'pnpm -F web build', 'pnpm --reporter=append-only -r build', 'pnpm --filter e2e build'])
+      expect(classifyRun(c), c).toBe('build')
+  })
+  it('enveloppes : cmd /c, bash -c, pwsh -Command, sous-shell', () => {
+    for (const c of ['cmd /c "pnpm test"', 'bash -c "pnpm test"', 'bash -lc "cd /mnt/c/x && pnpm test"', 'pwsh -Command "pnpm test"', 'ssh dev "pnpm test"', '(cd app && pnpm test)'])
+      expect(classifyRun(c), c).toBe('unit')
+    expect(classifyRun('sh -c "make"')).toBe('build')
+    expect(classifyRun('cmd /c "pnpm build"')).toBe('build')
+  })
+  it('installation, aide, version, arrêt et fichiers de configuration ne sont pas des exécutions', () => {
+    for (const c of ['pnpm add -D vitest', 'npm install --save-dev jest', 'pnpm remove cypress', 'npx -y playwright install', 'playwright install chromium', 'npx cypress open', 'npx playwright show-report', 'tsc --version', 'vitest --help', 'jest --version', 'dotnet test --help', 'pip install pytest', 'dotnet add package xunit', 'dotnet new xunit', 'pkill -f vitest', 'Stop-Process -Name playwright', 'pnpm why vitest', 'npm ls jest', 'Set-Content vitest.config.ts', 'New-Item playwright.config.ts', 'eslint jest.config.js', 'prettier --write webpack.config.js', 'Test-Path cypress.config.ts'])
+      expect(classifyRun(c), c).toBeUndefined()
+  })
+  it('here-strings et heredocs sont des données, pas des commandes', () => {
+    expect(classifyRun("@'\nimport { it } from 'vitest'\n'@ | Set-Content test/x.test.ts")).toBeUndefined()
+    expect(classifyRun("cat > test/x.test.ts <<'EOF'\nimport { it } from 'vitest'\nEOF")).toBeUndefined()
+    expect(classifyRun('cat <<EOF\npnpm test\nEOF')).toBeUndefined()
+    // une exécution placée après un long corps n'est pas perdue par la troncature
+    expect(classifyRun('cat > a.ts <<EOF\n' + 'x'.repeat(2500) + '\nEOF\npnpm build')).toBe('build')
+  })
+  it('chemins et exclusions ne déterminent pas la famille', () => {
+    for (const c of ['New-Item -Path test/e2e', 'Set-Content tests/system/a.ts', 'Test-Path tests/integration', 'eslint e2e', 'prettier --check e2e'])
+      expect(classifyRun(c), c).toBeUndefined()
+    for (const c of ['vitest run --exclude e2e/**', 'pytest --ignore=tests/e2e', 'jest --testPathIgnorePatterns=e2e', 'pnpm test:unit --exclude e2e', 'pnpm exec vitest run src/ui.test.ts', 'vitest run test/system.test.ts'])
+      expect(classifyRun(c), c).toBe('unit')
+  })
+  it('dotnet test --filter par catégorie', () => {
+    expect(classifyRun('dotnet test --filter Category=UI')).toBe('ui')
+    expect(classifyRun('dotnet test --filter "TestCategory=UI"')).toBe('ui')
+    expect(classifyRun('dotnet test --filter Category=Integration')).toBe('system')
+    expect(classifyRun('dotnet test --filter "FullyQualifiedName~Integration"')).toBe('system')
+    expect(classifyRun('dotnet test --filter "Category!=UI"')).toBe('unit')
+  })
+  it('make, gradle : cibles de test et exclusions', () => {
+    expect(classifyRun('make test')).toBe('unit')
+    expect(classifyRun('make check')).toBe('unit')
+    expect(classifyRun('make -j8')).toBe('build')
+    for (const c of ['make clean', 'make install', 'clang --version', 'ninja -t clean']) expect(classifyRun(c), c).toBeUndefined()
+    expect(classifyRun('./gradlew clean build -x test')).toBe('build')
+    expect(classifyRun('./gradlew test')).toBe('unit')
+    expect(classifyRun('gradlew.bat assembleDebug')).toBe('build')
+  })
+  it('classifyTool expose la famille sans fuite de la commande', () => {
+    const c = classifyTool('powershell', { command: 'pnpm test --token=SECRET' })
+    expect(c.run).toBe('unit')
+    const start = normalize({ type: 'tool.execution_start', data: { toolCallId: 'r1', toolName: 'powershell', arguments: { command: 'dotnet build' } } }, createContext('s', []))
+    const end = normalize({ type: 'tool.execution_complete', data: { toolCallId: 'r1', success: true } }, createContext('s', []))
+    expect(start).toMatchObject({ kind: 'tool', phase: 'start', run: 'build' })
+    expect(end).toBeNull() // contexte différent : pas de start associé
+    const ctx = createContext('s', [])
+    normalize({ type: 'tool.execution_start', data: { toolCallId: 'r2', toolName: 'powershell', arguments: { command: 'dotnet build' } } }, ctx)
+    expect(normalize({ type: 'tool.execution_complete', data: { toolCallId: 'r2', success: false } }, ctx)).toMatchObject({ phase: 'end', run: 'build', success: false })
+  })
+  it('les autres outils n’ont pas de famille', () => {
+    expect(classifyTool('edit', { path: 'a.ts' }).run).toBeUndefined()
+    expect(classifyTool('powershell', { command: 'git status' }).run).toBeUndefined()
+  })
+})
+
+describe('cpuUsage', () => {
+  it('rapport occupé / total entre deux relevés', () => {
+    expect(cpuUsage({ busy: 100, total: 1000 }, { busy: 150, total: 1100 })).toBe(0.5)
+  })
+  it('aucune évolution ou compteur remis à zéro → 0, borné à 1', () => {
+    expect(cpuUsage({ busy: 10, total: 100 }, { busy: 10, total: 100 })).toBe(0)
+    expect(cpuUsage({ busy: 10, total: 100 }, { busy: 5, total: 50 })).toBe(0)
+    expect(cpuUsage({ busy: 0, total: 0 }, { busy: 300, total: 200 })).toBe(1)
+  })
+})
+
+describe('Machine (état de l’ordinateur local)', () => {
+  const tool = (phase: 'start' | 'end', callId: string, ts: number, run: 'build' | 'unit' | 'ui' | 'system', success?: boolean): NeuralEvent => ({
+    kind: 'tool', sessionId: 's', ts, phase, callId, tool: 'powershell', category: 'command', group: 'powershell', label: 'x', run, success
+  })
+  it('mesure la durée entre start et end, par famille', () => {
+    const m = new Machine()
+    m.onEvent(tool('start', 'a', 1000, 'unit'))
+    expect(m.running('unit', 2000)).toBe(1)
+    m.onEvent(tool('end', 'a', 5000, 'unit', true))
+    m.onEvent(tool('start', 'b', 6000, 'unit'))
+    m.onEvent(tool('end', 'b', 8000, 'unit', false))
+    expect(m.runs.unit).toMatchObject({ count: 2, done: 2, fails: 1, totalMs: 6000, lastMs: 2000, maxMs: 4000, recent: [4000, 2000] })
+    expect(m.running('unit', 9000)).toBe(0)
+    expect(m.runs.build.count).toBe(0)
+  })
+  it('un appel sans fin devient périmé et un end orphelin est ignoré', () => {
+    const m = new Machine()
+    m.onEvent(tool('start', 'a', 0, 'ui'))
+    expect(m.running('ui', 60_000)).toBe(1)
+    expect(m.running('ui', 31 * 60_000)).toBe(0)
+    m.onEvent(tool('end', 'zzz', 10, 'ui', true))
+    expect(m.runs.ui.done).toBe(0)
+  })
+  it('échantillons CPU : fenêtre, moyenne, pic, reset', () => {
+    const m = new Machine()
+    const base = { memUsed: 1, memTotal: 2, cores: 4, model: 'x' }
+    for (let i = 0; i < 5; i++) m.onSys({ ts: i * 1000, cpu: i / 10, ...base })
+    expect(m.latest?.cpu).toBe(0.4)
+    expect(m.cpuStats(2000)).toEqual({ avg: (0.4 + 0.3 + 0.2) / 3, peak: 0.4 })
+    m.reset()
+    expect(m.latest).toBeNull()
+    expect(m.runs.unit.count).toBe(0)
+  })
+})
+
+describe('selectSessions', () => {
+  const now = 10_000_000_000
+  const s = (id: string, ageMs: number) => ({ id, mtime: now - ageMs })
+  it('garde les 5 plus récentes même très anciennes, triées de la plus récente à la plus ancienne', () => {
+    const list = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id, i) => s(id, DROP_MS * 2 + i * 1000))
+    expect(selectSessions(list, now).map((c) => c.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
+  })
+  it('conserve en plus toutes celles encore dans la fenêtre de 30 minutes', () => {
+    const list = [...Array.from({ length: 7 }, (_, i) => s('r' + i, 60_000 + i)), s('old', DROP_MS * 3)]
+    const ids = selectSessions(list, now).map((c) => c.id)
+    expect(ids).toHaveLength(7)
+    expect(ids).not.toContain('old')
+  })
+  it('liste vide ou moins de 5 sessions', () => {
+    expect(selectSessions([], now)).toEqual([])
+    expect(selectSessions([s('x', DROP_MS * 9)], now).map((c) => c.id)).toEqual(['x'])
+  })
+})
+
+describe('Machine : rejeu dans le désordre et changement de source', () => {
+  const ev = (phase: 'start' | 'end', callId: string, ts: number): NeuralEvent => ({
+    kind: 'tool', sessionId: 's', ts, phase, callId, tool: 'powershell', category: 'command', group: 'powershell', label: 'x', run: 'build', success: true
+  })
+  it('« dernière durée » suit l’horodatage de fin, pas l’ordre d’arrivée', () => {
+    const m = new Machine()
+    // session A (récente) rejouée avant la session B (plus ancienne)
+    m.onEvent(ev('start', 'a', 10_000))
+    m.onEvent(ev('end', 'a', 15_000)) // 5 s
+    m.onEvent(ev('start', 'b', 1_000))
+    m.onEvent(ev('end', 'b', 3_000)) // 2 s, plus ancienne
+    expect(m.runs.build.recent).toEqual([2000, 5000])
+    expect(m.runs.build.lastMs).toBe(5000)
+  })
+  it('resetRuns conserve l’historique CPU/RAM, reset l’efface', () => {
+    const m = new Machine()
+    m.onSys({ ts: 1, cpu: 0.5, memUsed: 1, memTotal: 2, cores: 4, model: 'x' })
+    m.onEvent(ev('start', 'a', 0))
+    m.resetRuns()
+    expect(m.latest?.cpu).toBe(0.5)
+    expect(m.runs.build.count).toBe(0)
+    expect(m.running('build', 10)).toBe(0)
+    m.reset()
+    expect(m.latest).toBeNull()
   })
 })

@@ -1,5 +1,14 @@
-import type { Category, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import type { Category, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import type { WatcherSink } from './watcher'
+import { classifyRun } from './classify'
+
+/** Durée simulée (ms) d'une commande de compilation ou de tests, selon sa famille. */
+const RUN_DURATION: Record<string, [number, number]> = {
+  build: [6000, 18000],
+  unit: [3000, 9000],
+  ui: [14000, 34000],
+  system: [18000, 42000]
+}
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const pick = <T>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)]
@@ -23,7 +32,7 @@ const PROFILES: Profile[] = [
     files: ['src/routes/orbit.ts', 'src/db/schema.ts', 'src/auth/jwt.ts', 'test/orbit.spec.ts', 'README.md'],
     skills: ['test-driven-development', 'systematic-debugging'],
     mcp: [['context7', ['resolve-library-id', 'query-docs']], ['github-mcp-server', ['search_code', 'get_file_contents']]],
-    commands: ['npm test', 'npm run build', 'git status', 'npx tsc --noEmit', 'npm run lint'],
+    commands: ['npm test', 'npm run build', 'git status', 'npx tsc --noEmit', 'npm run lint', 'npm run test:integration'],
     plan: ['Analyser les routes existantes', 'Concevoir le schéma', 'Implémenter /orbit', 'Sécuriser par JWT', 'Écrire les tests', 'Documenter l\'API']
   },
   {
@@ -33,7 +42,7 @@ const PROFILES: Profile[] = [
     files: ['src/App.tsx', 'src/components/Grid.tsx', 'src/hooks/useStream.ts', 'src/styles/neon.css', 'vite.config.ts'],
     skills: ['frontend-design', 'dataviz'],
     mcp: [['playwright', ['browser_navigate', 'browser_take_screenshot', 'browser_click']], ['memory', ['read_graph', 'add_observations']]],
-    commands: ['pnpm dev', 'pnpm test', 'pnpm build', 'git diff --stat'],
+    commands: ['pnpm dev', 'pnpm test', 'pnpm build', 'git diff --stat', 'pnpm test:e2e', 'npx playwright test'],
     plan: ['Inventaire des composants', 'Refonte de la grille', 'Hook de flux temps réel', 'Thème néon', 'Tests visuels Playwright']
   },
   {
@@ -43,7 +52,7 @@ const PROFILES: Profile[] = [
     files: ['ingest/pipeline.py', 'ingest/parsers/jsonl.py', 'tests/test_pipeline.py', 'pyproject.toml'],
     skills: ['writing-plans', 'verification-before-completion'],
     mcp: [['sequentialthinking', ['sequentialthinking']], ['azure-devops', ['wit_get_work_item', 'repo_list_pull_requests']]],
-    commands: ['pytest -q', 'ruff check .', 'python -m ingest --dry-run', 'git log -5 --oneline'],
+    commands: ['pytest -q', 'ruff check .', 'python -m ingest --dry-run', 'git log -5 --oneline', 'pytest tests/system -q', 'python -m compileall ingest'],
     plan: ['Lire le ticket ADO', 'Planifier le pipeline', 'Parser JSONL', 'Gestion des erreurs', 'Tests pytest', 'Validation finale']
   }
 ]
@@ -65,7 +74,15 @@ interface Sim {
   filesTouched: Set<string>
   context: number
   open: { callId: string; e: NeuralEvent; endAt: number }[]
+  /** demandes de permission en attente d'une réponse (alertes) */
+  waits: { requestId: string; endAt: number }[]
   finishedAt: number
+  /** session « autopilot / goal » simulée : alimente le panneau d'estimation globale */
+  long: boolean
+  realStart: number
+  /** ancienneté fictive au lancement (la démo ne dure pas des heures) */
+  offsetMs: number
+  endReal: number
   agent?: { id: string; name: string; until: number }
 }
 
@@ -120,7 +137,12 @@ export class DemoEngine {
       filesTouched: new Set(),
       context: rnd(18000, 30000),
       open: [],
-      finishedAt: 0
+      waits: [],
+      finishedAt: 0,
+      long: this.launchIdx % 3 !== 0,
+      realStart: Date.now(),
+      offsetMs: rnd(25, 80) * 60_000,
+      endReal: 0
     }
     this.sims.push(sim)
     const s = sim.info.id
@@ -153,8 +175,13 @@ export class DemoEngine {
       sim.open = sim.open.filter((o) => {
         if (this.t < o.endAt) return true
         const e = o.e as Extract<NeuralEvent, { kind: 'tool' }>
-        const fail = e.category === 'command' && /test|tsc|pytest/.test(e.label) && Math.random() < 0.25
+        const fail = e.category === 'command' && (e.run || /test|tsc|pytest/.test(e.label)) && Math.random() < 0.22
         out.push({ ...e, ts: this.t, phase: 'end', success: !fail })
+        return false
+      })
+      sim.waits = sim.waits.filter((w) => {
+        if (this.t < w.endAt) return true
+        out.push({ kind: 'wait', sessionId: sim.info.id, ts: this.t, phase: 'end', reason: 'permission', requestId: w.requestId })
         return false
       })
       if (sim.agent && this.t > sim.agent.until) {
@@ -180,14 +207,39 @@ export class DemoEngine {
 
     this.emit(out)
     for (const sim of this.sims) this.sink.progress(this.progress(sim))
+    this.sink.estimates(this.sims.filter((s) => s.long).map((s) => this.estimate(s)))
   }
 
-  private tool(sim: Sim, out: NeuralEvent[], category: Category, group: string, label: string, tool: string, files?: string[], agentId?: string) {
+  /** Estimation globale simulée d'une session autopilot (la 1re comme issue du modèle, les autres du plan). */
+  private estimate(sim: Sim): EstimateInfo {
+    const now = Date.now()
+    const p = this.progress(sim)
+    const startTs = sim.realStart - sim.offsetMs
+    if (sim.finishedAt && !sim.endReal) sim.endReal = now
+    const done = !!sim.finishedAt
+    const elapsed = now - startTs
+    const modelAt = sim.realStart + 8000
+    return {
+      sessionId: sim.info.id,
+      startTs,
+      endTs: done ? sim.endReal : p.ratio > 0.03 ? startTs + elapsed / p.ratio : null,
+      ratio: p.ratio,
+      state: p.state,
+      source: sim.p === PROFILES[0] ? 'model' : 'plan',
+      modelAt: sim.p === PROFILES[0] ? modelAt : null,
+      nextAt: done || sim.p !== PROFILES[0] ? null : modelAt + 10 * 60_000,
+      pending: false
+    }
+  }
+
+  private tool(sim: Sim, out: NeuralEvent[], category: Category, group: string, label: string, tool: string, files?: string[], agentId?: string, durMs?: number) {
     const callId = `${sim.info.id}-c${sim.callSeq++}`
     const model = agentId ? sim.p.models[sim.p.models.length - 1] : sim.model
-    const e: NeuralEvent = { kind: 'tool', sessionId: sim.info.id, ts: this.t, phase: 'start', callId, tool, category, group, label, files, agentId, model }
+    const run = category === 'command' ? classifyRun(label) : undefined
+    const e: NeuralEvent = { kind: 'tool', sessionId: sim.info.id, ts: this.t, phase: 'start', callId, tool, category, group, label, files, run, agentId, model }
     out.push(e)
-    const dur = category === 'command' ? rnd(1500, 6000) : category === 'subagent' ? rnd(6000, 12000) : rnd(250, 1800)
+    const [lo, hi] = run ? RUN_DURATION[run] : category === 'command' ? [1500, 6000] : category === 'subagent' ? [6000, 12000] : [250, 1800]
+    const dur = durMs ?? rnd(lo, hi)
     sim.open.push({ callId, e, endAt: this.t + dur })
   }
 
@@ -262,6 +314,16 @@ export class DemoEngine {
       out.push({ kind: 'model', sessionId: s, ts: this.t, model: sim.model, effort: pick(['low', 'medium', 'high']) })
     }
 
+    // La session attend une décision de l'utilisateur : permission à accorder, ou question posée par l'agent
+    if (!sim.waits.length && !sim.open.some((o) => (o.e as { tool?: string }).tool === 'ask_user')) {
+      const w = Math.random()
+      if (w < 0.025) {
+        const requestId = `${sim.info.id}-perm${sim.callSeq++}`
+        sim.waits.push({ requestId, endAt: this.t + rnd(7000, 16000) })
+        out.push({ kind: 'wait', sessionId: s, ts: this.t, phase: 'start', reason: 'permission', requestId })
+      } else if (w < 0.045) this.tool(sim, out, 'system', 'ask_user', 'Question posée à l’utilisateur', 'ask_user', undefined, undefined, rnd(8000, 18000))
+    }
+
     // Progression du plan
     if (Math.random() < 0.11) {
       sim.planDone++
@@ -272,6 +334,7 @@ export class DemoEngine {
       })
       if (sim.planDone >= p.plan.length) {
         sim.finishedAt = this.t
+        out.push({ kind: 'done', sessionId: s, ts: this.t, success: true })
         out.push({ kind: 'user', sessionId: s, ts: this.t })
       }
     }
