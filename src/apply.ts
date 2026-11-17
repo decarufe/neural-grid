@@ -28,7 +28,7 @@ export function applyLayout(s: Settings) {
   const any = (ids: PanelId[]) => ids.some((id) => s.panels[id])
   const app = $('app')
   if (app) {
-    app.style.setProperty('--lw', any(['credits', 'tokens', 'context', 'models']) ? '' : '0px')
+    app.style.setProperty('--lw', any(['credits', 'tokens', 'context', 'models', 'todos']) ? '' : '0px')
     app.style.setProperty('--rw', any(['detail', 'tools']) ? '' : '0px')
     app.style.setProperty('--bh', any(['progress', 'estimate', 'ops', 'log']) ? '' : '0px')
   }

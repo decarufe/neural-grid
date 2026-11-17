@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import type { NeuralEvent } from '../shared/types'
 import { classifyTool } from './classify'
 import { projectName } from './normalize'
+import { todosFromList } from './todos'
 
 /**
  * Sessions Copilot Chat de VS Code. Chaque session est un journal de mutations JSONL :
@@ -134,6 +135,7 @@ type Req = { model: string; tools: Map<string, { done: boolean; info: ToolInfo }
 export class VsChatParser {
   private reqs: Req[] = []
   private started = false
+  private todoSeen = new Map<string, string>()
 
   constructor(
     private sessionId: string,
@@ -158,6 +160,7 @@ export class VsChatParser {
     if (o.kind === 0) {
       const v = o.v ?? {}
       this.reqs = []
+      this.todoSeen.clear()
       this.session(out, num(v.creationDate) || Date.now())
       if (Array.isArray(v.requests)) for (const r of v.requests) this.addRequest(out, r)
     } else if (o.kind === 2 && k.length === 1 && k[0] === 'requests') {
@@ -198,6 +201,15 @@ export class VsChatParser {
       if (!p || (p.kind !== 'toolInvocationSerialized' && p.kind !== 'toolInvocation')) continue
       const callId = String(p.toolCallId ?? '')
       if (!callId) continue
+      const todoList = p.toolSpecificData?.kind === 'todoList' ? p.toolSpecificData.todoList : undefined
+      if (Array.isArray(todoList)) {
+        const items = todosFromList(todoList)
+        const json = JSON.stringify(items)
+        if (this.todoSeen.get(callId) !== json) {
+          this.todoSeen.set(callId, json)
+          out.push({ kind: 'todos', sessionId: this.sessionId, ts: num(p.startedAt) || r.ts, items })
+        }
+      }
       const tool = vsToolName(String(p.toolId ?? ''), p.source)
       const info = { tool, ...classifyTool(tool, undefined, this.mcpServers()), model: r.model || undefined }
       const sessionId = this.sessionId

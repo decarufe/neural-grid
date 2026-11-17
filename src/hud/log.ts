@@ -69,6 +69,7 @@ export class EventLog {
         }
         break
       case 'turn':
+      case 'todos':
         return null
     }
     return `<div class="l" style="--c:${color};--k:${k}"><span class="ts">${ts}</span><span class="sid">${esc(name)}</span><span class="ic">${ic}</span><span class="msg ${cls}">${esc(msg)}</span></div>`

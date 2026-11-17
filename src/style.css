@@ -112,7 +112,23 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 
 #p-tools { flex: 1 1 0; min-height: 0; }
 .col.left .panel { flex: 0 0 auto; }
-.col.left #p-models { flex: 1 1 auto; }
+.col.left #p-models { flex: 0 1 auto; }
+.col.left #p-todos { flex: 1 1 0; min-height: 70px; }
+.todos { height: calc(100% - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 3px; font-size: 11px; }
+.todos > div { display: flex; gap: 8px; align-items: baseline; color: var(--dim); }
+.todos > div span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.todos .ti { width: 12px; flex: 0 0 12px; text-align: center; }
+.todos .done { color: var(--text); }
+.todos .done .ti { color: var(--green); text-shadow: 0 0 6px var(--green); }
+.todos .in_progress { color: #fff; }
+.todos .in_progress .ti { color: var(--c, var(--cyan)); animation: blink 0.8s steps(2) infinite; }
+.todos .blocked { color: #ffb3bd; }
+.todos .blocked .ti { color: var(--red); }
+.todos .tsum { cursor: pointer; }
+.todos .tsum:hover { color: #fff; }
+.todos .tsum b { color: var(--c); font-weight: 600; min-width: 90px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.todos .tsum i { font-style: normal; color: var(--text); }
+.todos .tempty { display: block; white-space: normal; line-height: 1.5; }
 
 .bigstat { display: flex; align-items: baseline; gap: 8px; }
 .big { font: 700 28px var(--display); color: #fff; text-shadow: 0 0 6px rgba(255, 179, 0, 0.45); letter-spacing: 1px; }

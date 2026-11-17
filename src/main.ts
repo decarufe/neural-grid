@@ -6,6 +6,8 @@ import { SettingsStore, type Settings } from './settings'
 import { SoundEngine } from './audio'
 import { AlertManager } from './alerts'
 import { AlertsUi } from './ui/alerts-ui'
+import { NotificationCenter } from './notifications'
+import { NotificationsUi } from './ui/notifications-ui'
 import { SettingsPanel } from './ui/settings-panel'
 import { applyLayout, applyTheme } from './apply'
 import { NeuralGraph } from './net/graph'
@@ -33,6 +35,8 @@ const log = new EventLog(document.getElementById('log')!, document.getElementByI
 const audio = new SoundEngine(settings)
 let alerts: AlertManager
 const alertsUi = new AlertsUi(store, settings, () => alerts)
+const notices = new NotificationCenter()
+const noticesUi = new NotificationsUi(notices)
 alerts = new AlertManager(store, settings, audio, {
   changed(list) {
     alertsUi.setAlerts(list)
@@ -40,7 +44,8 @@ alerts = new AlertManager(store, settings, audio, {
     hud.waiting = waiting
     graph.setAlerts(waiting)
   },
-  toast: (text, severity, sessionId) => alertsUi.toast(text, severity, sessionId),
+  toast: (text, severity, sessionId) => notices.add(text, severity, sessionId, true),
+  record: (text, severity, sessionId) => notices.add(text, severity, sessionId),
   // Notification du bureau seulement si la fenêtre n'a pas le focus (le processus principal revérifie)
   notify: (title, body) => {
     if (!document.hasFocus()) api?.notify(title, body)
@@ -48,6 +53,7 @@ alerts = new AlertManager(store, settings, audio, {
   attention: (on) => api?.attention(on)
 })
 alertsUi.onFocus = (id) => graph.setFocus(id)
+noticesUi.onFocus = (id) => graph.setFocus(id)
 const settingsPanel = new SettingsPanel(document.getElementById('settings')!, settings, audio, () => alerts, api)
 setInterval(() => alerts.tick(), 500)
 
@@ -115,7 +121,7 @@ graph.onSelect = (n) => {
   }
 }
 hud.onFocus = setFocus
-;(window as any).__neural = { graph, store, view, alerts, settings, settingsPanel, audio }
+;(window as any).__neural = { graph, store, view, alerts, settings, settingsPanel, audio, notices }
 setInterval(renderDetail, 500)
 // Navigation dans le panneau : fil d'Ariane et éléments reliés
 detailEl.addEventListener('pointerdown', (e) => {
@@ -185,6 +191,11 @@ window.addEventListener('keydown', (e) => {
     alerts.ack()
     return
   }
+  if (noticesUi.isOpen && !typing && e.key === 'Escape') {
+    e.preventDefault()
+    noticesUi.close()
+    return
+  }
   if (settingsPanel.isOpen) {
     if (e.key === 'Escape') settingsPanel.close()
     if (typing || e.key.length > 1 || !/^[smr]$/i.test(e.key)) return
@@ -192,6 +203,11 @@ window.addEventListener('keydown', (e) => {
   if (!typing && e.key.toLowerCase() === 's' && !e.ctrlKey && !e.altKey && !e.metaKey) {
     e.preventDefault()
     settingsPanel.toggle()
+    return
+  }
+  if (!typing && e.key.toLowerCase() === 'n' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault()
+    noticesUi.toggle()
     return
   }
   if (!typing && e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.altKey && !e.metaKey) {

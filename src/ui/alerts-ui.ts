@@ -1,10 +1,8 @@
-import type { AlertManager, AlertSink, AlertView } from '../alerts'
-import { SEVERITY_COLOR, type SettingsStore, type Severity } from '../settings'
+import type { AlertManager, AlertView } from '../alerts'
+import type { SettingsStore } from '../settings'
 import type { Store } from '../state'
 
 const REASON_TEXT = { permission: 'attend une PERMISSION', question: 'pose une QUESTION' } as const
-const MAX_TOASTS = 5
-const TOAST_MS = 5000
 
 function mmss(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
@@ -13,12 +11,11 @@ function mmss(ms: number): string {
 
 /**
  * Affichage des alertes : écran « red alert » (vignette rouge pulsante, bandeau de danger, minuteur par session,
- * acquittement) et petites notifications pour les événements moins graves. Tout contenu dynamique passe par textContent.
+ * acquittement). Les notifications des événements moins graves sont gérées par notifications-ui. Tout contenu dynamique passe par textContent.
  */
-export class AlertsUi implements Pick<AlertSink, 'toast'> {
+export class AlertsUi {
   private overlay = document.getElementById('redalert')!
   private list = document.getElementById('ra-list')!
-  private toasts = document.getElementById('toasts')!
   private alerts: AlertView[] = []
 
   /** appelé quand l'utilisateur veut voir la session qui attend */
@@ -84,25 +81,5 @@ export class AlertsUi implements Pick<AlertSink, 'toast'> {
     this.list.querySelectorAll<HTMLElement>('.ra-time').forEach((el) => {
       el.textContent = mmss(now - Number(el.dataset.since))
     })
-  }
-
-  toast(text: string, severity: Severity, sessionId?: string) {
-    const el = document.createElement('div')
-    el.className = 'toast'
-    if (sessionId) {
-      // Un clic sur la notification amène sur la session concernée
-      el.classList.add('click')
-      el.title = 'Voir la session'
-      el.addEventListener('click', () => {
-        this.onFocus?.(sessionId)
-        el.remove()
-      })
-    }
-    el.style.setProperty('--c', SEVERITY_COLOR[severity])
-    el.textContent = text
-    this.toasts.append(el)
-    while (this.toasts.childElementCount > MAX_TOASTS) this.toasts.firstElementChild!.remove()
-    setTimeout(() => el.classList.add('out'), TOAST_MS - 400)
-    setTimeout(() => el.remove(), TOAST_MS)
   }
 }

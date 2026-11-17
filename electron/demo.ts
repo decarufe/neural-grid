@@ -149,7 +149,8 @@ export class DemoEngine {
     this.emit([
       { kind: 'session', sessionId: s, ts: this.t, cwd: p.cwd, project: p.project, version: 'demo' },
       { kind: 'model', sessionId: s, ts: this.t, model: sim.model, effort: pick(['medium', 'high']) },
-      { kind: 'user', sessionId: s, ts: this.t }
+      { kind: 'user', sessionId: s, ts: this.t },
+      this.todos(sim)
     ])
     this.publishSessions()
   }
@@ -328,6 +329,7 @@ export class DemoEngine {
     if (Math.random() < 0.11) {
       sim.planDone++
       sim.stepStart.push(this.t)
+      out.push(this.todos(sim))
       out.push({
         kind: 'checkpoint', sessionId: s, ts: this.t, totalNanoAiu: sim.totalNano, premiumRequests: sim.premium,
         linesAdded: sim.linesAdded, linesRemoved: sim.linesRemoved, filesModified: sim.filesTouched.size
@@ -339,6 +341,17 @@ export class DemoEngine {
       }
     }
     sim.nextAt = this.t + rnd(900, 2600)
+  }
+
+  /** Liste de todos simulée d'après les étapes du plan. */
+  private todos(sim: Sim): NeuralEvent {
+    const done = Math.min(sim.p.plan.length, sim.planDone)
+    return {
+      kind: 'todos',
+      sessionId: sim.info.id,
+      ts: this.t,
+      items: sim.p.plan.map((title, i) => ({ id: String(i + 1), title, status: i < done ? 'done' : i === done ? 'in_progress' : 'pending' }))
+    }
   }
 
   private progress(sim: Sim): ProgressInfo {

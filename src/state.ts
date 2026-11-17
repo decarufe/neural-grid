@@ -1,4 +1,4 @@
-import type { Category, EstimateInfo, NeuralEvent, ProgressInfo, RunKind, SessionInfo, SysMetrics } from '../shared/types'
+import type { Category, EstimateInfo, NeuralEvent, ProgressInfo, RunKind, SessionInfo, SysMetrics, TodoItem } from '../shared/types'
 
 export const PALETTE = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c', '#3cc8ff', '#e6ff3c']
 export const CAT_COLOR: Record<Category, string> = {
@@ -73,6 +73,8 @@ export class SessionState {
   credit: { t: number; v: number }[] = []
   buckets: TokenBucket[] = []
   progress: ProgressInfo | null = null
+  /** liste de todos de l'agent (dernier instantané reçu) */
+  todos: TodoItem[] = []
   lastTs = 0
   firstTs = 0
   agents = new Map<string, string>()
@@ -208,6 +210,9 @@ export class SessionState {
         this.tools.set(key, st)
         break
       }
+      case 'todos':
+        this.todos = e.items
+        break
       case 'subagent':
         if (e.phase === 'start') this.agents.set(e.agentId, e.name)
         break

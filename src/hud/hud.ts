@@ -1,7 +1,7 @@
-import type { EstimateInfo, ProgressInfo } from '../../shared/types'
+import type { EstimateInfo, ProgressInfo, TodoItem, TodoStatus } from '../../shared/types'
 import type { SettingsStore } from '../settings'
 import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
-import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, type Series } from './charts'
+import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const ICON: Record<string, string> = { command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·' }
@@ -45,6 +45,7 @@ export class Hud {
   private credits = new Tween($('credits-total'), 2)
   private tabsHtml = ''
   private estHtml = ''
+  private todosHtml = ''
   private start = performance.now()
 
   /** sessions qui attendent une réponse (id → raison) : leur onglet clignote en rouge */
@@ -57,6 +58,10 @@ export class Hud {
     })
     $('estimate').addEventListener('click', (e) => {
       const row = (e.target as HTMLElement).closest('.erow') as HTMLElement | null
+      if (row?.dataset.id) this.onFocus?.(row.dataset.id)
+    })
+    $('todos-list').addEventListener('click', (e) => {
+      const row = (e.target as HTMLElement).closest('.tsum') as HTMLElement | null
       if (row?.dataset.id) this.onFocus?.(row.dataset.id)
     })
     $('progress').addEventListener('click', (e) => {
@@ -90,6 +95,7 @@ export class Hud {
     this.renderOps(sessions)
     this.renderProgress(all, focused ?? null, now)
     this.renderEstimate(all, now)
+    this.renderTodos(all, focused ?? null)
   }
 
   private renderTabs(all: SessionState[]) {
@@ -121,7 +127,7 @@ export class Hud {
     const premium = sessions.reduce((a, s) => a + s.premiumTotal, 0)
     const rate = sessions.reduce((a, s) => a + s.rate(now), 0) // nano/ms
     this.credits.set(nano / 1e9)
-    $('credits-premium').textContent = String(premium)
+    $('credits-premium').textContent = fmtPremium(premium)
     $('credits-rate').textContent = ((rate * 60_000) / 1e9).toFixed(2)
 
     // Projection : crédits supplémentaires d'ici la fin estimée de chaque session
@@ -217,6 +223,35 @@ export class Hud {
       .slice(0, 6)
       .map(([m, v], i) => `<div class="row" style="--c:${colors[i % colors.length]}"><span>${esc(m)}</span><b>${Math.round(((useNano ? v.nano : v.calls) / total) * 100)}% · ${v.calls}</b></div>`)
       .join('')
+  }
+
+  /** Liste de todos de l'agent : détail de la session focalisée, sinon un résumé par session. */
+  private renderTodos(all: SessionState[], focused: SessionState | null) {
+    const ICONS: Record<TodoStatus, string> = { pending: '○', in_progress: '◐', done: '✔', blocked: '✖' }
+    const count = (items: TodoItem[]) => `${items.filter((t) => t.status === 'done').length}/${items.length}`
+    let html: string
+    if (focused) {
+      const items = focused.todos
+      $('todos-scope').textContent = `${focused.name.toUpperCase()} · ${items.length ? count(items) : '—'}`
+      html = items.length
+        ? items.map((t) => `<div class="${t.status}" style="--c:${focused.color}" title="${esc(t.title)}"><b class="ti">${ICONS[t.status]}</b><span>${esc(t.title)}</span></div>`).join('')
+        : '<div class="tempty">Aucune liste de todos pour cette session.</div>'
+    } else {
+      $('todos-scope').textContent = 'GLOBAL'
+      const rows = all.filter((s) => s.todos.length)
+      html = rows.length
+        ? rows
+            .map((s) => {
+              const cur = s.todos.find((t) => t.status === 'in_progress') ?? s.todos.find((t) => t.status === 'pending')
+              return `<div class="tsum" data-id="${esc(s.id)}" style="--c:${s.color}"><b>${esc(s.name)}</b><i>${count(s.todos)}</i><span>${cur ? esc(cur.title) : 'terminé'}</span></div>`
+            })
+            .join('')
+        : '<div class="tempty">Aucune liste de todos détectée.</div>'
+    }
+    if (html !== this.todosHtml) {
+      this.todosHtml = html
+      $('todos-list').innerHTML = html
+    }
   }
 
   private renderTools(sessions: SessionState[], now: number) {

@@ -24,6 +24,7 @@
           <div id="speed" class="speed" title="Vitesse de simulation (+ / -)">1×</div>
           <div id="clock" class="clock">--:--:--</div>
           <div class="winbtns">
+            <button id="btn-notifs" title="Notifications (N)">🔔<span id="notif-badge" class="notif-badge hidden">0</span></button>
             <button id="btn-sessions" title="Sessions : actualiser et choisir celles à suivre (R)">⟳</button>
             <button id="btn-mute" title="Couper / rétablir le son (M)">♪</button>
             <button id="btn-settings" title="Réglages (S)">⚙</button>
@@ -75,7 +76,11 @@
             <div id="models-list" class="models-list"></div>
           </div>
         </section>
-</aside>
+        <section class="panel" id="p-todos">
+          <h2><span>AGENT TODO</span><em id="todos-scope">GLOBAL</em></h2>
+          <div id="todos-list" class="todos"></div>
+        </section>
+      </aside>
 
       <aside class="col right">
         <section class="panel" id="p-detail">
@@ -140,6 +145,17 @@
         </div>
       </div>
       <div id="toasts" class="toasts" aria-live="polite"></div>
+      <div id="notifs" class="notifs hidden" role="dialog" aria-label="Notifications">
+        <header>
+          <h2>NOTIFICATIONS</h2>
+          <div class="nt-actions">
+            <button id="nt-ackall" title="Acquitter toutes les notifications">TOUT ACQUITTER</button>
+            <button id="nt-clear" title="Vider la liste">EFFACER</button>
+            <button id="nt-close" title="Fermer (Échap)">✕</button>
+          </div>
+        </header>
+        <div id="nt-list" class="nt-list"></div>
+      </div>
       <div id="settings" class="settings hidden"></div>
       <div id="banner" class="banner hidden">SIMULATION — AUCUNE SESSION COPILOT ACTIVE</div>
       <div class="frame"><i></i><i></i><i></i><i></i></div>

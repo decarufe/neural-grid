@@ -46,6 +46,11 @@ export function fmt(n: number, d = 1): string {
   return n.toFixed(a < 10 && d > 0 ? d : 0)
 }
 
+/** Requêtes premium : arrondies à 2 décimales (les sommes de fractions produisent des restes comme 0.30000000000000004). */
+export function fmtPremium(n: number): string {
+  return Number.isFinite(n) ? n.toFixed(2) : '—'
+}
+
 export function fmtDur(ms: number | null): string {
   if (ms == null || !Number.isFinite(ms)) return '—'
   const s = Math.round(ms / 1000)

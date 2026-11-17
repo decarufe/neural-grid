@@ -6,6 +6,7 @@ Chaque session Copilot active devient un « cerveau » relié au nœud central `
 - les **crédits AI** (AIU) consommés, le rythme de consommation et une projection jusqu'à la fin estimée ;
 - les **modèles** utilisés, les **skills**, les **serveurs MCP** et leurs outils, les **sous-agents** ;
 - la saturation de la **fenêtre de contexte** ;
+- la **liste de todos de l'agent** (panneau `AGENT TODO` : tâches terminées, en cours, en attente ou bloquées) ;
 - les **commandes** exécutées et les **fichiers** édités (lignes +/-) ;
 - la **progression** de la tâche (cases de `plan.md`, ou à défaut une heuristique par phases) avec ETA et coût projeté ;
 - l'**estimation globale** des sessions longues (autopilot ou objectif / goal) : heure de début, fin estimée et % de progression, par session et au global. Le plan (`plan.md`) ou une heuristique donnent une première estimation ; toutes les 10 minutes, pour les sessions actives, le modèle la réévalue (voir « Estimation par le modèle ») ;
@@ -30,6 +31,7 @@ Les **5 sessions les plus récentes** restent visibles même inactives depuis lo
 | `D` | basculer démo / live |
 | `S` | ouvrir les réglages (bouton ⚙) |
 | `M` | couper / rétablir le son (bouton ♪) |
+| `N` | ouvrir / fermer la liste des notifications (bouton 🔔) |
 | `R` | actualiser et choisir les sessions suivies (bouton ⟳) |
 | `Entrée` / `Espace` / `Échap` | acquitter l'alerte rouge quand elle est affichée |
 | `+` / `-` | vitesse de la simulation |
@@ -38,6 +40,8 @@ Les **5 sessions les plus récentes** restent visibles même inactives depuis lo
 ## Alertes, sons et réglages
 
 **Alerte rouge.** Quand une session attend une réponse — une **permission** à accorder (`permission.requested`) ou une **question** de l'agent (outil `ask_user`) — l'application affiche un écran « red alert » : vignette rouge pulsante, bandeau de danger, minuteur par session, bouton **VOIR**. L'onglet et le cerveau de la session clignotent en rouge, et la fenêtre clignote dans la barre des tâches si elle n'a pas le focus. Le son se répète tant que l'alerte n'est pas acquittée (`Entrée`) ; la session reste marquée jusqu'à ce qu'elle reçoive sa réponse. Une permission accordée automatiquement en quelques secondes ne déclenche rien (délai réglable).
+
+**Notifications persistantes.** Les messages des événements non critiques (tâche terminée, nouvelle session, échec…) restent affichés en bas de l'écran jusqu'à ce que vous les **acquittiez** (`OK`, ou un clic sur le texte qui amène aussi sur la session ; `TOUT ACQUITTER` pour les acquitter d'un coup). Le bouton 🔔 (ou `N`) ouvre la **liste** de toutes les notifications de la session, y compris les alertes critiques, avec un badge pour celles qui restent à acquitter ; `EFFACER` vide la liste. La liste est conservée en mémoire seulement (jusqu'à 200 entrées) et disparaît à la fermeture de l'application. Avec « Notifications brèves » désactivées, les événements vont dans la liste sans popup.
 
 **Sons par gravité.** Chaque événement a une gravité, donc un son par défaut plus ou moins intrusif ; tous sont synthétisés (aucun fichier audio) :
 
@@ -65,6 +69,8 @@ Le bouton ⟳ (ou `R`) ouvre la liste de **toutes les sessions présentes sur le
 Les journaux `~/.copilot/session-state/<id>/events.jsonl` (lus en continu, en ajout seulement), `plan.md`, `workspace.yaml` et `~/.copilot/mcp-config.json`. `COPILOT_HOME` permet de pointer ailleurs.
 
 Les sessions **Copilot Chat de VS Code** (stable et Insiders) sont aussi suivies : `<User>/workspaceStorage/<hash>/chatSessions/*.jsonl` (dossier de travail lu dans `workspace.json`) et `<User>/globalStorage/emptyWindowChatSessions/*.jsonl`. Leur identifiant est préfixé `vsc:`. Le plan et l'estimation autopilot ne s'y appliquent pas. Ce format est interne à VS Code ; les lignes non reconnues sont ignorées. `NEURAL_VSCODE_CHAT=0` désactive cette source.
+
+La **liste de todos** de l'agent vient de la table `todos` de `session.db` (outil SQL du CLI, lue en lecture seule via `node:sqlite`), de l'outil `update_todo` du CLI et de l'outil `manage_todo_list` de VS Code ; la dernière liste reçue fait foi. Les titres (tronqués à 120 caractères) ne s'affichent qu'en local, comme les cases de `plan.md`, et ne sont jamais envoyés au modèle d'estimation.
 
 Les attentes de réponse viennent des événements `permission.requested` / `permission.completed` et des appels d'outil `ask_user`.
 

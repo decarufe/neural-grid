@@ -53,13 +53,14 @@ export const EVENT_BY_ID = Object.fromEntries(EVENTS.map((e) => [e.id, e])) as R
 
 // ---------- panneaux et contenus ----------
 
-export const PANEL_IDS = ['credits', 'tokens', 'context', 'models', 'detail', 'tools', 'progress', 'estimate', 'ops', 'log', 'legend'] as const
+export const PANEL_IDS = ['credits', 'tokens', 'context', 'models', 'todos', 'detail', 'tools', 'progress', 'estimate', 'ops', 'log', 'legend'] as const
 export type PanelId = (typeof PANEL_IDS)[number]
 export const PANEL_LABELS: Record<PanelId, string> = {
   credits: 'AI Credits',
   tokens: 'Token Flux',
   context: 'Context Window',
   models: 'Model Matrix',
+  todos: 'Agent Todo',
   detail: 'Node Inspector',
   tools: 'Synaptic Load',
   progress: 'Task Vector',

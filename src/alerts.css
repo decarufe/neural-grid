@@ -102,6 +102,30 @@
 .toast.click { pointer-events: auto; cursor: pointer; }
 .toast.click:hover { background: color-mix(in srgb, var(--c) 25%, rgba(3, 10, 18, 0.95)); }
 
+/* Notifications persistantes : le popup reste jusqu'à l'acquittement */
+.toast.sticky { pointer-events: auto; display: flex; align-items: center; gap: 12px; }
+.toast.sticky .tx.click { cursor: pointer; }
+.toast.sticky .tx.click:hover { text-decoration: underline; }
+.toast.sticky.more { border-color: var(--dim); --c: var(--dim); }
+.nt-ok { background: rgba(0, 240, 255, 0.1); color: var(--text); border: 1px solid var(--line); font: 600 10px var(--display); letter-spacing: 2px; padding: 2px 10px; cursor: pointer; }
+.nt-ok:hover { background: var(--cyan); color: #000; }
+#btn-notifs { position: relative; }
+.notif-badge { position: absolute; top: -4px; right: -4px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: #ff2a4a; color: #fff; font: 700 9px/14px var(--mono); text-align: center; }
+.notif-badge.hidden, .notifs.hidden { display: none; }
+.notifs { position: fixed; top: 70px; right: 14px; width: min(460px, 94vw); max-height: 60vh; z-index: 55; display: flex; flex-direction: column; background: rgba(4, 14, 24, 0.97); border: 1px solid var(--line); box-shadow: 0 0 30px rgba(0, 240, 255, 0.18); }
+.notifs header { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.notifs h2 { margin: 0; font: 600 12px var(--display); letter-spacing: 3px; color: var(--cyan); }
+.nt-actions { display: flex; gap: 6px; }
+.nt-actions button { background: rgba(0, 240, 255, 0.08); color: var(--text); border: 1px solid var(--line); font: 600 9px var(--display); letter-spacing: 1.5px; padding: 3px 8px; cursor: pointer; }
+.nt-actions button:hover { background: rgba(0, 240, 255, 0.24); color: #fff; }
+.nt-list { overflow-y: auto; display: flex; flex-direction: column; }
+.nt-row { display: grid; grid-template-columns: 62px 1fr auto auto; gap: 8px; align-items: center; padding: 5px 12px; border-left: 3px solid var(--c); border-bottom: 1px solid rgba(0, 240, 255, 0.07); font-size: 11px; color: var(--dim); }
+.nt-row.new { color: #fff; background: color-mix(in srgb, var(--c) 10%, transparent); }
+.nt-row em { font: 10px var(--mono); font-style: normal; color: var(--dim); }
+.nt-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-row button:not(.nt-ok) { background: none; color: var(--cyan); border: 1px solid var(--line); font: 600 9px var(--display); letter-spacing: 1px; padding: 1px 7px; cursor: pointer; }
+.nt-empty { padding: 18px; text-align: center; color: var(--dim); font-size: 11px; }
+
 /* Choix des sessions à suivre */
 .st-actions.wrap { flex-wrap: wrap; }
 .st-filter { width: 100%; box-sizing: border-box; background: #06121c; color: var(--text); border: 1px solid var(--line); padding: 6px 8px; font: 11px var(--mono); margin-top: 6px; }

@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import type { AppConfig, AvailableSession, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { LineTailer } from './tail'
 import { createContext, normalize, projectName, type NormalizeContext } from './normalize'
+import { readSessionTodos, todosEventFromRaw } from './todos'
 import { ProgressEstimator } from './progress'
 import { buildEstimate, MissionTracker, parseObjective } from './mission'
 import { listVsChatFiles, readVsTitle, readVsWorkspace, VsChatParser } from './vscodeChat'
@@ -99,6 +100,10 @@ interface Tracked {
   /** suivi du mode (autopilot) et de l'objectif / goal, pour l'estimation globale */
   mission: MissionTracker
   objectiveMtime: number
+  /** signature (date, taille) de session.db et de son journal WAL, pour ne relire la table `todos` qu'au changement */
+  dbSig: string
+  /** dernière liste de todos lue dans session.db (JSON) ; null = jamais de todos dans la base */
+  dbTodos: string | null
   replayed: boolean
 }
 
@@ -266,6 +271,8 @@ export class SessionManager {
       t.planMtime = 0
       t.mission = new MissionTracker()
       t.objectiveMtime = 0
+      t.dbSig = ''
+      t.dbTodos = null
       t.replayed = false
     }
     this.publishSessions()
@@ -314,6 +321,8 @@ export class SessionManager {
             planMtime: 0,
             mission: new MissionTracker(),
             objectiveMtime: 0,
+            dbSig: '',
+            dbTodos: null,
             replayed: false
           }
           this.tracked.set(id, t)
@@ -368,6 +377,8 @@ export class SessionManager {
         }
         t.progress.onEvent(e)
         t.mission.onEvent(e)
+        const todos = todosEventFromRaw(raw, t.info.id)
+        if (todos) out.push(todos)
         // Le changement de mode ne concerne que l'estimation globale : le renderer n'en a pas besoin
         if (e.kind === 'mode') continue
         out.push(e)
@@ -377,6 +388,7 @@ export class SessionManager {
       if (t.vsc) continue
       await this.checkPlan(t)
       await this.checkObjective(t)
+      await this.checkTodos(t, out)
     }
     if (out.length) {
       // Envoi par lots pour ne pas saturer l'IPC lors des rejeux.
@@ -407,6 +419,37 @@ export class SessionManager {
       t.mission.setObjective(o)
     } catch {
       /* pas d'objectif, ou fichier en cours d'écriture : on réessaie au prochain passage */
+    }
+  }
+
+  /**
+   * Liste de todos de l'outil SQL du CLI (table `todos` de session.db). Relue seulement quand la base change ;
+   * une table vide ne remplace pas la liste d'un éventuel `update_todo`.
+   */
+  private async checkTodos(t: Tracked, out: NeuralEvent[]) {
+    const db = join(t.dir, 'session.db')
+    let sig = ''
+    try {
+      for (const f of [db, db + '-wal']) {
+        try {
+          const st = await fs.stat(f)
+          sig += `${st.mtimeMs}:${st.size};`
+        } catch {
+          sig += '-;'
+        }
+      }
+      if (sig === t.dbSig || sig === '-;-;') return
+      t.dbSig = sig
+      const items = await readSessionTodos(db)
+      if (!items) return
+      const json = JSON.stringify(items)
+      if (json === (t.dbTodos ?? '[]')) return
+      if (!items.length && t.dbTodos == null) return
+      t.dbTodos = json
+      out.push({ kind: 'todos', sessionId: t.info.id, ts: Date.now(), items })
+    } catch {
+      /* base verrouillée ou en cours d'écriture : nouvel essai au prochain changement */
+      t.dbSig = ''
     }
   }
 

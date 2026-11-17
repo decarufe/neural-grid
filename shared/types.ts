@@ -5,6 +5,17 @@ export type Category = 'command' | 'edit' | 'read' | 'skill' | 'mcp' | 'subagent
 /** Mode de travail d'une session Copilot. `autopilot` = exécution autonome vers un objectif (goal). */
 export type SessionMode = 'interactive' | 'plan' | 'autopilot'
 
+/** État d'une tâche de la liste de todos de l'agent. */
+export type TodoStatus = 'pending' | 'in_progress' | 'done' | 'blocked'
+
+/** Une tâche de la liste de todos de l'agent (outil `update_todo`, table SQL `todos` ou `manage_todo_list` de VS Code). */
+export interface TodoItem {
+  id: string
+  /** titre, tronqué à 120 caractères */
+  title: string
+  status: TodoStatus
+}
+
 /** Nature d'une commande chronométrée : compilation ou famille de tests. */
 export type RunKind = 'build' | 'unit' | 'ui' | 'system'
 
@@ -64,6 +75,8 @@ export type NeuralEvent =
   | (Base & { kind: 'wait'; phase: 'start' | 'end'; reason: 'permission'; requestId: string })
   /** Fin de tâche déclarée par l'agent. */
   | (Base & { kind: 'done'; success: boolean })
+  /** Instantané complet de la liste de todos de l'agent : le dernier remplace le précédent. */
+  | (Base & { kind: 'todos'; items: TodoItem[] })
   | (Base & { kind: 'subagent'; phase: 'start' | 'end'; agentId: string; name: string; model?: string })
 
 /** Échantillon de charge de l'ordinateur local (1 Hz), calculé dans le processus principal. */
