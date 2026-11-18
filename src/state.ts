@@ -1,4 +1,5 @@
 import type { Category, EstimateInfo, NeuralEvent, ProgressInfo, RunKind, SessionInfo, SysMetrics, TodoItem } from '../shared/types'
+import { ActivityTracker } from '../shared/activity'
 
 export const PALETTE = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c', '#3cc8ff', '#e6ff3c']
 export const CAT_COLOR: Record<Category, string> = {
@@ -81,6 +82,8 @@ export class SessionState {
   agentCalls = new Map<string, number>()
   userMessages = 0
   pendingCalls = new Map<string, { ts: number; key: string }>()
+  /** commandes, outils et sous-agents en cours */
+  readonly activity = new ActivityTracker()
 
   constructor(public id: string, colorIdx: number) {
     this.colorIdx = colorIdx
@@ -122,6 +125,7 @@ export class SessionState {
   apply(e: NeuralEvent) {
     if (!this.firstTs) this.firstTs = e.ts
     this.lastTs = Math.max(this.lastTs, e.ts)
+    this.activity.onEvent(e)
     switch (e.kind) {
       case 'session':
         if (e.cwd) this.cwd = e.cwd

@@ -74,6 +74,8 @@ La **liste de todos** de l'agent vient de la table `todos` de `session.db` (outi
 
 Les attentes de réponse viennent des événements `permission.requested` / `permission.completed` et des appels d'outil `ask_user`.
 
+**Travail en cours ≠ attente.** Une session silencieuse depuis plus d'une minute n'est déclarée « en attente » (et l'alerte correspondante ne sonne) que si aucune commande, aucun outil ni aucun sous-agent n'est encore en cours : appel d'outil commencé et non terminé, `subagent.started` sans `subagent.completed`. Ces travaux sont affichés en direct, avec une animation : pastille `◈` sous-agents · `❯` commandes · `⚙` outils sur l'onglet et la ligne de progression de la session, liste détaillée « EN EXÉCUTION » (libellé, durée) dans le panneau de progression de la session ciblée, neurones des sous-agents qui pulsent dans le graphe. Un appel sans fin connue est considéré abandonné après 1 h (3 h pour un sous-agent).
+
 Les temps de compilation et de tests sont déduits de la durée des appels d'outils shell (`pnpm test`, `dotnet build`, `playwright test`…) : seule la famille détectée est conservée, jamais la commande. L'utilisation CPU et mémoire est mesurée localement une fois par seconde (`os.cpus()`, `os.totalmem()`).
 
 Seules des métadonnées sont affichées : noms d'outils, chemins, commandes tronquées, compteurs. Le contenu des messages et les résultats des outils ne quittent jamais le processus principal, à une exception : le texte de l'objectif d'une session autopilot, envoyé au modèle pour l'estimation globale (voir ci-dessous). Aucun port réseau n'est ouvert ; la seule communication sortante est l'estimation par le modèle décrite ci-dessous.

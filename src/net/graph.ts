@@ -1040,6 +1040,7 @@ export class NeuralGraph {
   update(dt: number) {
     this.time += dt
     const t = this.time
+    const wall = Date.now()
     const k = 1 - Math.exp(-dt * 2.2)
 
     // Maxima d'usage par grappe et par type, pour normaliser les tailles
@@ -1132,6 +1133,15 @@ export class NeuralGraph {
 
     for (const c of this.clusters.values()) {
       const s = this.store.sessions.get(c.id)
+      // Sous-agents encore au travail : leur neurone pulse et leur lien avec le cœur reste allumé
+      if (s && !c.dormant) {
+        for (const id of s.activity.activeAgents(wall)) {
+          const a = c.agents.get(id)
+          if (!a) continue
+          a.energy = Math.max(a.energy, 0.55 + 0.35 * Math.sin(t * 5 + a.born))
+          this.edge(c.core, a).hold = 1
+        }
+      }
       const ratio = s && s.contextMax ? s.contextUsed / s.contextMax : 0
       c.context += (ratio - c.context) * k
       const r = c.core.size / SIZE.core[1]
@@ -1172,7 +1182,11 @@ export class NeuralGraph {
     })
 
     // Lignes : luminosité ∝ trafic réel ; allumées tant qu'un appel est en cours
-    for (const e of this.running.values()) e.hold = 1
+    for (const e of this.running.values()) {
+      e.hold = 1
+      // Le neurone visé par un appel en cours (commande, MCP…) reste éclairé tant qu'il travaille
+      if (!e.b.cluster?.dormant) e.b.energy = Math.max(e.b.energy, 0.45 + 0.2 * Math.sin(t * 6))
+    }
     const n = Math.min(this.edges.length, MAX_EDGES)
     for (let i = 0; i < n; i++) {
       const e = this.edges[i]

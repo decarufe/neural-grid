@@ -1,4 +1,5 @@
 import type { NeuralEvent, PlanItem, ProgressInfo } from '../shared/types'
+import { ActivityTracker } from '../shared/activity'
 
 /** Extrait les cases à cocher Markdown d'un plan. */
 export function parsePlan(md: string): PlanItem[] {
@@ -34,6 +35,8 @@ export class ProgressEstimator {
   private phaseStart: number[] = []
   private turnDurations: number[] = []
   private turnStart = 0
+  /** commandes, outils et sous-agents en cours : tant qu'il y en a, la session travaille */
+  private readonly activity = new ActivityTracker()
 
   constructor(private readonly sessionId: string) {}
 
@@ -61,6 +64,7 @@ export class ProgressEstimator {
   onEvent(e: NeuralEvent): void {
     if (this.startTs == null) this.startTs = e.ts
     this.lastActivity = Math.max(this.lastActivity, e.ts)
+    this.activity.onEvent(e)
     if (e.kind === 'turn') {
       if (e.phase === 'start') {
         this.turnOpen++
@@ -89,7 +93,8 @@ export class ProgressEstimator {
   }
 
   snapshot(now = Date.now()): ProgressInfo {
-    const idle = this.lastActivity > 0 && now - this.lastActivity > IDLE_MS && this.turnOpen === 0
+    // Silence prolongé et aucun tour ouvert… mais une commande ou un sous-agent qui tourne encore n'est pas une attente
+    const idle = this.lastActivity > 0 && now - this.lastActivity > IDLE_MS && this.turnOpen === 0 && !this.activity.busy(now)
     const total = this.items.length
     const done = this.items.filter((i) => i.done).length
 

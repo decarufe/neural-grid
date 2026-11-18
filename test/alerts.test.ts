@@ -212,6 +212,22 @@ describe('AlertManager', () => {
     expect(t.played).toEqual(['failure', 'complete'])
     expect(t.toasts.length).toBeGreaterThan(0)
   })
+  it('pas d’alerte « en attente » tant qu’une commande ou un sous-agent tourne', () => {
+    const t = setup()
+    const prog = (state: ProgressInfo['state']): ProgressInfo => ({ sessionId: 'a', items: [], done: 0, total: 0, ratio: 0, etaMs: null, rough: true, state })
+    const s = t.store.get('a')
+    s.apply({ kind: 'subagent', sessionId: 'a', ts: NOW, phase: 'start', agentId: 'ag', name: 'explore' })
+    t.m.onProgress(prog('working'))
+    t.m.onProgress(prog('waiting')) // silence prolongé, mais le sous-agent travaille
+    expect(t.played).toEqual([])
+    s.apply({ kind: 'subagent', sessionId: 'a', ts: NOW + 1, phase: 'end', agentId: 'ag', name: 'explore' })
+    s.apply({ kind: 'tool', sessionId: 'a', ts: NOW + 2, phase: 'start', callId: 'b', tool: 'powershell', category: 'command', group: 'powershell', label: 'pnpm build' })
+    t.m.onProgress(prog('waiting')) // une commande tourne encore
+    expect(t.played).toEqual([])
+    s.apply({ kind: 'tool', sessionId: 'a', ts: NOW + 3, phase: 'end', callId: 'b', tool: 'powershell', category: 'command', group: 'powershell', label: 'pnpm build', success: true })
+    t.m.onProgress(prog('waiting')) // vraiment en attente
+    expect(t.played).toEqual(['idle'])
+  })
   it('session en attente (working → waiting), contexte saturé, nouvelle session, objectif atteint', () => {
     const t = setup()
     const prog = (state: ProgressInfo['state']): ProgressInfo => ({ sessionId: 'a', items: [], done: 0, total: 0, ratio: 0, etaMs: null, rough: true, state })

@@ -10,6 +10,47 @@ function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
 }
 
+/**
+ * Remplace les jetons `{{sync:P}}` (P = période en ms) par un délai d'animation négatif calé sur l'horloge :
+ * une animation CSS recréée par une réécriture du HTML reprend en phase au lieu de redémarrer à zéro.
+ */
+export function syncAnims(html: string, now = Date.now()): string {
+  return html.replace(/\{\{sync:(\d+)\}\}/g, (_, p) => `animation-delay:-${Math.round(now % Number(p))}ms`)
+}
+
+/** Égaliseur animé « ça travaille » (trois barres). */
+const EQ = '<span class="eq" style="{{sync:900}}"><b></b><b></b><b></b></span>'
+
+/** Pastille compacte des travaux en cours : ◈ sous-agents · ❯ commandes · ⚙ autres outils. */
+function busyBadge(s: SessionState, now: number): string {
+  if (s.info?.dormant) return ''
+  const c = s.activity.counts(now)
+  const parts = [c.subagents ? `◈${c.subagents}` : '', c.commands ? `❯${c.commands}` : '', c.tools ? `⚙${c.tools}` : ''].filter(Boolean)
+  return parts.length ? `<span class="busy" title="${c.subagents} sous-agent(s), ${c.commands} commande(s), ${c.tools} autre(s) outil(s) en cours">${EQ}${parts.join(' ')}</span>` : ''
+}
+
+/** Liste détaillée des sous-agents et commandes en cours d'une session, avec leur durée et une barre animée. */
+function runningList(s: SessionState, now: number): string {
+  if (s.info?.dormant) return ''
+  const items = s.activity.list(now)
+  if (!items.length) return ''
+  const rows = items
+    .slice(0, 6)
+    .map((i) => {
+      const via = i.agentId && i.kind !== 'subagent' ? `<em>${esc(s.agents.get(i.agentId) ?? 'agent')} ▸</em> ` : ''
+      const what = i.kind === 'subagent' ? 'AGENT' : i.kind === 'command' ? 'CMD' : 'OUTIL'
+      return `<div class="ritem" style="--k:${CAT_COLOR[i.category]}">
+        <span class="ri">${ICON[i.category] ?? '·'}</span><span class="rk">${what}</span>
+        <span class="rl">${via}${esc(i.label.length > 70 ? i.label.slice(0, 69) + '…' : i.label)}</span>
+        <span class="rt">${fmtDur(now - i.since)}</span>
+        <span class="rbar"><i style="{{sync:1600}}"></i></span>
+      </div>`
+    })
+    .join('')
+  const more = items.length > 6 ? `<div class="rmore">+${items.length - 6} autre(s)</div>` : ''
+  return `<div class="running"><div class="run-h">${EQ}EN EXÉCUTION <b>${items.length}</b></div>${rows}${more}</div>`
+}
+
 /** Interpolation douce pour les gros chiffres. */
 class Tween {
   private v = 0
@@ -48,6 +89,7 @@ export class Hud {
   private tabsHtml = ''
   private estHtml = ''
   private todosHtml = ''
+  private progressHtml = ''
   private start = performance.now()
 
   /** sessions qui attendent une réponse (id → raison) : leur onglet clignote en rouge */
@@ -113,20 +155,22 @@ export class Hud {
         <div class="t1"><span class="dot"></span>GLOBAL</div>
         <div class="t2"><span>${all.length} sessions</span><b>${totalCredits.toFixed(1)}</b></div></div>`
     ]
+    const now = Date.now()
     all.forEach((s, i) => {
       const p = s.progress
-      const state = s.info?.dormant ? 'dormant' : p?.state === 'working' ? 'working' : ''
+      const badge = busyBadge(s, now)
+      const state = s.info?.dormant ? 'dormant' : p?.state === 'working' || badge ? 'working' : ''
       const wait = this.waiting.get(s.id)
-      parts.push(`<div class="tab ${state} ${wait ? 'alert' : ''} ${this.focus === s.id ? 'active' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
+      parts.push(`<div class="tab ${state} ${badge ? 'busy-on' : ''} ${wait ? 'alert' : ''} ${this.focus === s.id ? 'active' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
         <span class="key">${i < 9 ? i + 1 : ''}</span>
         <div class="t1"><span class="dot"></span>${esc(s.name)}</div>
-        <div class="t2"><span>${esc(s.model || '…')}</span><b>${s.credits.toFixed(2)}</b></div>
+        <div class="t2"><span>${badge}${esc(s.model || '…')}</span><b>${s.credits.toFixed(2)}</b></div>
         <div class="bar"><i style="width:${Math.round((p?.ratio ?? 0) * 100)}%"></i></div></div>`)
     })
     const html = parts.join('')
     if (html !== this.tabsHtml) {
       this.tabsHtml = html
-      $('tabs').innerHTML = html
+      $('tabs').innerHTML = syncAnims(html, now)
     }
   }
 
@@ -345,39 +389,54 @@ export class Hud {
       const pct = Math.round((p?.ratio ?? 0) * 100)
       const cost = this.projectedCost(focused, p)
       const curIdx = p ? p.items.findIndex((i) => !i.done) : -1
-      el.innerHTML = `<div class="plan" style="--c:${focused.color}">
+      const busy = !focused.info?.dormant && focused.activity.busy(now)
+      const stateTxt = p ? (p.state === 'done' ? 'TERMINÉ' : p.state === 'waiting' && !busy ? 'EN ATTENTE' : 'EN COURS') : busy ? 'EN COURS' : '—'
+      this.setProgress(el, `<div class="plan" style="--c:${focused.color}">
         <div class="plan-head">
           <div class="pct">${pct}%</div>
           <div class="meta">
-            ÉTAT <b>${p ? (p.state === 'done' ? 'TERMINÉ' : p.state === 'waiting' ? 'EN ATTENTE' : 'EN COURS') : '—'}</b><br/>
+            ÉTAT <b>${stateTxt}</b><br/>
             PHASE <b>${esc(p?.phase ?? '—')}</b><br/>
             ÉTAPES <b>${p ? `${p.done}/${p.total}` : '—'}</b>${p?.rough ? ' <i>(estimé grossier)</i>' : ''}<br/>
             ETA <b>${fmtDur(p?.etaMs ?? null)}</b> · FIN <b>${p?.etaMs != null ? hms(now + p.etaMs, false) : '—'}</b><br/>
             COÛT PROJETÉ <b>${cost}</b>
           </div>
         </div>
-        <div class="plan-items">${(p?.items ?? [])
-          .map((it, i) => `<div class="${it.done ? 'done' : i === curIdx ? 'cur' : 'todo'}">${esc(it.text)}</div>`)
-          .join('') || '<div class="todo">Aucun plan.md détecté — estimation par phases</div>'}</div>
-      </div>`
+        <div class="plan-side">
+          ${runningList(focused, now)}
+          <div class="plan-items">${(p?.items ?? [])
+            .map((it, i) => `<div class="${it.done ? 'done' : i === curIdx ? 'cur' : 'todo'}">${esc(it.text)}</div>`)
+            .join('') || '<div class="todo">Aucun plan.md détecté — estimation par phases</div>'}</div>
+        </div>
+      </div>`, now)
       return
     }
     $('prog-scope').textContent = 'PROGRESSION · ETA · COÛT PROJETÉ'
-    el.innerHTML = all.length
+    this.setProgress(el, all.length
       ? all
           .map((s) => {
             const p = s.progress
             const pct = Math.round((p?.ratio ?? 0) * 100)
+            const badge = busyBadge(s, now)
+            const working = p?.state === 'working' || !!badge
+            const eta = p?.state === 'done' ? 'OK' : p?.state === 'waiting' && !badge ? 'ATTENTE' : fmtDur(p?.etaMs ?? null)
             return `<div class="prow ${p?.state === 'done' ? 'done' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
               <span class="pn">${esc(s.name)}</span>
-              <div class="pb"><i style="width:${pct}%"></i>${p?.state === 'working' ? '<span class="scan"></span>' : ''}</div>
+              <div class="pb"><i style="width:${pct}%"></i>${working ? '<span class="scan" style="{{sync:2000}}"></span>' : ''}${badge}</div>
               <span class="pp">${pct}%</span>
-              <span class="pe">ETA <b>${p?.state === 'done' ? 'OK' : p?.state === 'waiting' ? 'ATTENTE' : fmtDur(p?.etaMs ?? null)}</b></span>
+              <span class="pe">ETA <b>${eta}</b></span>
               <span class="pc">≈<b>${this.projectedCost(s, p)}</b></span>
             </div>`
           })
           .join('')
-      : '<div class="prow"><span class="pn">AUCUNE SESSION</span></div>'
+      : '<div class="prow"><span class="pn">AUCUNE SESSION</span></div>', now)
+  }
+
+  /** Réécrit le panneau de progression seulement si son contenu change ; les animations restent en phase. */
+  private setProgress(el: HTMLElement, html: string, now: number) {
+    if (html === this.progressHtml) return
+    this.progressHtml = html
+    el.innerHTML = syncAnims(html, now)
   }
 
   /** Heure du jour ; préfixe « +1j » / « -1j » quand ce n'est pas aujourd'hui. */

@@ -1,9 +1,9 @@
 import type { EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import type { Store } from './state'
 import { EVENT_BY_ID, type EventId, type SettingsStore, type Severity } from './settings'
+import { QUESTION_TOOLS } from '../shared/activity'
 
-/** Outils par lesquels l'agent pose une question et attend la réponse de l'utilisateur. */
-export const QUESTION_TOOLS = /^(ask_user|vscode_askQuestions)$/i
+export { QUESTION_TOOLS }
 
 /** Un événement plus vieux que ça est de l'historique rejoué : il ne déclenche ni son ni notification. */
 const LIVE_MS = 20_000
@@ -142,11 +142,20 @@ export class AlertManager {
     }
   }
 
-  /** Progression : une session qui passe de « en cours » à « en attente » attend le prochain message. */
+  /** Une commande, un outil ou un sous-agent tourne encore : la session travaille, elle n'attend pas. */
+  private busy(id: string): boolean {
+    return !!this.store.sessions.get(id)?.activity.busy(this.clock())
+  }
+
+  /**
+   * Progression : une session qui passe de « en cours » à « en attente » attend le prochain message — sauf si elle
+   * exécute encore une commande ou attend un sous-agent (l'état reste alors « en cours » jusqu'à la vraie fin).
+   */
   onProgress(p: ProgressInfo) {
     const prev = this.progressState.get(p.sessionId)
-    this.progressState.set(p.sessionId, p.state)
-    if (prev === 'working' && p.state === 'waiting' && !this.hasWait(p.sessionId) && !this.dormant(p.sessionId)) this.fire('idle', p.sessionId)
+    const state = p.state === 'waiting' && this.busy(p.sessionId) ? 'working' : p.state
+    this.progressState.set(p.sessionId, state)
+    if (prev === 'working' && state === 'waiting' && !this.hasWait(p.sessionId) && !this.dormant(p.sessionId)) this.fire('idle', p.sessionId)
   }
 
   onSessions(list: SessionInfo[]) {

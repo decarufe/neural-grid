@@ -10,6 +10,7 @@ import type { NeuralEvent } from '../shared/types'
 import { createContext, normalize } from '../electron/normalize'
 import { LineTailer } from '../electron/tail'
 import { parsePlan, ProgressEstimator } from '../electron/progress'
+import { TOOL_STALE_MS } from '../shared/activity'
 
 const MCP = ['Context7', 'playwright', 'azure-devops']
 
@@ -147,6 +148,8 @@ describe('progression', () => {
     p.onEvent({ kind: 'turn', sessionId: 's', ts: t0, phase: 'start' })
     p.onEvent({ kind: 'tool', sessionId: 's', ts: t0 + 1000, phase: 'start', callId: '1', tool: 'edit', category: 'edit', group: 'edit', label: 'a.ts' })
     p.onEvent({ kind: 'tool', sessionId: 's', ts: t0 + 2000, phase: 'start', callId: '2', tool: 'powershell', category: 'command', group: 'powershell', label: 'npm test' })
+    p.onEvent({ kind: 'tool', sessionId: 's', ts: t0 + 2500, phase: 'end', callId: '1', tool: 'edit', category: 'edit', group: 'edit', label: 'a.ts', success: true })
+    p.onEvent({ kind: 'tool', sessionId: 's', ts: t0 + 2800, phase: 'end', callId: '2', tool: 'powershell', category: 'command', group: 'powershell', label: 'npm test', success: true })
     p.onEvent({ kind: 'turn', sessionId: 's', ts: t0 + 3000, phase: 'end' })
     const working = p.snapshot(t0 + 4000)
     expect(working.rough).toBe(true)
@@ -154,6 +157,38 @@ describe('progression', () => {
     const idle = p.snapshot(t0 + 120_000)
     expect(idle.state).toBe('waiting')
     expect(idle.ratio).toBe(1)
+  })
+  it('une commande encore en cours après la fin du tour : pas d’attente tant qu’elle tourne', () => {
+    const p = new ProgressEstimator('s')
+    const t0 = 3_000_000
+    p.onEvent({ kind: 'turn', sessionId: 's', ts: t0, phase: 'start' })
+    p.onEvent({ kind: 'tool', sessionId: 's', ts: t0 + 1000, phase: 'start', callId: 'c', tool: 'powershell', category: 'command', group: 'powershell', label: 'pnpm build' })
+    p.onEvent({ kind: 'turn', sessionId: 's', ts: t0 + 2000, phase: 'end' })
+    expect(p.snapshot(t0 + 300_000).state).toBe('working')
+    p.onEvent({ kind: 'tool', sessionId: 's', ts: t0 + 310_000, phase: 'end', callId: 'c', tool: 'powershell', category: 'command', group: 'powershell', label: 'pnpm build', success: true })
+    expect(p.snapshot(t0 + 330_000).state).toBe('working') // délai de silence pas encore écoulé
+    expect(p.snapshot(t0 + 400_000).state).toBe('waiting')
+  })
+  it('un sous-agent qui tourne encore : pas d’attente ; une commande abandonnée finit par être périmée', () => {
+    const p = new ProgressEstimator('s')
+    const t0 = 4_000_000
+    p.onEvent({ kind: 'turn', sessionId: 's', ts: t0, phase: 'start' })
+    p.onEvent({ kind: 'subagent', sessionId: 's', ts: t0 + 1000, phase: 'start', agentId: 'a1', name: 'explore' })
+    p.onEvent({ kind: 'turn', sessionId: 's', ts: t0 + 2000, phase: 'end' })
+    expect(p.snapshot(t0 + 600_000).state).toBe('working')
+    p.onEvent({ kind: 'subagent', sessionId: 's', ts: t0 + 700_000, phase: 'end', agentId: 'a1', name: 'explore' })
+    expect(p.snapshot(t0 + 800_000).state).toBe('waiting')
+
+    const q = new ProgressEstimator('q')
+    q.onEvent({ kind: 'tool', sessionId: 'q', ts: t0, phase: 'start', callId: 'x', tool: 'bash', category: 'command', group: 'bash', label: 'sleep' })
+    expect(q.snapshot(t0 + TOOL_STALE_MS - 1).state).toBe('working')
+    expect(q.snapshot(t0 + TOOL_STALE_MS + 1).state).toBe('waiting')
+  })
+  it('une question posée à l’utilisateur (ask_user) n’est pas du travail en cours', () => {
+    const p = new ProgressEstimator('s')
+    const t0 = 5_000_000
+    p.onEvent({ kind: 'tool', sessionId: 's', ts: t0, phase: 'start', callId: 'q', tool: 'ask_user', category: 'system', group: 'ask_user', label: '?' })
+    expect(p.snapshot(t0 + 120_000).state).toBe('waiting')
   })
 })
 
