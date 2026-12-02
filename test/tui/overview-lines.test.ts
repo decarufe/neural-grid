@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { bar, optionalColumns } from "../../tui/ui/lines";
 import { overviewLines } from "../../tui/ui/overview-lines";
-import { flat, overview, row } from "./fixtures";
+import { flat, overview, row, SERIES } from "./fixtures";
+import { C } from "../../tui/ui/lines";
 
 describe("lignes de la vue globale", () => {
   it("bar et colonnes optionnelles", () => {
     expect(bar(0.5, 4)).toBe("██░░");
     expect(bar(2, 3)).toBe("███");
     expect(bar(-1, 2)).toBe("░░");
-    expect(optionalColumns(120)).toEqual(["model", "ctx", "activity"]);
-    expect(optionalColumns(85)).toEqual(["ctx"]);
+    expect(optionalColumns(120)).toEqual(["model", "ctx", "spark", "activity"]);
+    expect(optionalColumns(105)).toEqual(["ctx", "spark", "activity"]);
+    expect(optionalColumns(85)).toEqual(["ctx", "spark"]);
     expect(optionalColumns(70)).toEqual([]);
   });
 
@@ -134,5 +136,88 @@ describe("vue globale plus haute que le terminal", () => {
         l.includes("sess-"),
       ),
     ).toHaveLength(5);
+  });
+});
+
+/** Lignes du graphique : gouttière de 8 caractères puis uniquement des blocs (au moins un). */
+const isBar = (l: string) => /^.{8}[ ▁▂▃▄▅▆▇█]+$/u.test(l) && /[▁▂▃▄▅▆▇█]/u.test(l.slice(8));
+
+describe("consommation, graphiques, skills et journal combiné", () => {
+  it("ligne TOKENS, graphique 10 min, colonne par session et ligne SKILLS", () => {
+    const lines = overviewLines(overview(), 120, "api");
+    const t = flat(lines);
+    const text = t.join("\n");
+    expect(text).toContain("TOKENS in 1.2M · out 80k · cache 72% · reasoning 12k · 10 MIN 312k · pic 48k/min");
+    expect(text).toContain("TOKENS/MIN · 10 DERNIÈRES MIN");
+    expect(text).toContain("-10m");
+    expect(t.filter(isBar)).toHaveLength(3);
+    expect(text).toContain("TOKENS 10M");
+    const apiLine = t.find((l) => l.includes("api-server") && l.includes("58%"))!;
+    expect(apiLine).toMatch(/[▁▂▃▄▅▆▇█]/u);
+    const sparkSeg = lines[t.indexOf(apiLine)].find((s) => /[▁▂▃▄▅▆▇█]/u.test(s.text) && !s.text.includes("░"))!;
+    expect([...sparkSeg.text.trim()].length).toBeLessThanOrEqual(12);
+    expect(text).toContain("SKILLS (2)  ✦ brainstorming 2E 1I · ✦ test-discipline 4L  (E explicite · I implicite · L lu)");
+  });
+
+  it("SKILLS — sans skill", () => {
+    expect(flat(overviewLines(overview({ skills: [] }), 120, null)).join("\n")).toContain("SKILLS —");
+  });
+
+  it("journal combiné préfixé par la session, le plus récent en haut, échecs en rouge", () => {
+    const lines = overviewLines(overview(), 120, null);
+    const t = flat(lines);
+    const at = t.indexOf("JOURNAL · toutes les sessions");
+    expect(at).toBeGreaterThan(0);
+    expect(t[at + 1]).toBe("14:32:00  api-server      ✎ EDIT src/db/schema.ts");
+    expect(t[at + 2]).toContain("web-ui");
+    expect(t[at + 2]).toContain("FAIL bash pnpm test");
+    expect(lines[at + 2].find((s) => s.text.includes("FAIL"))?.color).toBe(C.alert);
+    expect(lines[at + 1].find((s) => s.text.includes("api-server"))?.color).toBe("#00f0ff");
+    expect(t[at + 4]).toContain("SKILL brainstorming · explicite");
+    expect(t[t.length - 1]).toContain("[q] quitter");
+  });
+
+  it("sans hauteur : au plus 8 lignes de journal", () => {
+    const log = Array.from({ length: 30 }, (_, i) => ({ ts: i, sessionId: "web", name: "web-ui", color: "#fff", text: { icon: "·", tone: "system" as const, text: "e" + i, error: false } }));
+    const t = flat(overviewLines(overview({ log }), 120, null));
+    const at = t.indexOf("JOURNAL · toutes les sessions");
+    expect(t.slice(at + 1, -1)).toHaveLength(8);
+    expect(t[at + 1]).toContain("e29");
+  });
+
+  it("à 24 lignes : tient, garde pied, alerte, une session et une ligne de journal", () => {
+    const lines = overviewLines(overview(), 100, "api", 24);
+    const t = flat(lines);
+    expect(lines.length).toBeLessThanOrEqual(24);
+    expect(t[t.length - 1]).toContain("[q] quitter");
+    expect(t.join("\n")).toContain("depuis 42s");
+    expect(t.some((l) => l.includes("api-server") && l.includes("58%"))).toBe(true);
+    const at = t.indexOf("JOURNAL · toutes les sessions");
+    expect(at).toBeGreaterThan(0);
+    expect(t[at + 1]).toContain("EDIT src/db/schema.ts");
+  });
+
+  it("à 40 lignes le graphique a 3 lignes ; quand la hauteur manque, une seule ligne sparkline", () => {
+    expect(flat(overviewLines(overview(), 120, "api", 40)).filter(isBar)).toHaveLength(3);
+    const rows = Array.from({ length: 30 }, (_, i) => row({ id: "s" + i, index: i + 1, name: "sess-" + i }));
+    const t = flat(overviewLines(overview({ rows }), 120, "s3", 14));
+    expect(t.length).toBeLessThanOrEqual(14);
+    expect(t.filter(isBar).length).toBeLessThanOrEqual(1);
+  });
+
+  it("les sessions remplissent la place en gardant 5 lignes de journal", () => {
+    const rows = Array.from({ length: 30 }, (_, i) => row({ id: "s" + i, index: i + 1, name: "sess-" + i }));
+    const log = Array.from({ length: 30 }, (_, i) => ({ ts: i, sessionId: "s1", name: "sess-1", color: "#fff", text: { icon: "·", tone: "system" as const, text: "evt" + i, error: false } }));
+    const t = flat(overviewLines(overview({ rows, log }), 120, "s0", 40));
+    expect(t.length).toBe(40);
+    const at = t.indexOf("JOURNAL · toutes les sessions");
+    expect(t.slice(at + 1, -1)).toHaveLength(5);
+    expect(t.filter((l) => /^ [ ▸] /.test(l) && l.includes("sess-")).length).toBeGreaterThan(3);
+  });
+
+  it("aucune ligne ne dépasse 80 colonnes à 80×24", () => {
+    for (const l of flat(overviewLines(overview(), 80, "api", 24)).slice(2, -1))
+      if (l.includes("api-server") && l.includes("58%")) expect([...l].length).toBeLessThanOrEqual(80);
+    expect(SERIES).toHaveLength(61);
   });
 });

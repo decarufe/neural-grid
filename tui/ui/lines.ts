@@ -38,12 +38,13 @@ export const STATUS_STYLE: Record<SessionStatus, { label: string; color: string 
   dormant: { label: '◌ DORMANTE', color: C.idle }
 }
 
-export type ColumnId = 'model' | 'ctx' | 'activity'
+export type ColumnId = 'model' | 'ctx' | 'spark' | 'activity'
 
-/** Colonnes secondaires de la vue globale qui tiennent dans la largeur. */
+/** Colonnes secondaires de la vue globale qui tiennent dans la largeur (`spark` : tokens des 10 dernières minutes). */
 export function optionalColumns(width: number): ColumnId[] {
-  if (width >= 100) return ['model', 'ctx', 'activity']
-  if (width >= 80) return ['ctx']
+  if (width >= 120) return ['model', 'ctx', 'spark', 'activity']
+  if (width >= 100) return ['ctx', 'spark', 'activity']
+  if (width >= 80) return ['ctx', 'spark']
   return []
 }
 

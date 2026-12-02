@@ -1,7 +1,10 @@
 // Vue globale : une ligne par session, totaux, alertes, estimation globale, compilation et tests.
-import { fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
+import { fmt, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
 import type { RunningCounts } from "../../shared/activity";
-import type { OverviewVM, SessionRow } from "../view-model";
+import { CAT_COLOR } from "../../src/state";
+import { toneColor } from "../../src/event-text";
+import type { LogLine, OverviewVM, SessionRow } from "../view-model";
+import { barChart, sparkline } from "./chart";
 import {
   bar,
   C,
@@ -24,7 +27,44 @@ const W = {
   eta: 10,
   aiu: 6,
   ctx: 6,
+  spark: 12,
+  logName: 14,
 };
+/** Gouttière à gauche du graphique global (échelle) */
+const GUTTER = 8;
+/** Lignes de journal sans hauteur imposée */
+const LOG_LINES = 8;
+/** Lignes de journal gardées avant d'ajouter des sessions */
+const LOG_KEEP = 5;
+
+/** Nombre compact : 1.2M, 80k, 312k (sans « .0 »). */
+const compact = (n: number) => fmt(Math.round(n)).replace(/\.0(?=[kMG])/, "");
+
+/** Disposition du tableau des sessions : colonnes, largeur du nom, de la barre et de la colonne de tokens. */
+interface Layout {
+  cols: ColumnId[];
+  barW: number;
+  nameW: number;
+  sparkW: number;
+}
+
+function layout(width: number): Layout {
+  let cols = optionalColumns(width);
+  const barW = width >= 100 ? 12 : 8;
+  const narrow = cols.includes("spark") && !cols.includes("activity");
+  const nameW = narrow ? 14 : W.name;
+  let sparkW = 0;
+  if (cols.includes("spark")) {
+    if (cols.includes("activity")) sparkW = W.spark;
+    else {
+      // Sans colonne d'activité, la colonne de tokens prend la place qui reste, jusqu'à 12 caractères.
+      const used = W.mark + W.index + W.status + nameW + barW + 8 + W.eta + W.aiu + (cols.includes("ctx") ? W.ctx : 0);
+      sparkW = Math.min(W.spark, width - used - 2);
+    }
+    if (sparkW < 4) cols = cols.filter((c) => c !== "spark");
+  }
+  return { cols, barW, nameW, sparkW };
+}
 
 export function badges(r: RunningCounts): string {
   return [
@@ -85,6 +125,86 @@ function creditsLine(vm: OverviewVM): Line {
   ];
 }
 
+function tokensLine(vm: OverviewVM): Line {
+  const t = vm.tokens;
+  const sep: Seg = { text: " · ", color: C.label };
+  return [
+    { text: "TOKENS ", color: C.label },
+    ...kv("in", compact(t.input)),
+    sep,
+    ...kv("out", compact(t.output)),
+    sep,
+    ...kv("cache", `${t.cachePct}%`),
+    sep,
+    ...kv("reasoning", compact(t.reasoning)),
+    sep,
+    ...kv("10 MIN", compact(t.last10), C.title),
+    sep,
+    ...kv("pic", `${compact(t.peakPerMin)}/min`),
+  ];
+}
+
+/** Graphique des tokens/min sur 10 min : 3 lignes de barres et un axe titré, ou une seule ligne sparkline. */
+export function tokenGraph(series: number[], width: number, rows: 4 | 1): Line[] {
+  const w = Math.max(1, width - GUTTER);
+  if (rows === 1)
+    return [
+      [
+        { text: fit("10 MIN", GUTTER), color: C.label },
+        { text: sparkline(series, w), color: C.title },
+      ],
+    ];
+  const bars = barChart(series, w, 3).map((b, i): Line => [
+    {
+      text: i === 0 ? fit(compact(Math.max(0, ...series)), GUTTER - 2, "right") + " ┤" : " ".repeat(GUTTER - 1) + "│",
+      color: C.label,
+    },
+    { text: b, color: C.title },
+  ]);
+  const title = " TOKENS/MIN · 10 DERNIÈRES MIN ";
+  const left = "-10m";
+  const right = "0";
+  const room = w - left.length - right.length;
+  const mid =
+    room >= title.length
+      ? "─".repeat(Math.floor((room - title.length) / 2)) + title + "─".repeat(Math.ceil((room - title.length) / 2))
+      : fit(title.trim(), Math.max(0, room));
+  return [...bars, [{ text: " ".repeat(GUTTER) + left + mid + right, color: C.label }]];
+}
+
+function skillsLine(vm: OverviewVM): Line {
+  if (!vm.skills.length) return [{ text: "SKILLS —", color: C.label }];
+  const out: Seg[] = [{ text: `SKILLS (${vm.skills.length})  `, color: C.label }];
+  vm.skills.forEach((k, i) => {
+    if (i) out.push({ text: " · ", color: C.label });
+    const counts = [k.user ? `${k.user}E` : "", k.agent ? `${k.agent}I` : "", k.read ? `${k.read}L` : ""]
+      .filter(Boolean)
+      .join(" ");
+    out.push(
+      { text: "✦ ", color: CAT_COLOR.skill },
+      { text: k.name + " ", color: C.text },
+      { text: counts, color: CAT_COLOR.skill, bold: true },
+    );
+  });
+  out.push({ text: "  (E explicite · I implicite · L lu)", color: C.label, dim: true });
+  return out;
+}
+
+/** Journal combiné : la ligne la plus récente en haut, préfixée par sa session. */
+function combinedLog(log: LogLine[], limit: number): Line[] {
+  const out: Line[] = [[{ text: "JOURNAL · toutes les sessions", color: C.title, bold: true }]];
+  if (limit <= 0) return out;
+  if (!log.length) return [...out, [{ text: "(aucun événement)", color: C.label }]];
+  for (const l of log.slice(-limit).reverse())
+    out.push([
+      { text: hms(l.ts) + "  ", color: C.label },
+      { text: fit(l.name, W.logName), color: l.color, bold: true },
+      { text: "  " + l.text.icon + " ", color: toneColor(l.text.tone) },
+      { text: l.text.text, color: l.text.error ? C.alert : toneColor(l.text.tone) },
+    ]);
+  return out;
+}
+
 function alertLines(vm: OverviewVM, limit?: number): Line[] {
   const alerts = vm.alerts.filter((a) => !a.acked);
   const visible =
@@ -119,18 +239,20 @@ function alertLines(vm: OverviewVM, limit?: number): Line[] {
   return out;
 }
 
-function tableHeader(cols: ColumnId[], barW: number, range: string): Line {
+function tableHeader(lay: Layout, range: string): Line {
+  const { cols, barW } = lay;
   let s =
     fit("", W.mark) +
     fit("#", W.index) +
     fit("ÉTAT", W.status) +
-    fit("SESSION", W.name);
+    fit("SESSION", lay.nameW);
   if (cols.includes("model")) s += fit("MODÈLE", W.model);
   s +=
     fit("PROGRESSION", barW + 8) +
     fit("ETA", W.eta) +
     fit("AIU", W.aiu, "right");
   if (cols.includes("ctx")) s += fit("CTX", W.ctx, "right");
+  if (cols.includes("spark")) s += "  " + fit("TOKENS 10M", lay.sparkW);
   if (cols.includes("activity")) s += "  ACTIVITÉ";
   return [
     { text: s, color: C.label, dim: true },
@@ -138,12 +260,8 @@ function tableHeader(cols: ColumnId[], barW: number, range: string): Line {
   ];
 }
 
-function rowLine(
-  r: SessionRow,
-  cols: ColumnId[],
-  barW: number,
-  selected: boolean,
-): Line {
+function rowLine(r: SessionRow, lay: Layout, selected: boolean): Line {
+  const { cols, barW } = lay;
   const st = STATUS_STYLE[r.status];
   const segs: Seg[] = [
     {
@@ -152,7 +270,7 @@ function rowLine(
       bold: selected,
     },
     { text: fit(st.label, W.status), color: st.color, bold: true },
-    { text: fit(r.name, W.name), color: r.color, bold: true },
+    { text: fit(r.name, lay.nameW), color: r.color, bold: true },
   ];
   if (cols.includes("model"))
     segs.push({ text: fit(r.model || "…", W.model), color: C.text });
@@ -173,6 +291,8 @@ function rowLine(
       text: fit(r.context == null ? "—" : pct(r.context), W.ctx, "right"),
       color: r.context != null && r.context > 0.8 ? C.alert : C.text,
     });
+  if (cols.includes("spark"))
+    segs.push({ text: "  " + sparkline(r.spark, lay.sparkW), color: r.color });
   if (cols.includes("activity")) {
     const b = badges(r.running);
     segs.push(
@@ -238,8 +358,12 @@ export function footerLine(unacked: number): Line {
 }
 
 /**
- * Lignes de la vue globale. Avec `height`, les sessions qui ne tiennent pas sont remplacées par une fenêtre centrée sur
- * la sélection : l'en-tête, les alertes et le pied restent toujours visibles.
+ * Lignes de la vue globale, de haut en bas : en-tête, crédits, tokens, graphique 10 min, alertes, sessions, skills,
+ * estimation, compilation et tests, journal combiné, pied.
+ *
+ * Avec `height`, la place se répartit par priorité : en-tête, crédits et pied > alertes > au moins 3 sessions >
+ * lignes tokens, skills, estimation et runs > graphique (4 lignes, sinon 1) > autres sessions tant que le journal garde
+ * 5 lignes > journal. Les sessions qui ne tiennent pas laissent place à une fenêtre centrée sur la sélection.
  */
 export function overviewLines(
   vm: OverviewVM,
@@ -247,20 +371,36 @@ export function overviewLines(
   selectedId: string | null,
   height?: number,
 ): Line[] {
-  const cols = optionalColumns(width);
-  const barW = width >= 100 ? 12 : 8;
-  const baseHead: Line[] = [headerLine(vm), creditsLine(vm)];
+  const lay = layout(width);
   const est = estimateLine(vm);
-  const tail: Line[] = [
-    ...(est ? [est] : []),
-    runsLine(vm),
-    footerLine(vm.unacked),
-  ];
-  let head = [...baseHead, ...alertLines(vm)];
+  let alerts: Line[];
+  let graphRows: 0 | 1 | 4 = 4;
+  let rowsShown = vm.rows.length;
+  /** lignes de journal sous son titre ; -1 : pas de journal */
+  let logLimit = LOG_LINES;
+  let singles = { tokens: true, skills: true, est: !!est, runs: true };
+
   if (height != null) {
-    const alertLimit = Math.max(0, height - baseHead.length - tail.length - 2);
-    head = [...baseHead, ...alertLines(vm, alertLimit)];
-  }
+    let left = height - 3; // en-tête, crédits, pied
+    alerts = alertLines(vm, Math.max(0, left - 2));
+    left -= alerts.length;
+    const n = vm.rows.length;
+    if (n) {
+      rowsShown = Math.max(1, Math.min(3, n, left - 1));
+      left = Math.max(0, left - 1 - rowsShown);
+    } else left = Math.max(0, left - 3);
+    const take = () => (left > 0 ? (left--, true) : false);
+    singles = { tokens: take(), skills: take(), est: !!est && take(), runs: take() };
+    graphRows = left >= 4 ? 4 : left >= 1 ? 1 : 0;
+    left -= graphRows;
+    if (n > rowsShown) {
+      const extra = Math.min(n - rowsShown, Math.max(0, left - 1 - LOG_KEEP));
+      rowsShown += extra;
+      left -= extra;
+    }
+    logLimit = left >= 2 ? left - 1 : -1;
+  } else alerts = alertLines(vm);
+
   const body: Line[] = [];
   if (!vm.rows.length) {
     body.push(
@@ -276,24 +416,33 @@ export function overviewLines(
   } else {
     let rows = vm.rows;
     let range = "";
-    if (height != null) {
-      const avail = Math.max(1, height - head.length - tail.length - 1);
-      if (rows.length > avail) {
-        const sel = Math.max(
-          0,
-          rows.findIndex((r) => r.id === selectedId),
-        );
-        const start = Math.max(
-          0,
-          Math.min(rows.length - avail, sel - Math.floor(avail / 2)),
-        );
-        rows = rows.slice(start, start + avail);
-        range = `  ${start + 1}–${start + rows.length} / ${vm.rows.length}`;
-      }
+    if (rows.length > rowsShown) {
+      const sel = Math.max(
+        0,
+        rows.findIndex((r) => r.id === selectedId),
+      );
+      const start = Math.max(
+        0,
+        Math.min(rows.length - rowsShown, sel - Math.floor(rowsShown / 2)),
+      );
+      rows = rows.slice(start, start + rowsShown);
+      range = `  ${start + 1}–${start + rows.length} / ${vm.rows.length}`;
     }
-    body.push(tableHeader(cols, barW, range));
-    for (const r of rows)
-      body.push(rowLine(r, cols, barW, r.id === selectedId));
+    body.push(tableHeader(lay, range));
+    for (const r of rows) body.push(rowLine(r, lay, r.id === selectedId));
   }
-  return [...head, ...body, ...tail];
+
+  return [
+    headerLine(vm),
+    creditsLine(vm),
+    ...(singles.tokens ? [tokensLine(vm)] : []),
+    ...(graphRows ? tokenGraph(vm.tokens.series, width, graphRows) : []),
+    ...alerts,
+    ...body,
+    ...(singles.skills ? [skillsLine(vm)] : []),
+    ...(singles.est && est ? [est] : []),
+    ...(singles.runs ? [runsLine(vm)] : []),
+    ...(logLimit >= 0 ? combinedLog(vm.log, logLimit) : []),
+    footerLine(vm.unacked),
+  ];
 }

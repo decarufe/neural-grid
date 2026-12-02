@@ -7,6 +7,7 @@ import { CATEGORY_ICON, toneColor } from '../../src/event-text'
 import type { DetailTab } from '../nav'
 import type { DetailVM } from '../view-model'
 import { bar, C, fit, kv, pct, STATUS_STYLE, type Line, type Seg } from './lines'
+import { tokenGraph } from './overview-lines'
 
 const TABS: { id: DetailTab; label: string }[] = [
   { id: 'summary', label: 'RÉSUMÉ' },
@@ -56,7 +57,11 @@ function stateText(vm: DetailVM): string {
   return 'EN COURS'
 }
 
-export function summaryLines(vm: DetailVM, now: number): Line[] {
+/** Lignes du journal récent sur le résumé */
+export const RECENT_LOG = 10
+const SW = { name: 28, n: 7, read: 5 }
+
+export function summaryLines(vm: DetailVM, now: number, width = 80): Line[] {
   const out: Line[] = [title('PROGRESSION')]
   const p = vm.progress
   if (p) {
@@ -68,6 +73,7 @@ export function summaryLines(vm: DetailVM, now: number): Line[] {
       ...kv('COÛT PROJETÉ', vm.row.projected != null ? `≈${vm.row.projected.toFixed(1)} AIU` : '—', C.waiting)
     ])
   } else out.push([{ text: 'Aucune progression connue.', color: C.label }])
+  out.push([], ...tokenGraph(vm.series, width, 4))
 
   const e = vm.estimate
   if (e) {
@@ -91,6 +97,18 @@ export function summaryLines(vm: DetailVM, now: number): Line[] {
       ])
   else out.push([{ text: '(rien)', color: C.label }])
 
+  out.push([], title('SKILLS'))
+  if (vm.skills.length) {
+    out.push([{ text: fit('NOM', SW.name) + fit('EXPL.', SW.n, 'right') + fit('IMPL.', SW.n, 'right') + fit('LU', SW.read, 'right') + '  DERNIER', color: C.label, dim: true }])
+    const n = (v: number, w: number): Seg => ({ text: fit(v ? String(v) : '—', w, 'right'), color: v ? C.text : C.label, bold: !!v })
+    for (const k of vm.skills)
+      out.push([
+        { text: fit(k.name, SW.name), color: CAT_COLOR.skill },
+        n(k.user, SW.n), n(k.agent, SW.n), n(k.read, SW.read),
+        { text: '  ' + (k.last ? fmtDur(now - k.last) : '—'), color: C.label }
+      ])
+  } else out.push([{ text: '(aucun)', color: C.label }])
+
   const done = vm.todos.filter((t) => t.status === 'done').length
   out.push([], title(`TODO ${done}/${vm.todos.length}`))
   if (vm.todos.length) for (const t of vm.todos) out.push([{ text: TODO_ICON[t.status] + ' ', color: TODO_COLOR[t.status] }, { text: t.title, color: t.status === 'done' ? C.label : C.text }])
@@ -104,6 +122,8 @@ export function summaryLines(vm: DetailVM, now: number): Line[] {
       else out.push([{ text: '· ' + it.text, color: C.text }])
     }
   else out.push([{ text: 'Aucun plan.md détecté — estimation par phases', color: C.label }])
+
+  out.push([], title('JOURNAL RÉCENT', 'Tab → Journal complet'), ...logLines(vm).slice(0, RECENT_LOG))
   return out
 }
 

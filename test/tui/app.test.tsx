@@ -47,6 +47,43 @@ describe('App', () => {
     for (const l of lastFrame()!.split('\n')) expect([...l].length).toBeLessThanOrEqual(cols)
   })
 
+  it('la vue globale affiche le journal combiné des deux sessions, dans la largeur et la hauteur', async () => {
+    const feed = fakeFeed()
+    const snap = feed.snapshot()
+    const base = Date.now() - 50_000
+    const lines = Array.from({ length: 40 }, (_, i) => ({
+      ts: base + i * 1000,
+      sessionId: i % 2 ? 'beta-app' : 'alpha-svc',
+      text: { icon: '❯', tone: 'command' as const, text: `COMMAND journal-${i}`, error: false }
+    }))
+    snap.events = (id, limit) => {
+      const l = id ? lines.filter((x) => x.sessionId === id) : lines
+      return limit != null ? l.slice(-limit) : l
+    }
+    const { lastFrame, stdout } = render(<App feed={feed} onQuit={() => {}} />)
+    await tick()
+    const frame = lastFrame()!
+    expect(frame).toContain('JOURNAL · toutes les sessions')
+    const rows = frame.split('\n')
+    const j39 = rows.find((l) => l.includes('journal-39'))
+    const j38 = rows.find((l) => l.includes('journal-38'))
+    expect(j39).toContain('beta-app')
+    expect(j38).toContain('alpha-svc')
+    expect(rows.indexOf(j39!)).toBeLessThan(rows.indexOf(j38!))
+    const cols = stdout.columns ?? 100
+    for (const l of rows) expect([...l].length).toBeLessThanOrEqual(cols)
+    expect(rows.length).toBeLessThan((stdout as { rows?: number }).rows ?? 24)
+  })
+
+  it('le graphique du résumé occupe la largeur du terminal', async () => {
+    const { lastFrame, stdin, stdout } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
+    await tick()
+    stdin.write('\r')
+    await tick()
+    const axis = lastFrame()!.split('\n').find((l) => l.includes('TOKENS/MIN · 10 DERNIÈRES MIN'))!
+    expect([...axis.trimEnd()].length).toBe(stdout.columns ?? 100)
+  })
+
   it('a acquitte, d bascule en démo, q quitte', async () => {
     const feed = fakeFeed()
     const onQuit = vi.fn()

@@ -43,6 +43,34 @@ describe('détail d’une session', () => {
     expect(text).toContain('⟳')
   })
 
+  it('résumé : graphique 10 min, skills et journal récent (plus récent en premier, 10 lignes)', () => {
+    const ev = (i: number): EventLine => ({ ts: NOW - (20 - i) * 1000, sessionId: 'web', text: { icon: '❯', tone: 'command', text: 'COMMAND étape-' + i, error: false } })
+    const lines = summaryLines(detail({ events: Array.from({ length: 20 }, (_, i) => ev(i)) }), NOW, 100)
+    const t = flat(lines)
+    const axis = t.findIndex((l) => l.includes('TOKENS/MIN · 10 DERNIÈRES MIN'))
+    expect(axis).toBeGreaterThan(t.indexOf('PROGRESSION'))
+    expect(axis).toBeLessThan(t.findIndex((l) => l.startsWith('EN EXÉCUTION')))
+    for (const l of t.slice(axis - 3, axis)) {
+      expect([...l]).toHaveLength(100)
+      expect(l).toMatch(/[▁▂▃▄▅▆▇█]/u)
+    }
+    const sk = t.findIndex((l) => l === 'SKILLS')
+    expect(sk).toBeGreaterThan(t.findIndex((l) => l.startsWith('EN EXÉCUTION')))
+    expect(t[sk + 1]).toMatch(/EXPL\.\s+IMPL\.\s+LU\s+DERNIER/)
+    expect(t[sk + 2]).toMatch(/^tdd\s+1\s+2\s+3\s+30s$/)
+    const j = t.findIndex((l) => l.startsWith('JOURNAL RÉCENT'))
+    expect(t[j]).toContain('Tab → Journal complet')
+    expect(t[j + 1]).toContain('COMMAND étape-19')
+    expect(t[j + 2]).toContain('COMMAND étape-18')
+    expect(t.slice(j + 1)).toHaveLength(10)
+  })
+
+  it('résumé : (aucun) sans skill, aucun événement', () => {
+    const t = flat(summaryLines(detail({ skills: [], events: [] }), NOW))
+    expect(t[t.findIndex((l) => l === 'SKILLS') + 1]).toBe('(aucun)')
+    expect(t[t.length - 1]).toBe('Aucun événement.')
+  })
+
   it('outils : échecs en pourcentage et sous-clés', () => {
     const lines = toolsLines(detail(), NOW)
     const t = flat(lines)

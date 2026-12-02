@@ -81,7 +81,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   let scrolls = true
   if (d && view.screen.name === 'detail') {
     top = detailHeader(d, view.screen.tab, now)
-    body = view.screen.tab === 'summary' ? summaryLines(d, now) : view.screen.tab === 'tools' ? toolsLines(d, now) : logLines(d)
+    body = view.screen.tab === 'summary' ? summaryLines(d, now, width) : view.screen.tab === 'tools' ? toolsLines(d, now) : logLines(d)
     footer = detailFooter(vm.unacked)
   } else {
     const all = overviewLines(vm, width, view.selectedId, termRows - 1)
