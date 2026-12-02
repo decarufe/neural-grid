@@ -11,9 +11,15 @@ import { listVsChatFiles, readVsTitle, readVsWorkspace, VsChatParser } from './v
 import { buildPrompt, createCopilotRunner, ESTIMATE_MIN_AGE_MS, ModelEstimator, resolveCopilot } from './estimator'
 
 export const DORMANT_MS = 10 * 60_000
+/** Une session dont le CLI est encore ouvert (verrou `inuse.*.lock`) reste « active » pendant ce délai sans activité. */
 export const DROP_MS = 30 * 60_000
-/** Nombre minimal de sessions récentes conservées à l'écran, même inactives depuis longtemps. */
-export const KEEP_RECENT = 5
+/** Nombre maximal de sessions suivies automatiquement (les plus récentes). */
+export const MAX_SESSIONS = 5
+/** Durée de rétention : seules les sessions actives pendant ce délai sont suivies automatiquement. */
+export const RETENTION_MS = 60 * 60_000
+/** Bornes de la durée de rétention acceptée par le processus principal. */
+export const RETENTION_MIN_MS = 60_000
+export const RETENTION_MAX_MS = 7 * 24 * 60 * 60_000
 const POLL_MS = 300
 
 export interface SessionCandidate {
@@ -33,24 +39,25 @@ export interface SelectionOptions {
 
 /**
  * État de suivi de chaque session. Masquée : jamais suivie. Épinglée : toujours suivie. Sinon, si la découverte
- * automatique est active : suivie quand elle a été modifiée depuis moins de `dropMs`, ou si elle fait partie des
- * `keep` plus récentes (les sessions masquées ne comptent pas dans ce quota).
+ * automatique est active : suivie quand sa dernière activité date de moins de `retentionMs` ET qu'elle fait partie
+ * des `max` plus récentes de cette fenêtre (les sessions masquées ne comptent pas dans ce quota).
  */
 export function sessionStates(
   candidates: SessionCandidate[],
   now: number,
-  keep = KEEP_RECENT,
-  dropMs = DROP_MS,
+  max = MAX_SESSIONS,
+  retentionMs = RETENTION_MS,
   opts: SelectionOptions = {}
 ): Map<string, SessionState> {
   const hidden = opts.hidden ?? new Set<string>()
   const pinned = opts.pinned ?? new Set<string>()
   const auto = new Set<string>()
   if (opts.autoDiscover !== false) {
-    const byRecency = candidates.filter((c) => !hidden.has(c.id)).sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
-    byRecency.forEach((c, i) => {
-      if (i < keep || now - c.mtime <= dropMs) auto.add(c.id)
-    })
+    candidates
+      .filter((c) => !hidden.has(c.id) && now - c.mtime <= retentionMs)
+      .sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
+      .slice(0, Math.max(0, max))
+      .forEach((c) => auto.add(c.id))
   }
   const out = new Map<string, SessionState>()
   for (const c of candidates) out.set(c.id, hidden.has(c.id) ? 'hidden' : pinned.has(c.id) ? 'pinned' : auto.has(c.id) ? 'auto' : 'off')
@@ -58,17 +65,17 @@ export function sessionStates(
 }
 
 /**
- * Sessions à suivre : toutes celles modifiées depuis moins de DROP_MS, plus les `keep` plus récentes
- * quel que soit leur âge (elles apparaissent alors « dormantes »), plus les sessions épinglées, moins les masquées.
+ * Sessions à suivre (les plus récentes d'abord) : au plus `max` sessions actives depuis moins de `retentionMs`,
+ * plus les sessions épinglées quel que soit leur âge, moins les masquées.
  */
 export function selectSessions(
   candidates: SessionCandidate[],
   now: number,
-  keep = KEEP_RECENT,
-  dropMs = DROP_MS,
+  max = MAX_SESSIONS,
+  retentionMs = RETENTION_MS,
   opts: SelectionOptions = {}
 ): SessionCandidate[] {
-  const states = sessionStates(candidates, now, keep, dropMs, opts)
+  const states = sessionStates(candidates, now, max, retentionMs, opts)
   return [...candidates]
     .sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
     .filter((c) => {
@@ -138,11 +145,13 @@ export class SessionManager {
   private lastSessionsJson = ''
 
   private estimator: ModelEstimator
-  private keep = KEEP_RECENT
-  private dropMs = DROP_MS
+  private max = MAX_SESSIONS
+  private retentionMs = RETENTION_MS
   private autoDiscover = true
   private pinned = new Set<string>()
   private hidden = new Set<string>()
+  /** sessions présentes sur le disque et non masquées (lors du dernier balayage), même hors de la fenêtre de rétention */
+  private discoverable = 0
 
   /** `vscodeDirs` : dossiers `User` de VS Code dont on lit aussi les sessions Copilot Chat (voir vscodeUserDirs). */
   constructor(
@@ -166,10 +175,12 @@ export class SessionManager {
     for (const t of this.tracked.values()) t.ctx.mcpServers = this.mcpServers
   }
 
-  /** Applique les réglages de l'utilisateur (historique de sessions, fenêtre d'activité, estimation par le modèle). */
+  /** Applique les réglages de l'utilisateur (nombre maximal de sessions, durée de rétention, estimation par le modèle). */
   setConfig(c: AppConfig) {
-    this.keep = Math.max(0, Math.min(50, Math.round(c.keepRecent)))
-    this.dropMs = Math.max(1, Math.min(24 * 60, Math.round(c.activeWindowMin))) * 60_000
+    const max = Math.round(c.maxSessions)
+    this.max = Number.isFinite(max) ? Math.max(1, Math.min(50, max)) : MAX_SESSIONS
+    const ms = Math.round(c.retentionMin) * 60_000
+    this.retentionMs = Number.isFinite(ms) ? Math.max(RETENTION_MIN_MS, Math.min(RETENTION_MAX_MS, ms)) : RETENTION_MS
     this.estimator.setUserEnabled(c.aiEstimate)
     this.autoDiscover = c.autoDiscover !== false
     this.hidden = idList(c.hidden)
@@ -197,7 +208,7 @@ export class SessionManager {
   /** Sessions présentes sur le disque (les plus récentes d'abord), avec titre et état de suivi. */
   async listAvailable(limit = 300): Promise<AvailableSession[]> {
     const found = await this.findAll()
-    const states = sessionStates(found, Date.now(), this.keep, this.dropMs, this.selection())
+    const states = sessionStates(found, Date.now(), this.max, this.retentionMs, this.selection())
     const top = found.sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id)).slice(0, limit)
     return Promise.all(
       top.map(async (c) => {
@@ -283,18 +294,23 @@ export class SessionManager {
     return false
   }
 
-  /** Au moins une session à afficher (active ou récente, même dormante). */
+  /**
+   * Mode live justifié : au moins une session suivie, ou (en découverte automatique) au moins une session non masquée
+   * sur le disque, même trop ancienne pour la fenêtre de rétention. La démo ne démarre donc pas après une période
+   * d'inactivité : seulement quand il n'existe aucune session.
+   */
   hasSessions(): boolean {
-    return this.tracked.size > 0
+    return this.tracked.size > 0 || (this.autoDiscover && this.discoverable > 0)
   }
 
   private async scan() {
     const all = await this.findAll()
+    this.discoverable = all.filter((f) => !this.hidden.has(f.id)).length
     const byId = new Map(all.map((f) => [f.id, f]))
     const found: SessionCandidate[] = all.map(({ id, mtime }) => ({ id, mtime }))
     const now = Date.now()
     const seen = new Set<string>()
-    const selected = selectSessions(found, now, this.keep, this.dropMs, this.selection())
+    const selected = selectSessions(found, now, this.max, this.retentionMs, this.selection())
     await Promise.all(
       selected.map(async ({ id, mtime }) => {
         const f = byId.get(id)!
@@ -329,7 +345,7 @@ export class SessionManager {
         }
         t.info.lastActivity = Math.max(t.info.lastActivity, mtime)
         const recent = now - t.info.lastActivity < DORMANT_MS
-        t.info.active = recent || (locked && now - t.info.lastActivity < this.dropMs)
+        t.info.active = recent || (locked && now - t.info.lastActivity < DROP_MS)
         t.info.dormant = !recent
       })
     )

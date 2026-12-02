@@ -65,8 +65,8 @@ let configTimer: ReturnType<typeof setTimeout> | undefined
 function pushConfig() {
   const s = settings.value
   const cfg = {
-    keepRecent: s.sessions.keepRecent,
-    activeWindowMin: s.sessions.activeWindowMin,
+    maxSessions: s.sessions.maxSessions,
+    retentionMin: s.sessions.retentionMin,
     aiEstimate: s.ai.estimate,
     autoDiscover: s.sessions.autoDiscover,
     pinned: s.sessions.pinned,

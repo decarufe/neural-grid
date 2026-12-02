@@ -3,7 +3,7 @@ import type { AlertManager } from '../alerts'
 import type { SoundEngine } from '../audio'
 import {
   CATEGORIES, CATEGORY_LABELS, EVENTS, NODE_LABELS, NODE_TYPES, OPS_IDS, OPS_LABELS, PANEL_IDS, PANEL_LABELS, SEVERITY_COLOR, SEVERITY_LABEL,
-  SOUND_IDS, SOUND_LABELS, setSessionsTracked, type Settings, type SettingsStore
+  RETENTION_STEPS, SOUND_IDS, SOUND_LABELS, retentionText, setSessionsTracked, type Settings, type SettingsStore
 } from '../settings'
 
 type Path = (string | number)[]
@@ -178,6 +178,22 @@ export class SettingsPanel {
     return h('span', { class: 'rng' }, input, out)
   }
 
+  /** Curseur sur une liste de paliers (valeurs non régulières) : la position choisit l'indice du palier. */
+  private steps(path: Path, values: readonly number[], fmt: (v: number) => string): HTMLElement {
+    const input = h('input', { type: 'range', min: '0', max: String(values.length - 1), step: '1' })
+    const out = h('output')
+    const cur = Number(getAt(this.store.value, path))
+    const idx = Math.max(0, values.indexOf(cur))
+    input.value = String(idx)
+    out.textContent = fmt(values[idx])
+    input.addEventListener('input', () => {
+      const v = values[Number(input.value)]
+      out.textContent = fmt(v)
+      this.mutate(path, v)
+    })
+    return h('span', { class: 'rng' }, input, out)
+  }
+
   private select(path: Path, options: [string, string][]): HTMLSelectElement {
     const sel = h('select')
     for (const [value, label] of options) sel.append(h('option', { value }, label))
@@ -284,8 +300,8 @@ export class SettingsPanel {
     return [
       this.title('Suivi automatique'),
       this.row('Suivre automatiquement les sessions récentes', 'Désactivé : seules les sessions cochées ci-dessous sont suivies', this.toggle_(['sessions', 'autoDiscover'])),
-      this.row('Sessions récentes conservées', 'Affichées même inactives depuis longtemps (estompées)', this.range(['sessions', 'keepRecent'], 0, 20, 1, (v) => String(v))),
-      this.row('Fenêtre d’activité', 'Une session modifiée depuis moins de ce délai reste suivie', this.range(['sessions', 'activeWindowMin'], 5, 240, 5, (v) => (v >= 60 ? `${Math.floor(v / 60)} h ${String(v % 60).padStart(2, '0')}` : `${v} min`))),
+      this.row('Durée de rétention', 'Seules les sessions actives pendant ce délai sont affichées (les épinglées le restent toujours)', this.steps(['sessions', 'retentionMin'], RETENTION_STEPS, retentionText)),
+      this.row('Nombre maximal de sessions', 'Au-delà, seules les plus récentes de la fenêtre de rétention sont affichées', this.range(['sessions', 'maxSessions'], 1, 30, 1, (v) => String(v))),
       this.row('Notification du bureau', 'Nouvelle session ou réponse attendue, quand la fenêtre n’a pas le focus', this.toggle_(['alert', 'desktop'])),
       this.title('Choisir les sessions à suivre'),
       ...this.sessionPicker()

@@ -4,7 +4,7 @@ import { createContext, normalize } from '../electron/normalize'
 import { selectSessions } from '../electron/watcher'
 import { Store } from '../src/state'
 import { AlertManager, QUESTION_TOOLS, type AlertSink, type AlertView } from '../src/alerts'
-import { defaultSettings, EVENTS, SettingsStore, sanitizeSettings, SOUND_IDS } from '../src/settings'
+import { defaultSettings, EVENTS, nearestRetention, RETENTION_STEPS, retentionText, SettingsStore, sanitizeSettings, SOUND_IDS } from '../src/settings'
 import { PRESETS, soundDuration } from '../src/audio'
 
 class MemoryStorage {
@@ -31,7 +31,7 @@ describe('réglages', () => {
       volume: 9, muted: 'oui', sounds: { permission: { sound: 'inconnu', volume: -3, enabled: false }, idle: { sound: 'ping' } },
       alert: { graceSec: 999, repeatSec: 0 }, theme: { cyan: 'rouge', magenta: '#ABCDEF', palette: ['#111111', 'x'] },
       nodes: { labelNear: 4, labelFar: 1, show: { leaf: false } }, panels: { log: false }, content: { toolsRows: 1000, ops: { calls: false } },
-      sessions: { keepRecent: -5, activeWindowMin: 99999 }, ai: { estimate: false }, extra: 'ignoré'
+      sessions: { maxSessions: -5, retentionMin: 99999 }, ai: { estimate: false }, extra: 'ignoré'
     })
     expect(s.volume).toBe(1)
     expect(s.muted).toBe(false) // mauvais type → défaut
@@ -47,7 +47,7 @@ describe('réglages', () => {
     expect(s.panels.log).toBe(false)
     expect(s.content.toolsRows).toBe(20)
     expect(s.content.ops.calls).toBe(false)
-    expect(s.sessions).toMatchObject({ keepRecent: 0, activeWindowMin: 240, autoDiscover: true, pinned: [], hidden: [] })
+    expect(s.sessions).toMatchObject({ maxSessions: 1, retentionMin: 10080, autoDiscover: true, pinned: [], hidden: [] })
     expect(s.ai.estimate).toBe(false)
     expect(sanitizeSettings(null)).toEqual(defaultSettings())
     expect(sanitizeSettings('texte')).toEqual(defaultSettings())
@@ -281,11 +281,29 @@ describe('AlertManager', () => {
 })
 
 describe('configuration de l’historique de sessions', () => {
-  it('selectSessions respecte le nombre conservé et la fenêtre d’activité configurables', () => {
+  it('selectSessions respecte le nombre maximal et la durée de rétention configurables', () => {
     const now = 10_000_000_000
     const list = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, mtime: now - (i + 1) * 3_600_000 })) // 1 h, 2 h, 3 h, 4 h
-    expect(selectSessions(list, now, 2, 5 * 60_000).map((c) => c.id)).toEqual(['a', 'b'])
-    expect(selectSessions(list, now, 0, 150 * 60_000).map((c) => c.id)).toEqual(['a', 'b'])
-    expect(selectSessions(list, now, 0, 60_000)).toEqual([])
+    expect(selectSessions(list, now, 2, 5 * 3_600_000).map((c) => c.id)).toEqual(['a', 'b']) // maximum
+    expect(selectSessions(list, now, 10, 150 * 60_000).map((c) => c.id)).toEqual(['a', 'b']) // rétention
+    expect(selectSessions(list, now, 10, 30 * 60_000)).toEqual([])
+    expect(selectSessions(list, now, 0, 5 * 3_600_000)).toEqual([])
+  })
+  it('sanitizeSettings : la rétention est ramenée au palier le plus proche', () => {
+    expect(sanitizeSettings({ sessions: { retentionMin: 100 } }).sessions.retentionMin).toBe(120)
+    expect(sanitizeSettings({ sessions: { retentionMin: 0 } }).sessions.retentionMin).toBe(15)
+    expect(sanitizeSettings({ sessions: { retentionMin: 'x' } }).sessions.retentionMin).toBe(60)
+    expect(sanitizeSettings({}).sessions).toMatchObject({ maxSessions: 5, retentionMin: 60 })
+  })
+  it('sanitizeSettings : reprise des anciens réglages keepRecent et activeWindowMin', () => {
+    expect(sanitizeSettings({ sessions: { keepRecent: 8, activeWindowMin: 240 } }).sessions).toMatchObject({ maxSessions: 8, retentionMin: 240 })
+    expect(sanitizeSettings({ sessions: { keepRecent: 0, activeWindowMin: 45 } }).sessions).toMatchObject({ maxSessions: 5, retentionMin: 30 })
+    // les nouveaux réglages l'emportent sur les anciens
+    expect(sanitizeSettings({ sessions: { keepRecent: 8, maxSessions: 3, activeWindowMin: 240, retentionMin: 1440 } }).sessions).toMatchObject({ maxSessions: 3, retentionMin: 1440 })
+  })
+  it('retentionText : minutes, heures et jours', () => {
+    expect(RETENTION_STEPS.map(retentionText)).toEqual(['15 min', '30 min', '1 h', '2 h', '4 h', '8 h', '12 h', '24 h', '2 j', '3 j', '7 j'])
+    expect(retentionText(90)).toBe('1 h 30')
+    expect(nearestRetention(2000)).toBe(1440)
   })
 })

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { classifyRun, classifyTool, patchFiles } from '../electron/classify'
 import { cpuUsage } from '../electron/sysmon'
-import { DROP_MS, selectSessions } from '../electron/watcher'
+import { selectSessions } from '../electron/watcher'
 import { Machine } from '../src/state'
 import type { NeuralEvent } from '../shared/types'
 import { createContext, normalize } from '../electron/normalize'
@@ -334,19 +334,18 @@ describe('Machine (état de l’ordinateur local)', () => {
 describe('selectSessions', () => {
   const now = 10_000_000_000
   const s = (id: string, ageMs: number) => ({ id, mtime: now - ageMs })
-  it('garde les 5 plus récentes même très anciennes, triées de la plus récente à la plus ancienne', () => {
-    const list = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id, i) => s(id, DROP_MS * 2 + i * 1000))
+  const MIN = 60_000
+  it('garde au plus les 5 plus récentes de la dernière heure, triées de la plus récente à la plus ancienne', () => {
+    const list = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id, i) => s(id, 10 * MIN + i * 1000))
     expect(selectSessions(list, now).map((c) => c.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
   })
-  it('conserve en plus toutes celles encore dans la fenêtre de 30 minutes', () => {
-    const list = [...Array.from({ length: 7 }, (_, i) => s('r' + i, 60_000 + i)), s('old', DROP_MS * 3)]
-    const ids = selectSessions(list, now).map((c) => c.id)
-    expect(ids).toHaveLength(7)
-    expect(ids).not.toContain('old')
+  it('écarte celles dont la dernière activité dépasse la rétention, même sous le maximum', () => {
+    const list = [s('r0', MIN), s('r1', 59 * MIN), s('old', 61 * MIN)]
+    expect(selectSessions(list, now).map((c) => c.id)).toEqual(['r0', 'r1'])
   })
-  it('liste vide ou moins de 5 sessions', () => {
+  it('liste vide ou aucune session récente', () => {
     expect(selectSessions([], now)).toEqual([])
-    expect(selectSessions([s('x', DROP_MS * 9)], now).map((c) => c.id)).toEqual(['x'])
+    expect(selectSessions([s('x', 9 * 60 * MIN)], now)).toEqual([])
   })
 })
 

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AppConfig, SessionInfo } from '../shared/types'
-import { DROP_MS, selectSessions, SessionManager, sessionStates, type WatcherSink } from '../electron/watcher'
+import { RETENTION_MS, selectSessions, SessionManager, sessionStates, type WatcherSink } from '../electron/watcher'
 import { ModelEstimator } from '../electron/estimator'
 import { sanitizeSettings, setSessionsTracked } from '../src/settings'
 import { AlertManager } from '../src/alerts'
@@ -18,7 +18,7 @@ describe('choix des sessions à suivre', () => {
   const list = [cand('a', 1 * H), cand('b', 2 * H), cand('c', 3 * H), cand('d', 4 * H), cand('e', 5 * H)]
 
   it('états : auto (quota), épinglée, masquée, non suivie', () => {
-    const st = sessionStates(list, NOW, 2, 10 * 60_000, { pinned: new Set(['d']), hidden: new Set(['a']) })
+    const st = sessionStates(list, NOW, 2, 6 * H, { pinned: new Set(['d']), hidden: new Set(['a']) })
     expect([...st]).toEqual([
       ['a', 'hidden'],
       ['b', 'auto'], // masquer « a » libère une place dans le quota : b et c sont les 2 plus récentes
@@ -28,17 +28,36 @@ describe('choix des sessions à suivre', () => {
     ])
   })
   it('sans découverte automatique : seules les sessions épinglées sont suivies', () => {
-    const out = selectSessions(list, NOW, 5, DROP_MS, { autoDiscover: false, pinned: new Set(['c', 'e']) })
+    const out = selectSessions(list, NOW, 5, 24 * H, { autoDiscover: false, pinned: new Set(['c', 'e']) })
     expect(out.map((c) => c.id)).toEqual(['c', 'e'])
-    expect(selectSessions(list, NOW, 5, DROP_MS, { autoDiscover: false })).toEqual([])
+    expect(selectSessions(list, NOW, 5, 24 * H, { autoDiscover: false })).toEqual([])
   })
-  it('une session active récente reste suivie au-delà du quota, sauf si elle est masquée', () => {
+  it('rétention de 1 h : seules les sessions actives dans l’heure, et au plus les n plus récentes', () => {
+    const many = [...Array.from({ length: 8 }, (_, i) => cand('r' + i, 60_000 * (i + 1))), cand('vieille', 61 * 60_000)]
+    expect(selectSessions(many, NOW, 5, H).map((c) => c.id)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4'])
+    expect(selectSessions(many, NOW, 20, H).map((c) => c.id)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7'])
+    expect(selectSessions(many, NOW, 20, 2 * H).map((c) => c.id)).toContain('vieille')
+  })
+  it('le maximum plafonne même les sessions actives récentes ; une session masquée libère une place', () => {
     const many = Array.from({ length: 8 }, (_, i) => cand('r' + i, 60_000 + i))
-    expect(selectSessions(many, NOW, 2, DROP_MS)).toHaveLength(8)
-    expect(selectSessions(many, NOW, 2, DROP_MS, { hidden: new Set(['r0', 'r1']) }).map((c) => c.id)).not.toContain('r0')
+    expect(selectSessions(many, NOW, 2, H).map((c) => c.id)).toEqual(['r0', 'r1'])
+    expect(selectSessions(many, NOW, 2, H, { hidden: new Set(['r0']) }).map((c) => c.id)).toEqual(['r1', 'r2'])
   })
-  it('sans options : comportement historique inchangé', () => {
-    expect(selectSessions(list, NOW, 2, DROP_MS).map((c) => c.id)).toEqual(['a', 'b'])
+  it('une session épinglée reste suivie hors de la fenêtre de rétention', () => {
+    const st = sessionStates(list, NOW, 5, 90 * 60_000, { pinned: new Set(['e']) })
+    expect([...st]).toEqual([
+      ['a', 'auto'],
+      ['b', 'off'],
+      ['c', 'off'],
+      ['d', 'off'],
+      ['e', 'pinned']
+    ])
+  })
+  it('sans options : 5 sessions au plus, actives depuis moins d’une heure', () => {
+    expect(RETENTION_MS).toBe(H)
+    expect(selectSessions(list, NOW).map((c) => c.id)).toEqual(['a'])
+    const fresh = Array.from({ length: 7 }, (_, i) => cand('f' + i, 60_000 + i))
+    expect(selectSessions(fresh, NOW)).toHaveLength(5)
   })
   it('sanitizeSettings : listes de sessions bornées, sans doublon ; masquée l’emporte sur épinglée', () => {
     const s = sanitizeSettings({ sessions: { autoDiscover: false, pinned: ['x', 'x', 'y', 3, '', 'z'], hidden: ['y', 'q'] } })
@@ -84,7 +103,7 @@ describe('SessionManager : liste disponible et actualisation', () => {
     }
     return { home, root, make }
   }
-  const cfg = (over: Partial<AppConfig> = {}): AppConfig => ({ keepRecent: 2, activeWindowMin: 30, aiEstimate: false, autoDiscover: true, pinned: [], hidden: [], ...over })
+  const cfg = (over: Partial<AppConfig> = {}): AppConfig => ({ maxSessions: 2, retentionMin: 8 * 60, aiEstimate: false, autoDiscover: true, pinned: [], hidden: [], ...over })
   function manager(home: string) {
     const sessions: SessionInfo[][] = []
     const sink: WatcherSink = { events: () => {}, sessions: (s) => sessions.push(s), progress: () => {}, estimates: () => {} }
@@ -104,8 +123,15 @@ describe('SessionManager : liste disponible et actualisation', () => {
     const list = await m.listAvailable()
     expect(list.map((s) => s.id)).toEqual(['s-new', 's-old1', 's-old2', 's-old3'])
     expect(list[0]).toMatchObject({ project: 's-new', title: 'Refonte du module', state: 'auto', tracked: true })
-    expect(list.map((s) => s.state)).toEqual(['auto', 'auto', 'off', 'off']) // quota de 2, 1 active récente + 1 ancienne
+    expect(list.map((s) => s.state)).toEqual(['auto', 'auto', 'off', 'off']) // 4 dans la rétention de 8 h, maximum de 2
     expect(last().map((s) => s.id).sort()).toEqual(['s-new', 's-old1'])
+
+    m.setConfig(cfg({ retentionMin: 60 })) // rétention de 1 h : les sessions de plus de 5 h sortent
+    await m.refresh()
+    expect(last().map((s) => s.id)).toEqual(['s-new'])
+    expect((await m.listAvailable()).map((s) => s.state)).toEqual(['auto', 'off', 'off', 'off'])
+    m.setConfig(cfg())
+    await m.refresh()
 
     f.make('s-fresh', 30_000) // apparaît sur le disque : l'actualisation la trouve
     await m.refresh()
@@ -137,6 +163,29 @@ describe('SessionManager : liste disponible et actualisation', () => {
     await m.refresh()
     expect(last().map((s) => s.id)).toEqual(['s-ok'])
     expect((await m.listAvailable()).map((s) => s.id)).toEqual(['s-ok'])
+  })
+  it('valeurs de configuration non numériques : maximum et rétention par défaut', async () => {
+    const f = fakeHome()
+    f.make('s-1', 60_000)
+    f.make('s-2', 2 * H)
+    const { m, last } = manager(f.home)
+    m.setConfig(cfg({ maxSessions: NaN, retentionMin: NaN }))
+    await m.refresh()
+    expect(last().map((s) => s.id)).toEqual(['s-1']) // rétention par défaut : 1 h
+  })
+  it('sessions toutes hors rétention : rien n’est suivi mais le mode live reste justifié (pas de bascule en démo)', async () => {
+    const f = fakeHome()
+    f.make('s-vieille', 5 * H)
+    const { m } = manager(f.home)
+    m.setConfig(cfg({ retentionMin: 60 }))
+    await m.refresh()
+    expect(m.hasSessions()).toBe(true)
+    m.setConfig(cfg({ retentionMin: 60, hidden: ['s-vieille'] })) // masquée : plus aucune session découvrable
+    await m.refresh()
+    expect(m.hasSessions()).toBe(false)
+    m.setConfig(cfg({ retentionMin: 60, autoDiscover: false }))
+    await m.refresh()
+    expect(m.hasSessions()).toBe(false)
   })
 })
 

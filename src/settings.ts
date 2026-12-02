@@ -153,10 +153,10 @@ export interface Settings {
     taskCost: boolean
   }
   sessions: {
-    /** nombre minimal de sessions récentes conservées, même inactives */
-    keepRecent: number
-    /** minutes d'inactivité avant qu'une session cesse d'être suivie */
-    activeWindowMin: number
+    /** nombre maximal de sessions suivies automatiquement (les plus récentes de la fenêtre de rétention) */
+    maxSessions: number
+    /** durée de rétention en minutes (un des paliers de RETENTION_STEPS) : au-delà, une session inactive n'est plus suivie */
+    retentionMin: number
     /** suit automatiquement les sessions récentes ; sinon seules les sessions épinglées sont suivies */
     autoDiscover: boolean
     /** sessions toujours suivies, même anciennes */
@@ -201,9 +201,26 @@ export function defaultSettings(): Settings {
       taskEta: true,
       taskCost: true
     },
-    sessions: { keepRecent: 5, activeWindowMin: 30, autoDiscover: true, pinned: [], hidden: [] },
+    sessions: { maxSessions: 5, retentionMin: 60, autoDiscover: true, pinned: [], hidden: [] },
     ai: { estimate: true }
   }
+}
+
+// ---------- rétention des sessions ----------
+
+/** Paliers proposés pour la durée de rétention des sessions, en minutes (15 min à 7 jours). */
+export const RETENTION_STEPS = [15, 30, 60, 120, 240, 480, 720, 1440, 2880, 4320, 10080] as const
+
+/** Palier de rétention le plus proche d'une durée quelconque (en minutes). */
+export function nearestRetention(min: number): number {
+  return RETENTION_STEPS.reduce((best, v) => (Math.abs(v - min) < Math.abs(best - min) ? v : best), RETENTION_STEPS[0])
+}
+
+/** Texte court d'une durée de rétention : « 15 min », « 2 h », « 3 j ». */
+export function retentionText(min: number): string {
+  if (min < 60) return `${min} min`
+  if (min > 1440 && min % 1440 === 0) return `${min / 1440} j`
+  return min % 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}` : `${min / 60} h`
 }
 
 // ---------- validation ----------
@@ -281,8 +298,11 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.content.taskCost = bool(ct.taskCost, s.content.taskCost)
 
   const se = obj(r.sessions)
-  s.sessions.keepRecent = Math.round(num(se.keepRecent, s.sessions.keepRecent, 0, 20))
-  s.sessions.activeWindowMin = Math.round(num(se.activeWindowMin, s.sessions.activeWindowMin, 5, 240))
+  // Anciens réglages : keepRecent (minimum de sessions conservées) et activeWindowMin (fenêtre d'activité) sont repris
+  const oldKeep = typeof se.keepRecent === 'number' && se.keepRecent >= 1 ? se.keepRecent : undefined
+  s.sessions.maxSessions = Math.round(num(se.maxSessions ?? oldKeep, s.sessions.maxSessions, 1, 30))
+  const retention = num(se.retentionMin ?? se.activeWindowMin, NaN, 1, RETENTION_STEPS[RETENTION_STEPS.length - 1])
+  s.sessions.retentionMin = Number.isNaN(retention) ? s.sessions.retentionMin : nearestRetention(retention)
   s.sessions.autoDiscover = bool(se.autoDiscover, s.sessions.autoDiscover)
   s.sessions.hidden = idList(se.hidden)
   s.sessions.pinned = idList(se.pinned).filter((id) => !s.sessions.hidden.includes(id)) // masquée l'emporte sur épinglée

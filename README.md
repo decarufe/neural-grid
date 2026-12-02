@@ -22,7 +22,7 @@ pnpm test        # tests unitaires
 pnpm dist        # produit dist/NeuralGrid.exe (portable, autonome)
 ```
 
-Les **5 sessions les plus récentes** restent visibles même inactives depuis longtemps (affichées estompées, « dormantes »), en plus de toutes celles actives depuis moins de 30 minutes (les deux valeurs sont réglables). L'application ne bascule en simulation que s'il n'existe aucune session sur le disque ; elle revient au live dès qu'une session apparaît (touche `D` pour forcer la démo).
+Seules les sessions actives pendant la **durée de rétention** (1 h par défaut, de 15 min à 7 jours) sont affichées, et au plus les **5 plus récentes** d'entre elles (les deux valeurs sont réglables) ; une session inactive depuis plus de 10 minutes est affichée estompée (« dormante »). L'application ne bascule en simulation que s'il n'existe aucune session sur le disque ; elle revient au live dès qu'une session apparaît (touche `D` pour forcer la démo).
 
 | Touche | Action |
 |---|---|
@@ -58,7 +58,7 @@ Les **5 sessions les plus récentes** restent visibles même inactives depuis lo
 
 Le bouton ⟳ (ou `R`) ouvre la liste de **toutes les sessions présentes sur le disque** (les 300 plus récentes), avec projet, titre, ancienneté, taille et état de suivi : `AUTO` (suivie automatiquement), `ÉPINGLÉE`, `MASQUÉE` ou non suivie. Une case à cocher suit ou masque chaque session ; boutons pour suivre ou masquer toutes les sessions filtrées, et pour réinitialiser le choix. **Actualiser** relit le contenu disponible (nouvelles sessions, plans, objectifs) ; la liste se met aussi à jour seule tant qu'elle est ouverte.
 
-- Une session **épinglée** est toujours suivie, même ancienne ; une session **masquée** ne l'est jamais et ne compte pas dans le quota des sessions récentes.
+- Une session **épinglée** est toujours suivie, même ancienne ; une session **masquée** ne l'est jamais et ne compte pas dans le nombre maximal de sessions affichées.
 - Désactivez le **suivi automatique** pour ne suivre que les sessions épinglées.
 - Le titre et le dossier de travail viennent de `workspace.yaml` et ne servent qu'à l'affichage local.
 

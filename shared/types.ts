@@ -141,10 +141,10 @@ export interface EstimateInfo {
 
 /** Réglages que le processus principal doit connaître (le reste de la configuration vit dans le renderer). */
 export interface AppConfig {
-  /** nombre minimal de sessions récentes conservées à l'écran, même inactives */
-  keepRecent: number
-  /** une session modifiée depuis moins de ce nombre de minutes reste suivie */
-  activeWindowMin: number
+  /** nombre maximal de sessions suivies automatiquement (les plus récentes de la fenêtre de rétention) */
+  maxSessions: number
+  /** durée de rétention en minutes : seules les sessions actives pendant ce délai sont suivies automatiquement */
+  retentionMin: number
   /** autorise les demandes d'estimation au modèle */
   aiEstimate: boolean
   /** suit automatiquement les sessions récentes / actives (sinon : seulement les sessions épinglées) */

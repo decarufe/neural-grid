@@ -187,8 +187,8 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
     ipcMain.on('neural:config', (_e, c: AppConfig) => {
       if (c && typeof c === 'object')
         live.setConfig({
-          keepRecent: Number(c.keepRecent) || 0,
-          activeWindowMin: Number(c.activeWindowMin) || 30,
+          maxSessions: Number(c.maxSessions),
+          retentionMin: Number(c.retentionMin),
           aiEstimate: c.aiEstimate !== false,
           autoDiscover: c.autoDiscover !== false,
           pinned: Array.isArray(c.pinned) ? c.pinned : [],
