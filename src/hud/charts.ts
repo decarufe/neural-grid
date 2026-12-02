@@ -1,4 +1,5 @@
 // Graphiques Canvas 2D au style HUD néon.
+import { fmt, fmtDur, fmtPremium } from '../../shared/format'
 
 export function prep(canvas: HTMLCanvasElement): { g: CanvasRenderingContext2D; w: number; h: number } {
   const dpr = Math.min(2, window.devicePixelRatio || 1)
@@ -36,29 +37,7 @@ function grid(g: CanvasRenderingContext2D, w: number, h: number, rows = 4, cols 
   g.stroke()
 }
 
-export function fmt(n: number, d = 1): string {
-  if (!Number.isFinite(n)) return '—'
-  const a = Math.abs(n)
-  if (Number.isInteger(n) && a < 1000) return String(n)
-  if (a >= 1e9) return (n / 1e9).toFixed(d) + 'G'
-  if (a >= 1e6) return (n / 1e6).toFixed(d) + 'M'
-  if (a >= 1e3) return (n / 1e3).toFixed(d) + 'k'
-  return n.toFixed(a < 10 && d > 0 ? d : 0)
-}
-
-/** Requêtes premium : arrondies à 2 décimales (les sommes de fractions produisent des restes comme 0.30000000000000004). */
-export function fmtPremium(n: number): string {
-  return Number.isFinite(n) ? n.toFixed(2) : '—'
-}
-
-export function fmtDur(ms: number | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '—'
-  const s = Math.round(ms / 1000)
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
-}
+export { fmt, fmtPremium, fmtDur }
 
 export interface Series {
   color: string

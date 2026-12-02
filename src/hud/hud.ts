@@ -2,6 +2,7 @@ import type { EstimateInfo, ProgressInfo, TodoItem, TodoStatus } from '../../sha
 import type { SettingsStore } from '../settings'
 import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
+import { hmDay, hms } from '../../shared/format'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const ICON: Record<string, string> = { command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·' }
@@ -62,11 +63,7 @@ class Tween {
   }
 }
 
-export function hms(t: number, seconds = true): string {
-  const d = new Date(t)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}` + (seconds ? `:${p(d.getSeconds())}` : '')
-}
+export { hms }
 
 function valueAt(pts: { t: number; v: number }[], t: number): number {
   if (!pts.length || t < pts[0].t) return 0
@@ -441,9 +438,7 @@ export class Hud {
 
   /** Heure du jour ; préfixe « +1j » / « -1j » quand ce n'est pas aujourd'hui. */
   private hmDay(ts: number, now: number): string {
-    const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
-    const diff = Math.round((day(ts) - day(now)) / 86_400_000)
-    return (diff ? `${diff > 0 ? '+' : ''}${diff}j ` : '') + hms(ts, false)
+    return hmDay(ts, now)
   }
 
   /** Estimation globale des sessions longues (autopilot / goal) : début, fin estimée, progression. */
