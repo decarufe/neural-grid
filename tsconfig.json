@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "types": ["node"]
   },
-  "include": ["electron", "src", "shared", "test", "electron.vite.config.ts"]
+  "include": ["electron", "src", "shared", "test", "tui", "electron.vite.config.ts"]
 }

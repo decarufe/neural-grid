@@ -1,0 +1,238 @@
+// Pipeline de données sans interface : sources (sessions Copilot ou démo) → Store, alertes, notifications et journal.
+// Reprend le câblage de electron/main.ts (sources étiquetées) et de src/main.ts (ingestion), sans DOM ni Electron.
+import type { NeuralEvent } from '../shared/types'
+import { copilotHome, SessionManager, type WatcherSink } from '../electron/watcher'
+import { ModelEstimator } from '../electron/estimator'
+import { DemoEngine } from '../electron/demo'
+import { SysMonitor } from '../electron/sysmon'
+import { vscodeUserDirs } from '../electron/vscodeChat'
+import { Store } from '../src/state'
+import { AlertManager, type AlertView, type WaitReason } from '../src/alerts'
+import { EVENT_BY_ID, SettingsStore } from '../src/settings'
+import { NotificationCenter, type Notice } from '../src/notifications'
+import { describeEvent, type EventText } from '../src/event-text'
+
+export interface FeedOptions {
+  mode: 'live' | 'demo'
+  /** dossier de Copilot CLI ; défaut : copilotHome() */
+  home?: string
+  vscode: boolean
+  maxSessions: number
+  retentionMin: number
+  aiEstimate: boolean
+  /** délai minimal entre deux notifications onChange ; défaut 250 ms */
+  throttleMs?: number
+  /** mesure CPU/RAM ; défaut true */
+  sys?: boolean
+}
+
+export interface Source {
+  start(): void
+  stop(): void
+  resend?(): void
+}
+
+export interface FeedDeps {
+  createLive?: (sink: WatcherSink) => Source
+  createDemo?: (sink: WatcherSink) => Source
+}
+
+export interface EventLine {
+  ts: number
+  sessionId: string
+  text: EventText
+}
+
+export interface FeedSnapshot {
+  mode: 'live' | 'demo'
+  store: Store
+  alerts: AlertView[]
+  waiting: Map<string, WaitReason>
+  notices: Notice[]
+  unacked: number
+  /** d'où viennent les sessions (affiché quand la liste est vide) */
+  source: { home: string; retentionMin: number }
+  /** lignes du journal, les plus récentes à la fin */
+  events(sessionId?: string, limit?: number): EventLine[]
+}
+
+/** Nombre de lignes conservées dans le journal. */
+export const EVENT_RING = 2000
+const TICK_MS = 500
+
+export class Feed {
+  private current: 'live' | 'demo'
+  private readonly store = new Store()
+  private readonly notices = new NotificationCenter()
+  private readonly alerts: AlertManager
+  private ring: EventLine[] = []
+  private live: Source | null = null
+  private demo: Source | null = null
+  private sys: SysMonitor | null = null
+  private tickTimer: NodeJS.Timeout | null = null
+  private changeTimer: NodeJS.Timeout | null = null
+  private changeCbs = new Set<() => void>()
+  private bellCbs = new Set<() => void>()
+  private readonly home: string
+  private readonly throttleMs: number
+
+  constructor(private opts: FeedOptions, private deps: FeedDeps = {}) {
+    this.current = opts.mode
+    this.store.mode = opts.mode
+    this.home = opts.home ?? copilotHome()
+    this.throttleMs = opts.throttleMs ?? 250
+    this.alerts = new AlertManager(
+      this.store,
+      new SettingsStore(null),
+      {
+        playEvent: (id) => {
+          if (EVENT_BY_ID[id]?.severity === 'critical') for (const cb of this.bellCbs) cb()
+        }
+      },
+      {
+        changed: () => this.changed(),
+        toast: (text, sev, sessionId) => this.notices.add(text, sev, sessionId, true),
+        record: (text, sev, sessionId) => this.notices.add(text, sev, sessionId),
+        attention: () => {}
+      }
+    )
+    this.notices.onChange(() => this.changed())
+  }
+
+  get mode(): 'live' | 'demo' {
+    return this.current
+  }
+
+  start(): void {
+    this.live = this.createLive(this.sink('live'))
+    this.demo = this.createDemo(this.sink('demo'))
+    this.live.start()
+    if (this.current === 'demo') this.demo.start()
+    this.tickTimer = setInterval(() => this.alerts.tick(), TICK_MS)
+    if (this.opts.sys !== false) {
+      this.sys = new SysMonitor()
+      this.sys.start((m) => this.store.machine.onSys(m))
+    }
+  }
+
+  stop(): void {
+    if (this.tickTimer) clearInterval(this.tickTimer)
+    if (this.changeTimer) clearTimeout(this.changeTimer)
+    this.tickTimer = this.changeTimer = null
+    this.sys?.stop()
+    this.live?.stop()
+    this.demo?.stop()
+  }
+
+  /** Change de source : tout repart de zéro, puis la démo démarre ou le live rejoue son historique. */
+  setMode(m: 'live' | 'demo'): void {
+    if (m === this.current) return
+    this.current = m
+    this.store.mode = m
+    this.store.reset()
+    this.alerts.reset()
+    this.ring = []
+    if (m === 'demo') this.demo?.start()
+    else {
+      this.demo?.stop()
+      this.live?.resend?.()
+    }
+    this.changed()
+  }
+
+  snapshot(): FeedSnapshot {
+    const ring = this.ring
+    return {
+      mode: this.current,
+      store: this.store,
+      alerts: this.alerts.list(),
+      waiting: this.alerts.waiting(),
+      notices: [...this.notices.list],
+      unacked: this.notices.pending.length,
+      source: { home: this.home, retentionMin: this.opts.retentionMin },
+      events(sessionId?: string, limit?: number) {
+        const list = sessionId ? ring.filter((l) => l.sessionId === sessionId) : ring.slice()
+        return limit != null ? list.slice(-limit) : list
+      }
+    }
+  }
+
+  /** Appelé au plus une fois par fenêtre de `throttleMs`, après un changement. */
+  onChange(cb: () => void): () => void {
+    this.changeCbs.add(cb)
+    return () => this.changeCbs.delete(cb)
+  }
+
+  /** Une alerte critique (permission, question) doit retentir. */
+  onBell(cb: () => void): () => void {
+    this.bellCbs.add(cb)
+    return () => this.bellCbs.delete(cb)
+  }
+
+  ack(): void {
+    this.alerts.ack()
+    this.notices.ackAll()
+  }
+
+  private createLive(sink: WatcherSink): Source {
+    if (this.deps.createLive) return this.deps.createLive(sink)
+    const o = this.opts
+    // Sans --ai-estimate, aucun appel au modèle : l'app Electron ouverte en même temps paierait déjà les siens.
+    const estimator = o.aiEstimate ? undefined : new ModelEstimator({ enabled: false, run: async () => '' })
+    const m = new SessionManager(sink, this.home, estimator, o.vscode ? vscodeUserDirs() : [])
+    m.setConfig({ maxSessions: o.maxSessions, retentionMin: o.retentionMin, aiEstimate: o.aiEstimate, autoDiscover: true, pinned: [], hidden: [] })
+    return m
+  }
+
+  private createDemo(sink: WatcherSink): Source {
+    return this.deps.createDemo ? this.deps.createDemo(sink) : new DemoEngine(sink)
+  }
+
+  /** Sink étiqueté : les émissions de la source inactive sont ignorées. */
+  private sink(tag: 'live' | 'demo'): WatcherSink {
+    return {
+      events: (list) => {
+        if (this.current === tag) this.ingest(list)
+      },
+      sessions: (list) => {
+        if (this.current !== tag) return
+        this.store.setInfos(list)
+        this.alerts.onSessions(list)
+        this.changed()
+      },
+      progress: (p) => {
+        if (this.current !== tag) return
+        const s = this.store.sessions.get(p.sessionId)
+        if (s) s.progress = p
+        this.alerts.onProgress(p)
+        this.changed()
+      },
+      estimates: (list) => {
+        if (this.current !== tag) return
+        this.store.setEstimates(list)
+        this.alerts.onEstimates(list)
+        this.changed()
+      }
+    }
+  }
+
+  private ingest(list: NeuralEvent[]) {
+    for (const e of list) {
+      this.store.get(e.sessionId).apply(e)
+      this.store.machine.onEvent(e)
+      this.alerts.onEvent(e)
+      const text = describeEvent(e)
+      if (text) this.ring.push({ ts: e.ts, sessionId: e.sessionId, text })
+    }
+    if (this.ring.length > EVENT_RING) this.ring.splice(0, this.ring.length - EVENT_RING)
+    this.changed()
+  }
+
+  private changed() {
+    if (this.changeTimer) return
+    this.changeTimer = setTimeout(() => {
+      this.changeTimer = null
+      for (const cb of this.changeCbs) cb()
+    }, this.throttleMs)
+  }
+}
