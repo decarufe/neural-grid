@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest'
+import type { Key } from 'ink'
+import { keyToCommand } from '../../tui/keys'
+
+const K = (over: Partial<Key> = {}): Key => ({
+  upArrow: false, downArrow: false, leftArrow: false, rightArrow: false, pageDown: false, pageUp: false, home: false, end: false,
+  return: false, escape: false, ctrl: false, shift: false, tab: false, backspace: false, delete: false, meta: false,
+  super: false, hyper: false, capsLock: false, numLock: false, ...over
+} as Key)
+
+describe('touches', () => {
+  it('flèches, vim, Entrée, Échap, Retour arrière', () => {
+    expect(keyToCommand('', K({ upArrow: true }))).toEqual({ type: 'up' })
+    expect(keyToCommand('k', K())).toEqual({ type: 'up' })
+    expect(keyToCommand('j', K())).toEqual({ type: 'down' })
+    expect(keyToCommand('', K({ return: true }))).toEqual({ type: 'open' })
+    expect(keyToCommand('l', K())).toEqual({ type: 'open' })
+    expect(keyToCommand('', K({ escape: true }))).toEqual({ type: 'back' })
+    expect(keyToCommand('', K({ backspace: true }))).toEqual({ type: 'back' })
+    expect(keyToCommand('h', K())).toEqual({ type: 'back' })
+  })
+  it('chiffres, Tab, Maj+Tab et lettres de commande', () => {
+    expect(keyToCommand('3', K())).toEqual({ type: 'jump', index: 3 })
+    expect(keyToCommand('0', K())).toBeNull()
+    expect(keyToCommand('', K({ tab: true }))).toEqual({ type: 'tab', dir: 1 })
+    expect(keyToCommand('', K({ tab: true, shift: true }))).toEqual({ type: 'tab', dir: -1 })
+    expect(keyToCommand('?', K())).toEqual({ type: 'overlay', which: 'help' })
+    expect(keyToCommand('n', K())).toEqual({ type: 'overlay', which: 'notifications' })
+    expect(keyToCommand('a', K())).toEqual({ type: 'ack' })
+    expect(keyToCommand('d', K())).toEqual({ type: 'demo' })
+    expect(keyToCommand('q', K())).toEqual({ type: 'quit' })
+    expect(keyToCommand('x', K())).toBeNull()
+  })
+})

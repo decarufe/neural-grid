@@ -1,0 +1,63 @@
+// Lignes de texte stylées : ce que les fonctions de rendu pures produisent et que LineView affiche.
+import type { SessionStatus } from '../../src/derive'
+
+export interface Seg {
+  text: string
+  color?: string
+  bold?: boolean
+  dim?: boolean
+  inverse?: boolean
+}
+export type Line = Seg[]
+
+export const C = {
+  alert: '#ff2a4a',
+  working: '#39ff88',
+  waiting: '#ffb300',
+  done: '#00f0ff',
+  idle: '#9fb3c8',
+  title: '#00f0ff',
+  label: '#9fb3c8',
+  text: '#e6f7ff'
+} as const
+
+/** Barre de progression : '█' plein, '░' vide ; ratio borné à 0..1. */
+export function bar(ratio: number, width: number): string {
+  const r = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 0
+  const full = Math.round(r * width)
+  return '█'.repeat(full) + '░'.repeat(Math.max(0, width - full))
+}
+
+export const STATUS_STYLE: Record<SessionStatus, { label: string; color: string }> = {
+  permission: { label: '⚠ PERMISSION', color: C.alert },
+  question: { label: '? QUESTION', color: C.alert },
+  working: { label: '● EN COURS', color: C.working },
+  waiting: { label: '… ATTENTE', color: C.waiting },
+  idle: { label: '○ INACTIVE', color: C.idle },
+  done: { label: '✔ TERMINÉE', color: C.done },
+  dormant: { label: '◌ DORMANTE', color: C.idle }
+}
+
+export type ColumnId = 'model' | 'ctx' | 'activity'
+
+/** Colonnes secondaires de la vue globale qui tiennent dans la largeur. */
+export function optionalColumns(width: number): ColumnId[] {
+  if (width >= 100) return ['model', 'ctx', 'activity']
+  if (width >= 80) return ['ctx']
+  return []
+}
+
+/** Texte ajusté à `n` caractères : tronqué avec « … » ou complété par des espaces. */
+export function fit(s: string, n: number, align: 'left' | 'right' = 'left'): string {
+  const chars = [...s]
+  if (chars.length > n) return n <= 1 ? chars.slice(0, n).join('') : chars.slice(0, n - 1).join('') + '…'
+  const pad = ' '.repeat(n - chars.length)
+  return align === 'left' ? s + pad : pad + s
+}
+
+/** Segments « LIBELLÉ valeur » : libellé atténué, valeur en gras. */
+export function kv(label: string, value: string, color: string = C.text): Seg[] {
+  return [{ text: label + ' ', color: C.label }, { text: value, color, bold: true }]
+}
+
+export const pct = (r: number) => `${Math.round(r * 100)}%`
