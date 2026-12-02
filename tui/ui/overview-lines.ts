@@ -50,13 +50,13 @@ function alertLines(vm: OverviewVM): Line[] {
     })
 }
 
-function tableHeader(cols: ColumnId[], barW: number): Line {
+function tableHeader(cols: ColumnId[], barW: number, range: string): Line {
   let s = fit('', W.mark) + fit('#', W.index) + fit('ÉTAT', W.status) + fit('SESSION', W.name)
   if (cols.includes('model')) s += fit('MODÈLE', W.model)
   s += fit('PROGRESSION', barW + 8) + fit('ETA', W.eta) + fit('AIU', W.aiu, 'right')
   if (cols.includes('ctx')) s += fit('CTX', W.ctx, 'right')
   if (cols.includes('activity')) s += '  ACTIVITÉ'
-  return [{ text: s, color: C.label, dim: true }]
+  return [{ text: s, color: C.label, dim: true }, ...(range ? [{ text: range, color: C.title }] : [])]
 }
 
 function rowLine(r: SessionRow, cols: ColumnId[], barW: number, selected: boolean): Line {
@@ -109,18 +109,33 @@ export function footerLine(unacked: number): Line {
   return keys.flatMap(([k, label], i): Seg[] => [{ text: (i ? ' ' : '') + `[${k}]`, color: C.title }, { text: ' ' + label, color: C.label }])
 }
 
-export function overviewLines(vm: OverviewVM, width: number, selectedId: string | null): Line[] {
+/**
+ * Lignes de la vue globale. Avec `height`, les sessions qui ne tiennent pas sont remplacées par une fenêtre centrée sur
+ * la sélection : l'en-tête, les alertes et le pied restent toujours visibles.
+ */
+export function overviewLines(vm: OverviewVM, width: number, selectedId: string | null, height?: number): Line[] {
   const cols = optionalColumns(width)
   const barW = width >= 100 ? 12 : 8
-  const lines: Line[] = [headerLine(vm), creditsLine(vm), ...alertLines(vm)]
-  if (!vm.rows.length) {
-    lines.push([], [{ text: `Aucune session Copilot active dans ${vm.source.home}/session-state (rétention ${vm.source.retentionMin} min). [d] démo`, color: C.label }], [])
-  } else {
-    lines.push(tableHeader(cols, barW))
-    for (const r of vm.rows) lines.push(rowLine(r, cols, barW, r.id === selectedId))
-  }
+  const head: Line[] = [headerLine(vm), creditsLine(vm), ...alertLines(vm)]
   const est = estimateLine(vm)
-  if (est) lines.push(est)
-  lines.push(runsLine(vm), footerLine(vm.unacked))
-  return lines
+  const tail: Line[] = [...(est ? [est] : []), runsLine(vm), footerLine(vm.unacked)]
+  const body: Line[] = []
+  if (!vm.rows.length) {
+    body.push([], [{ text: `Aucune session Copilot active dans ${vm.source.home}/session-state (rétention ${vm.source.retentionMin} min). [d] démo`, color: C.label }], [])
+  } else {
+    let rows = vm.rows
+    let range = ''
+    if (height != null) {
+      const avail = Math.max(1, height - head.length - tail.length - 1)
+      if (rows.length > avail) {
+        const sel = Math.max(0, rows.findIndex((r) => r.id === selectedId))
+        const start = Math.max(0, Math.min(rows.length - avail, sel - Math.floor(avail / 2)))
+        rows = rows.slice(start, start + avail)
+        range = `  ${start + 1}–${start + rows.length} / ${vm.rows.length}`
+      }
+    }
+    body.push(tableHeader(cols, barW, range))
+    for (const r of rows) body.push(rowLine(r, cols, barW, r.id === selectedId))
+  }
+  return [...head, ...body, ...tail]
 }

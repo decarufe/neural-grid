@@ -28,7 +28,13 @@ export class LineTailer {
         this.rest = ''
       }
       if (stat.size === this.offset) return []
-      const fh = await fs.open(this.file, 'r')
+      let fh
+      try {
+        fh = await fs.open(this.file, 'r')
+      } catch {
+        // Supprimé entre stat et open (session éphémère nettoyée, rotation) : rien à lire cette fois.
+        return []
+      }
       try {
         const len = stat.size - this.offset
         const buf = Buffer.alloc(len)

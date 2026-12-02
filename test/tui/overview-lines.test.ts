@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bar, optionalColumns } from '../../tui/ui/lines'
 import { overviewLines } from '../../tui/ui/overview-lines'
-import { flat, overview } from './fixtures'
+import { flat, overview, row } from './fixtures'
 
 describe('lignes de la vue globale', () => {
   it('bar et colonnes optionnelles', () => {
@@ -50,5 +50,25 @@ describe('lignes de la vue globale', () => {
   it('liste vide', () => {
     const text = flat(overviewLines(overview({ rows: [], alerts: [] }), 120, null)).join('\n')
     expect(text).toContain('Aucune session Copilot active dans C:/Users/u/.copilot/session-state (rétention 60 min). [d] démo')
+  })
+})
+
+describe('vue globale plus haute que le terminal', () => {
+  it('fenêtre sur les sessions autour de la sélection ; en-tête, alerte et pied restent visibles', () => {
+    const rows = Array.from({ length: 30 }, (_, i) => row({ id: 's' + (i + 1), index: i + 1, name: 'sess-' + (i + 1) }))
+    rows[0] = { ...rows[0], id: 'api', name: 'api-server', status: 'permission' }
+    const lines = overviewLines(overview({ rows }), 120, 's20', 15)
+    const t = flat(lines)
+    expect(lines.length).toBeLessThanOrEqual(15)
+    expect(t[0]).toContain('NEURAL//GRID')
+    expect(t.join('\n')).toContain('CRÉDITS')
+    expect(t.join('\n')).toContain('depuis 42s')
+    expect(t.find((l) => l.includes('sess-20'))?.startsWith(' ▸')).toBe(true)
+    expect(t[t.length - 1]).toContain('[q] quitter')
+    expect(t.join('\n')).toMatch(/\d+–\d+ \/ 30/)
+  })
+  it('sans hauteur ou quand tout tient : toutes les sessions', () => {
+    const rows = Array.from({ length: 5 }, (_, i) => row({ id: 's' + i, index: i + 1, name: 'sess-' + i }))
+    expect(flat(overviewLines(overview({ rows }), 120, 's0', 40)).filter((l) => l.includes('sess-'))).toHaveLength(5)
   })
 })

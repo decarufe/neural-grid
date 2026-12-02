@@ -19,8 +19,11 @@ export interface FeedLike {
   readonly mode: 'live' | 'demo'
 }
 
-/** Lignes réservées hors du corps défilant : en-tête (3) et pied (1). */
-const CHROME_ROWS = 4
+/**
+ * Lignes réservées hors du corps défilant : en-tête (3), pied (1) et une ligne libre. Un cadre aussi haut que le terminal
+ * fait effacer tout l'écran à Ink à chaque rendu (scintillement).
+ */
+const CHROME_ROWS = 5
 
 function detailFooter(unacked: number): Line {
   const keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['?', 'aide'], ['q', 'quitter']]
@@ -48,6 +51,10 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   rowsRef.current = vm.rows
   // La sélection suit un id : chaque rendu resynchronise l'état avec les lignes courantes.
   const view = navReduce(nav, { type: 'sync' }, vm.rows)
+  // … et garde le résultat : un détail fermé parce que sa session a disparu ne se rouvre pas à son retour.
+  useEffect(() => {
+    if (view !== nav) setNav(view)
+  })
   const dispatch = (a: NavAction) =>
     setNav((prev) => {
       const next = navReduce(navReduce(prev, { type: 'sync' }, rowsRef.current), a, rowsRef.current)
@@ -64,7 +71,8 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   })
 
   const width = stdout?.columns ?? 100
-  const height = Math.max(3, (stdout?.rows ?? 24) - CHROME_ROWS)
+  const termRows = stdout?.rows ?? 24
+  const height = Math.max(3, termRows - CHROME_ROWS)
   const d = view.screen.name === 'detail' ? detailVM(snap, view.screen.id, now) : null
 
   let top: Line[]
@@ -76,7 +84,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     body = view.screen.tab === 'summary' ? summaryLines(d, now) : view.screen.tab === 'tools' ? toolsLines(d, now) : logLines(d)
     footer = detailFooter(vm.unacked)
   } else {
-    const all = overviewLines(vm, width, view.selectedId)
+    const all = overviewLines(vm, width, view.selectedId, termRows - 1)
     top = all.slice(0, 2)
     body = all.slice(2, -1)
     footer = all[all.length - 1] ?? footerLine(vm.unacked)

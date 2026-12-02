@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { mkdtempSync, writeFileSync, appendFileSync } from 'node:fs'
+import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, writeFileSync, appendFileSync, promises } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { classifyRun, classifyTool, patchFiles } from '../electron/classify'
@@ -373,5 +373,17 @@ describe('Machine : rejeu dans le désordre et changement de source', () => {
     expect(m.running('build', 10)).toBe(0)
     m.reset()
     expect(m.latest).toBeNull()
+  })
+})
+
+describe('LineTailer : fichier qui disparaît', () => {
+  it('le fichier supprimé entre stat et open ne fait pas échouer la lecture', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'ng-tail-')), 'events.jsonl')
+    writeFileSync(file, '{"a":1}\n')
+    const t = new LineTailer(file)
+    const spy = vi.spyOn(promises, 'open').mockRejectedValueOnce(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+    await expect(t.read()).resolves.toEqual([])
+    spy.mockRestore()
+    await expect(t.read()).resolves.toEqual(['{"a":1}'])
   })
 })

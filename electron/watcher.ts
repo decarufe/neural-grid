@@ -1,5 +1,5 @@
 import { promises as fs } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { AppConfig, AvailableSession, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { LineTailer } from './tail'
@@ -21,6 +21,14 @@ export const RETENTION_MS = 60 * 60_000
 export const RETENTION_MIN_MS = 60_000
 export const RETENTION_MAX_MS = 7 * 24 * 60 * 60_000
 const POLL_MS = 300
+
+/** Préfixe du dossier de travail temporaire des demandes d'estimation au modèle (voir createCopilotRunner). */
+export const ESTIMATE_CWD_PREFIX = 'neuralgrid-est-'
+
+/** Vrai pour le dossier de travail d'une session éphémère d'estimation, quel que soit le processus qui l'a créée. */
+export function isEstimateCwd(cwd: string): boolean {
+  return basename(cwd).startsWith(ESTIMATE_CWD_PREFIX)
+}
 
 export interface SessionCandidate {
   id: string
@@ -152,6 +160,8 @@ export class SessionManager {
   private hidden = new Set<string>()
   /** sessions présentes sur le disque et non masquées (lors du dernier balayage), même hors de la fenêtre de rétention */
   private discoverable = 0
+  /** verdict « session d'estimation » par session, une fois son dossier de travail connu */
+  private estimateIds = new Map<string, boolean>()
 
   /** `vscodeDirs` : dossiers `User` de VS Code dont on lit aussi les sessions Copilot Chat (voir vscodeUserDirs). */
   constructor(
@@ -246,6 +256,8 @@ export class SessionManager {
         const file = join(dir, 'events.jsonl')
         try {
           const st = await fs.stat(file)
+          // Sessions d'estimation créées par une autre instance (app Electron + TUI) : leur ensemble `ignored` nous est inconnu.
+          if (await this.isEstimateSession(id, dir)) return null
           return { id, mtime: st.mtimeMs, size: st.size, dir, file, vsc: false }
         } catch {
           return null
@@ -257,6 +269,17 @@ export class SessionManager {
       ...cli.filter((c): c is Found => c !== null),
       ...vsc.map((v) => ({ id: v.id, mtime: v.mtime, size: v.size, dir: v.wsDir ?? '', file: v.file, wsDir: v.wsDir, vsc: true }))
     ]
+  }
+
+  /** Le dossier de travail est lu une fois connu ; tant qu'il est vide (workspace.yaml pas encore écrit), on réessaie. */
+  private async isEstimateSession(id: string, dir: string): Promise<boolean> {
+    const known = this.estimateIds.get(id)
+    if (known !== undefined) return known
+    const cwd = await readCwd(dir)
+    if (!cwd) return false
+    const v = isEstimateCwd(cwd)
+    this.estimateIds.set(id, v)
+    return v
   }
 
   start() {

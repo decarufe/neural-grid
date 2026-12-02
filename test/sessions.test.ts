@@ -187,6 +187,17 @@ describe('SessionManager : liste disponible et actualisation', () => {
     await m.refresh()
     expect(m.hasSessions()).toBe(false)
   })
+
+  it('les sessions éphémères de l’estimation par le modèle (autre processus) ne sont pas des sessions de l’utilisateur', async () => {
+    const f = fakeHome()
+    f.make('s-reelle', 60_000)
+    f.make('s-estim', 30_000, '', join(tmpdir(), 'neuralgrid-est-Ab12cd'))
+    const { m, last } = manager(f.home)
+    m.setConfig(cfg({ maxSessions: 1 }))
+    await m.refresh()
+    expect(last().map((s) => s.id)).toEqual(['s-reelle'])
+    expect((await m.listAvailable()).map((s) => s.id)).toEqual(['s-reelle'])
+  })
 })
 
 describe('notification de nouvelle session', () => {

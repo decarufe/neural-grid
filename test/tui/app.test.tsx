@@ -119,3 +119,49 @@ describe('App : détail et surcouches', () => {
     expect(lastFrame()).toContain('AIDE')
   })
 })
+
+describe('App : sessions qui vont et viennent, hauteur', () => {
+  afterEach(() => cleanup())
+
+  it('une session disparue ferme son détail ; son retour ne le rouvre pas', async () => {
+    const store = new Store()
+    const now = Date.now()
+    const both = [info('alpha-svc', now), info('beta-app', now - 60_000)]
+    store.setInfos(both)
+    const cbs = new Set<() => void>()
+    const snap: FeedSnapshot = { mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60 }, events: () => [] }
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {} }
+    const changed = () => cbs.forEach((cb) => cb())
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    await tick()
+    stdin.write('2')
+    await tick()
+    expect(lastFrame()).toContain('RÉSUMÉ')
+    store.setInfos([both[0]])
+    changed()
+    await tick()
+    expect(lastFrame()).not.toContain('RÉSUMÉ')
+    store.setInfos(both)
+    changed()
+    await tick()
+    expect(lastFrame()).not.toContain('RÉSUMÉ')
+  })
+
+  it('le cadre laisse une ligne libre sous la hauteur du terminal', async () => {
+    const feed = fakeFeed()
+    const snap = feed.snapshot()
+    const lines = Array.from({ length: 80 }, (_, i) => ({ ts: Date.now() - 100_000 + i * 1000, sessionId: 'alpha-svc', text: { icon: '·', tone: 'system' as const, text: 'e' + i, error: false } }))
+    snap.events = (id, limit) => (limit != null ? lines.slice(-limit) : lines).filter((l) => !id || l.sessionId === id)
+    const { lastFrame, stdin, stdout } = render(<App feed={feed} onQuit={() => {}} />)
+    await tick()
+    stdin.write('1')
+    await tick()
+    stdin.write('	')
+    await tick()
+    stdin.write('	')
+    await tick()
+    expect(lastFrame()).toContain('e79')
+    const rows = (stdout as { rows?: number }).rows ?? 24
+    expect(lastFrame()!.split('\n').length).toBeLessThan(rows)
+  })
+})
