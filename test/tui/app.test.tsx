@@ -63,3 +63,59 @@ describe('App', () => {
     expect(onQuit).toHaveBeenCalled()
   })
 })
+
+describe('App : détail et surcouches', () => {
+  afterEach(() => cleanup())
+
+  function feedWithEvents(): FeedLike {
+    const f = fakeFeed()
+    const snap = f.snapshot()
+    const base = Date.now() - 200_000
+    const lines = Array.from({ length: 80 }, (_, i) => ({ ts: base + i * 1000, sessionId: 'alpha-svc', text: { icon: '❯', tone: 'command' as const, text: `COMMAND étape-${i}`, error: false } }))
+    snap.events = (id, limit) => {
+      const l = id ? lines.filter((x) => x.sessionId === id) : lines
+      return limit != null ? l.slice(-limit) : l
+    }
+    snap.notices = [{ id: 1, ts: Date.now(), text: 'Nouvelle session · alpha-svc', severity: 'info', popup: false, acked: true }]
+    return f
+  }
+
+  it('Tab passe à OUTILS, ↓ fait défiler le journal', async () => {
+    const { lastFrame, stdin } = render(<App feed={feedWithEvents()} onQuit={() => {}} />)
+    await tick()
+    stdin.write('1')
+    await tick()
+    expect(lastFrame()).toContain('Aucun plan.md détecté')
+    stdin.write('\t')
+    await tick()
+    expect(lastFrame()).toContain('APPELS')
+    stdin.write('\t')
+    await tick()
+    expect(lastFrame()).toContain('COMMAND étape-79')
+    stdin.write('\u001B[B')
+    await tick()
+    expect(lastFrame()).not.toContain('COMMAND étape-79')
+    expect(lastFrame()).toContain('COMMAND étape-78')
+  })
+
+  it('n ouvre les notifications, Échap les ferme', async () => {
+    const { lastFrame, stdin } = render(<App feed={feedWithEvents()} onQuit={() => {}} />)
+    await tick()
+    stdin.write('n')
+    await tick()
+    expect(lastFrame()).toContain('NOTIFICATIONS')
+    expect(lastFrame()).toContain('Nouvelle session · alpha-svc')
+    stdin.write('\u001B')
+    await tick()
+    expect(lastFrame()).not.toContain('NOTIFICATIONS')
+    expect(lastFrame()).toContain('alpha-svc')
+  })
+
+  it('? ouvre l’aide', async () => {
+    const { lastFrame, stdin } = render(<App feed={feedWithEvents()} onQuit={() => {}} />)
+    await tick()
+    stdin.write('?')
+    await tick()
+    expect(lastFrame()).toContain('AIDE')
+  })
+})

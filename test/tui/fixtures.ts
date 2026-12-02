@@ -1,5 +1,5 @@
 // Données de test partagées par les tests de rendu de la TUI.
-import type { SessionRow, OverviewVM } from '../../tui/view-model'
+import type { DetailVM, SessionRow, OverviewVM } from '../../tui/view-model'
 
 export const NOW = new Date(2026, 11, 2, 14, 32, 5).getTime()
 
@@ -36,3 +36,26 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
 }
 
 export const flat = (lines: { text: string }[][]) => lines.map((l) => l.map((s) => s.text).join(''))
+
+export function detail(over: Partial<DetailVM> = {}): DetailVM {
+  return {
+    row: row({ id: 'web', index: 2, name: 'web-ui', effort: 'high' }),
+    cwd: 'D:/git/web-ui', version: '1.0.3', startedAt: NOW - 3_720_000, elapsedMs: 3_720_000,
+    progress: { ratio: 0.58, done: 7, total: 12, rough: false, phase: 'Implémentation', etaMs: 750_000, endTs: NOW + 750_000, state: 'working' },
+    estimate: null,
+    running: [
+      { id: 'a1', kind: 'subagent', category: 'subagent', label: 'explore', since: NOW - 90_000 },
+      { id: 'c1', kind: 'command', category: 'command', label: 'pnpm test', since: NOW - 5_000 }
+    ],
+    todos: [{ id: '1', title: 'Écrire les tests', status: 'in_progress' }, { id: '2', title: 'Documenter', status: 'pending' }],
+    plan: [{ text: 'Analyser', state: 'done' }, { text: 'Coder', state: 'cur' }, { text: 'Livrer', state: 'todo' }],
+    tokens: { input: 120_000, output: 8_000, cacheRead: 90_000, reasoning: 2_000, cachePct: 75 },
+    context: { used: 62_000, max: 200_000 },
+    ops: { calls: 40, commands: 10, files: 4, linesAdded: 120, linesRemoved: 30, turns: 6, agents: 1, userMessages: 3 },
+    tools: [{ key: 'command:bash', category: 'command', group: 'bash', count: 10, fails: 2, done: 10, totalMs: 50_000, last: NOW - 3_000, running: 1, subs: new Map([['pnpm test', 6], ['git status', 3], ['ls', 1], ['pwd', 1]]) }],
+    models: [{ model: 'gpt-5', nano: 2.1e9, calls: 12, share: 1 }],
+    files: [{ path: 'src/app.ts', edits: 5 }],
+    events: [],
+    ...over
+  }
+}

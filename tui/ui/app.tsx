@@ -5,9 +5,11 @@ import type { FeedSnapshot } from '../feed'
 import { initialNav, navReduce, type NavAction, type NavState } from '../nav'
 import { keyToCommand } from '../keys'
 import { detailVM, overviewVM, type SessionRow } from '../view-model'
-import { overviewLines } from './overview-lines'
+import { footerLine, overviewLines } from './overview-lines'
+import { detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
+import { helpLines, notificationLines } from './overlay-lines'
 import { LineView } from './line-view'
-import { C, type Line } from './lines'
+import { C, type Line, type Seg } from './lines'
 
 export interface FeedLike {
   snapshot(): FeedSnapshot
@@ -17,7 +19,13 @@ export interface FeedLike {
   readonly mode: 'live' | 'demo'
 }
 
-const TAB_LABEL = { summary: 'RÉSUMÉ', tools: 'OUTILS', log: 'JOURNAL' } as const
+/** Lignes réservées hors du corps défilant : en-tête (3) et pied (1). */
+const CHROME_ROWS = 4
+
+function detailFooter(unacked: number): Line {
+  const keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['?', 'aide'], ['q', 'quitter']]
+  return keys.flatMap(([k, label], i): Seg[] => [{ text: (i ? ' ' : '') + `[${k}]`, color: C.title }, { text: ' ' + label, color: C.label }])
+}
 
 export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () => void }): JSX.Element {
   const { feed, onQuit } = props
@@ -26,6 +34,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   const [, refresh] = useReducer((n: number) => n + 1, 0)
   const [nav, setNav] = useState<NavState>(initialNav)
   const rowsRef = useRef<SessionRow[]>([])
+  const maxScrollRef = useRef(0)
 
   useEffect(() => feed.onChange(refresh), [feed])
   useEffect(() => {
@@ -39,7 +48,11 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   rowsRef.current = vm.rows
   // La sélection suit un id : chaque rendu resynchronise l'état avec les lignes courantes.
   const view = navReduce(nav, { type: 'sync' }, vm.rows)
-  const dispatch = (a: NavAction) => setNav((prev) => navReduce(navReduce(prev, { type: 'sync' }, rowsRef.current), a, rowsRef.current))
+  const dispatch = (a: NavAction) =>
+    setNav((prev) => {
+      const next = navReduce(navReduce(prev, { type: 'sync' }, rowsRef.current), a, rowsRef.current)
+      return next.scroll > maxScrollRef.current ? { ...next, scroll: maxScrollRef.current } : next
+    })
 
   useInput((input, key) => {
     const cmd = keyToCommand(input, key)
@@ -51,15 +64,35 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   })
 
   const width = stdout?.columns ?? 100
-  let lines: Line[]
-  if (view.screen.name === 'detail') {
-    const d = detailVM(snap, view.screen.id, now)
-    lines = d
-      ? [
-          [{ text: `‹ ${d.row.index} `, color: C.label }, { text: d.row.name, color: d.row.color, bold: true }],
-          [{ text: (['summary', 'tools', 'log'] as const).map((t) => TAB_LABEL[t]).join(' · '), color: C.title }]
-        ]
-      : []
-  } else lines = overviewLines(vm, width, view.selectedId)
-  return <LineView lines={lines} />
+  const height = Math.max(3, (stdout?.rows ?? 24) - CHROME_ROWS)
+  const d = view.screen.name === 'detail' ? detailVM(snap, view.screen.id, now) : null
+
+  let top: Line[]
+  let body: Line[]
+  let footer: Line
+  let scrolls = true
+  if (d && view.screen.name === 'detail') {
+    top = detailHeader(d, view.screen.tab, now)
+    body = view.screen.tab === 'summary' ? summaryLines(d, now) : view.screen.tab === 'tools' ? toolsLines(d, now) : logLines(d)
+    footer = detailFooter(vm.unacked)
+  } else {
+    const all = overviewLines(vm, width, view.selectedId)
+    top = all.slice(0, 2)
+    body = all.slice(2, -1)
+    footer = all[all.length - 1] ?? footerLine(vm.unacked)
+    scrolls = false
+  }
+  if (view.overlay !== 'none') {
+    body = view.overlay === 'help' ? helpLines() : notificationLines(snap.notices, now)
+    scrolls = true
+  }
+
+  let shown = body
+  if (scrolls) {
+    const max = Math.max(0, body.length - height)
+    maxScrollRef.current = max
+    const scroll = Math.min(view.scroll, max)
+    shown = body.slice(scroll, scroll + height)
+  } else maxScrollRef.current = 0
+  return <LineView lines={[...top, ...shown, footer]} />
 }
