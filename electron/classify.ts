@@ -6,6 +6,16 @@ export interface Classified {
   label: string
   files?: string[]
   run?: RunKind
+  /** Skill dont le `SKILL.md` est lu directement */
+  skill?: string
+}
+
+const SKILL_FILE = /[\\/]([^\\/]+)[\\/]SKILL\.md$/i
+
+/** Nom du skill (dossier parent) si le chemin désigne un `SKILL.md`. */
+function skillOf(p: string | undefined): { skill: string } | {} {
+  const m = p ? SKILL_FILE.exec(p) : null
+  return m ? { skill: m[1] } : {}
 }
 
 // ---------- compilation / tests ----------
@@ -177,13 +187,19 @@ export function classifyTool(toolName: string, args: unknown, mcpServers: string
       category: isRead ? 'read' : 'edit',
       group: isRead ? 'view' : 'edit',
       label: p ? shortPath(p) : name,
-      files: !isRead && p ? [p] : undefined
+      files: !isRead && p ? [p] : undefined,
+      ...(isRead ? skillOf(p) : {})
     }
   }
 
   if (READ.test(name)) {
     const p = str(a.path) ?? str(a.pattern) ?? str(a.query) ?? ''
-    return { category: 'read', group: name.toLowerCase(), label: truncate(p ? `${name} ${shortPath(p)}` : name, 60) }
+    return {
+      category: 'read',
+      group: name.toLowerCase(),
+      label: truncate(p ? `${name} ${shortPath(p)}` : name, 60),
+      ...skillOf(str(a.path))
+    }
   }
 
   if (WEB.test(name)) {

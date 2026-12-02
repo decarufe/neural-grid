@@ -1,5 +1,5 @@
 import type { NeuralEvent, RunKind } from '../shared/types'
-import { classifyTool } from './classify'
+import { classifyTool, truncate } from './classify'
 
 type Raw = { type?: string; data?: any; timestamp?: string; agentId?: string }
 
@@ -16,7 +16,7 @@ export interface NormalizeContext {
   sessionId: string
   mcpServers: string[]
   /** toolCallId → infos du start, pour enrichir l'événement de fin */
-  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[]; run?: RunKind; model?: string }>
+  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[]; run?: RunKind; model?: string; skill?: string }>
 }
 
 export function createContext(sessionId: string, mcpServers: string[]): NormalizeContext {
@@ -108,6 +108,22 @@ export function normalize(raw: Raw, ctx: NormalizeContext): NeuralEvent | null {
       if (!info) return null
       ctx.pending.delete(callId)
       return { kind: 'tool', sessionId, ts, phase: 'end', callId, agentId, success: d.success !== false, ...info }
+    }
+    case 'skill.invoked':
+    case 'skill.invoked_ref': {
+      // Seuls le nom, le déclencheur et la source sont lus : jamais `content`, `description` ni `path`.
+      const name = typeof d.name === 'string' ? truncate(d.name, 60) : ''
+      if (!name) return null
+      const source = typeof d.source === 'string' && d.source ? truncate(d.source, 24) : undefined
+      return {
+        kind: 'skill',
+        sessionId,
+        ts,
+        name,
+        trigger: d.trigger === 'user-invoked' ? 'user' : 'agent',
+        ...(source ? { source } : {}),
+        ...(agentId ? { agentId } : {})
+      }
     }
     case 'subagent.started':
       return {

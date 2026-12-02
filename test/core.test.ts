@@ -53,6 +53,48 @@ describe('classifyTool', () => {
   })
 })
 
+describe('lectures de SKILL.md', () => {
+  it('view sur un SKILL.md → skill = dossier parent', () => {
+    expect(classifyTool('view', { path: 'C:\\x\\.agents\\skills\\tdd\\SKILL.md' })).toMatchObject({ category: 'read', skill: 'tdd' })
+    expect(classifyTool('str_replace_based_edit_tool', { command: 'view', path: '/home/u/skills/brainstorming/skill.md' })).toMatchObject({
+      category: 'read',
+      skill: 'brainstorming'
+    })
+  })
+  it('un view ordinaire n’a pas de skill', () => {
+    expect(classifyTool('view', { path: 'C:\\x\\src\\index.ts' }).skill).toBeUndefined()
+    expect(classifyTool('str_replace_based_edit_tool', { command: 'create', path: '/s/tdd/SKILL.md' }).skill).toBeUndefined()
+  })
+})
+
+describe('normalize : skills', () => {
+  it('skill.invoked user-invoked → explicite, sans contenu ni description', () => {
+    const e = normalize(
+      {
+        type: 'skill.invoked',
+        timestamp: '2026-11-17T02:55:45Z',
+        data: { name: 'brainstorming', trigger: 'user-invoked', source: 'plugin', content: 'CONTENU-SECRET', description: 'DESC-SECRET', path: '/p/SKILL.md' }
+      },
+      createContext('s1', [])
+    )
+    expect(e).toEqual({ kind: 'skill', sessionId: 's1', ts: Date.parse('2026-11-17T02:55:45Z'), name: 'brainstorming', trigger: 'user', source: 'plugin' })
+    expect(JSON.stringify(e)).not.toContain('SECRET')
+  })
+  it('skill.invoked_ref agent-invoked d’un sous-agent → implicite avec agentId', () => {
+    const e = normalize(
+      { type: 'skill.invoked_ref', agentId: 'a7', data: { name: 'x'.repeat(80), trigger: 'agent-invoked', source: 'personal-agents-très-long-nom' } },
+      createContext('s1', [])
+    )
+    expect(e).toMatchObject({ kind: 'skill', trigger: 'agent', agentId: 'a7' })
+    if (e?.kind !== 'skill') throw new Error('kind')
+    expect(e.name.length).toBeLessThanOrEqual(60)
+    expect(e.source!.length).toBeLessThanOrEqual(24)
+  })
+  it('skill.invoked sans nom est ignoré', () => {
+    expect(normalize({ type: 'skill.invoked', data: { trigger: 'user-invoked' } }, createContext('s', []))).toBeNull()
+  })
+})
+
 describe('normalize', () => {
   it('usage_record → crédits et contexte', () => {
     const ctx = createContext('s1', MCP)

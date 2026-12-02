@@ -69,6 +69,8 @@ export type NeuralEvent =
       /** Modèle qui a émis l'appel */
       model?: string
       success?: boolean
+      /** Nom du skill dont l'agent lit directement le `SKILL.md` (lecture, pas invocation) */
+      skill?: string
     })
   | (Base & { kind: 'mode'; mode: SessionMode })
   /** La session attend une décision de l'utilisateur (permission à accorder) ; les questions passent par l'outil ask_user. */
@@ -78,6 +80,8 @@ export type NeuralEvent =
   /** Instantané complet de la liste de todos de l'agent : le dernier remplace le précédent. */
   | (Base & { kind: 'todos'; items: TodoItem[] })
   | (Base & { kind: 'subagent'; phase: 'start' | 'end'; agentId: string; name: string; model?: string })
+  /** Skill chargé par Copilot : `user` = invoqué explicitement (`/nom`), `agent` = choisi par l'agent (implicite). */
+  | (Base & { kind: 'skill'; name: string; trigger: 'user' | 'agent'; source?: string; agentId?: string })
 
 /** Échantillon de charge de l'ordinateur local (1 Hz), calculé dans le processus principal. */
 export interface SysMetrics {

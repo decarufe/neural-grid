@@ -150,6 +150,8 @@ export class DemoEngine {
       { kind: 'session', sessionId: s, ts: this.t, cwd: p.cwd, project: p.project, version: 'demo' },
       { kind: 'model', sessionId: s, ts: this.t, model: sim.model, effort: pick(['medium', 'high']) },
       { kind: 'user', sessionId: s, ts: this.t },
+      // L'utilisateur démarre souvent par un skill explicite (`/nom`)
+      ...(Math.random() < 0.7 ? [this.skill(sim, p.skills[0], 'user')] : []),
       this.todos(sim)
     ])
     this.publishSessions()
@@ -233,11 +235,15 @@ export class DemoEngine {
     }
   }
 
-  private tool(sim: Sim, out: NeuralEvent[], category: Category, group: string, label: string, tool: string, files?: string[], agentId?: string, durMs?: number) {
+  private skill(sim: Sim, name: string, trigger: 'user' | 'agent', agentId?: string): NeuralEvent {
+    return { kind: 'skill', sessionId: sim.info.id, ts: this.t, name, trigger, source: 'plugin', ...(agentId ? { agentId } : {}) }
+  }
+
+  private tool(sim: Sim, out: NeuralEvent[], category: Category, group: string, label: string, tool: string, files?: string[], agentId?: string, durMs?: number, skill?: string) {
     const callId = `${sim.info.id}-c${sim.callSeq++}`
     const model = agentId ? sim.p.models[sim.p.models.length - 1] : sim.model
     const run = category === 'command' ? classifyRun(label) : undefined
-    const e: NeuralEvent = { kind: 'tool', sessionId: sim.info.id, ts: this.t, phase: 'start', callId, tool, category, group, label, files, run, agentId, model }
+    const e: NeuralEvent = { kind: 'tool', sessionId: sim.info.id, ts: this.t, phase: 'start', callId, tool, category, group, label, files, run, agentId, model, ...(skill ? { skill } : {}) }
     out.push(e)
     const [lo, hi] = run ? RUN_DURATION[run] : category === 'command' ? [1500, 6000] : category === 'subagent' ? [6000, 12000] : [250, 1800]
     const dur = durMs ?? rnd(lo, hi)
@@ -272,14 +278,21 @@ export class DemoEngine {
     const r = Math.random()
     const agentId = sim.agent?.id
     if (phase < 0.3) {
-      if (r < 0.45) {
+      if (r < 0.08) {
+        // Lecture directe d'un SKILL.md (sans invocation)
+        const name = pick(p.skills)
+        this.tool(sim, out, 'read', 'view', `view skills/${name}/SKILL.md`, 'view', undefined, agentId, undefined, name)
+      } else if (r < 0.45) {
         const f = pick(p.files)
         this.tool(sim, out, 'read', 'view', `view ${f}`, 'view', undefined, agentId)
       } else if (r < 0.65) this.tool(sim, out, 'read', 'grep', `grep ${pick(['TODO', 'export', 'auth', 'stream'])}`, 'grep', undefined, agentId)
       else if (r < 0.85) {
         const [srv, tools] = pick(p.mcp)
         this.tool(sim, out, 'mcp', srv, pick(tools), `${srv}-${pick(tools)}`, undefined, agentId)
-      } else this.tool(sim, out, 'skill', p.skills[0], p.skills[0], 'skill')
+      } else {
+        this.tool(sim, out, 'skill', p.skills[0], p.skills[0], 'skill')
+        out.push(this.skill(sim, p.skills[0], 'agent', agentId))
+      }
     } else if (phase < 0.8) {
       if (r < 0.5) {
         const f = pick(p.files)
@@ -300,7 +313,10 @@ export class DemoEngine {
       } else this.tool(sim, out, 'read', 'view', `view ${pick(p.files)}`, 'view', undefined, agentId)
     } else {
       if (r < 0.55) this.tool(sim, out, 'command', 'powershell', pick(p.commands.filter((c) => /test|build|tsc|pytest|ruff|lint/.test(c))) ?? p.commands[0], 'powershell')
-      else if (r < 0.75) this.tool(sim, out, 'skill', p.skills[1], p.skills[1], 'skill')
+      else if (r < 0.75) {
+        this.tool(sim, out, 'skill', p.skills[1], p.skills[1], 'skill')
+        out.push(this.skill(sim, p.skills[1], 'agent'))
+      }
       else {
         const f = pick(p.files)
         sim.filesTouched.add(f)
@@ -338,6 +354,7 @@ export class DemoEngine {
         sim.finishedAt = this.t
         out.push({ kind: 'done', sessionId: s, ts: this.t, success: true })
         out.push({ kind: 'user', sessionId: s, ts: this.t })
+        if (Math.random() < 0.4) out.push(this.skill(sim, pick(p.skills), 'user'))
       }
     }
     sim.nextAt = this.t + rnd(900, 2600)
