@@ -70,6 +70,16 @@ export interface TokenBucket {
   reasoning: number;
 }
 
+/** Usage d'un skill dans une session : explicite (`/nom`), implicite (choisi par l'agent), lecture directe du SKILL.md. */
+export interface SkillStat {
+  name: string;
+  user: number;
+  agent: number;
+  read: number;
+  last: number;
+  source?: string;
+}
+
 export class SessionState {
   project = "";
   cwd = "";
@@ -94,6 +104,7 @@ export class SessionState {
   filesModified = 0;
   files = new Map<string, number>();
   tools = new Map<string, ToolStat>();
+  skills = new Map<string, SkillStat>();
   models = new Map<string, { nano: number; calls: number; tokens: number }>();
   /** Courbe cumulée des crédits (t, nano) */
   credit: { t: number; v: number }[] = [];
@@ -132,6 +143,13 @@ export class SessionState {
   }
   get name() {
     return this.project || this.id.slice(0, 8);
+  }
+
+  private skill(name: string, ts: number): SkillStat {
+    const st = this.skills.get(name) ?? { name, user: 0, agent: 0, read: 0, last: 0 };
+    st.last = Math.max(st.last, ts);
+    this.skills.set(name, st);
+    return st;
   }
 
   private bucket(ts: number): TokenBucket {
@@ -213,6 +231,7 @@ export class SessionState {
       case "tool": {
         if (e.phase === "start") {
           this.calls++;
+          if (e.skill) this.skill(e.skill, e.ts).read++;
           if (e.category === "command") this.commands++;
           if (e.category === "edit") {
             this.edits++;
@@ -258,6 +277,13 @@ export class SessionState {
         }
         st.last = e.ts;
         this.tools.set(key, st);
+        break;
+      }
+      case "skill": {
+        const st = this.skill(e.name, e.ts);
+        if (e.trigger === "user") st.user++;
+        else st.agent++;
+        if (e.source && !st.source) st.source = e.source;
         break;
       }
       case "todos":

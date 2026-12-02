@@ -3,7 +3,7 @@ import type { SettingsStore } from '../settings'
 import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
 import { hmDay, hms } from '../../shared/format'
-import { aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost } from '../derive'
+import { aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, tokenFlux } from '../derive'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const ICON: Record<string, string> = { command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·' }
@@ -213,19 +213,7 @@ export class Hud {
   private renderTokens(sessions: SessionState[], now: number) {
     const t1 = Math.floor(now / BUCKET_MS) * BUCKET_MS
     const t0 = t1 - WINDOW_MS
-    const map = new Map<number, number[]>()
-    for (let t = t0; t <= t1; t += BUCKET_MS) map.set(t, [0, 0, 0, 0])
-    for (const s of sessions)
-      for (const b of s.buckets) {
-        const v = map.get(b.t)
-        if (!v) continue
-        const k = 60_000 / BUCKET_MS
-        v[0] += b.cache * k
-        v[1] += b.input * k
-        v[2] += b.output * k
-        v[3] += b.reasoning * k
-      }
-    const data = [...map.entries()].map(([t, values]) => ({ t, values }))
+    const data = tokenFlux(sessions, now)
     drawStacked($('c-tokens') as HTMLCanvasElement, data, ['#1d5f7a', '#3cc8ff', '#ff2bd6', '#ffb300'], t0, t1)
     const tin = sessions.reduce((a, s) => a + s.tokens.input, 0)
     const tout = sessions.reduce((a, s) => a + s.tokens.output, 0)

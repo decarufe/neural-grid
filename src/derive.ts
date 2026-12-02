@@ -1,7 +1,7 @@
 // Dérivations pures sur l'état des sessions : état affiché, coûts, agrégats. Partagées par le dashboard et la TUI.
 import type { Category, EstimateInfo, ProgressInfo } from '../shared/types'
 import type { WaitReason } from './alerts'
-import type { SessionState } from './state'
+import { BUCKET_MS, WINDOW_MS, type SessionState, type SkillStat } from './state'
 
 export type SessionStatus = 'permission' | 'question' | 'working' | 'waiting' | 'idle' | 'done' | 'dormant'
 
@@ -134,4 +134,75 @@ export function globalEstimate(sessions: SessionState[], estimates: Map<string, 
     acc += e.ratio * span
   }
   return { startTs, endTs: ends.length ? Math.max(...ends) : null, unknownEnd, ratio: weight ? acc / weight : 0, rows }
+}
+
+/** Un point du flux de tokens : seau de 10 s, valeurs en tokens/min [cache, input, output, reasoning]. */
+export interface FluxPoint {
+  t: number
+  values: [number, number, number, number]
+}
+
+/** Flux de tokens sur les 10 dernières minutes (61 seaux de 10 s), additionné sur les sessions. */
+export function tokenFlux(sessions: SessionState[], now: number): FluxPoint[] {
+  const t1 = Math.floor(now / BUCKET_MS) * BUCKET_MS
+  const t0 = t1 - WINDOW_MS
+  const map = new Map<number, [number, number, number, number]>()
+  for (let t = t0; t <= t1; t += BUCKET_MS) map.set(t, [0, 0, 0, 0])
+  for (const s of sessions)
+    for (const b of s.buckets) {
+      const v = map.get(b.t)
+      if (!v) continue
+      const k = 60_000 / BUCKET_MS
+      v[0] += b.cache * k
+      v[1] += b.input * k
+      v[2] += b.output * k
+      v[3] += b.reasoning * k
+    }
+  return [...map.entries()].map(([t, values]) => ({ t, values }))
+}
+
+/** Débit total de tokens (tokens/min) par seau de 10 s sur les 10 dernières minutes. */
+export function tokenRate(sessions: SessionState[], now: number): number[] {
+  return tokenFlux(sessions, now).map((p) => p.values[0] + p.values[1] + p.values[2] + p.values[3])
+}
+
+export interface TokenTotals {
+  input: number
+  output: number
+  cacheRead: number
+  reasoning: number
+  /** part des tokens d'entrée lus depuis le cache, en % arrondi */
+  cachePct: number
+}
+
+export function tokenTotals(sessions: SessionState[]): TokenTotals {
+  const sum = (f: (s: SessionState) => number) => sessions.reduce((a, s) => a + f(s), 0)
+  const input = sum((s) => s.tokens.input)
+  const cacheRead = sum((s) => s.tokens.cacheRead)
+  return {
+    input,
+    output: sum((s) => s.tokens.output),
+    cacheRead,
+    reasoning: sum((s) => s.tokens.reasoning),
+    cachePct: input ? Math.round((cacheRead / input) * 100) : 0
+  }
+}
+
+export type SkillAgg = SkillStat
+
+/** Skills additionnés par nom sur les sessions, triés par usage total décroissant puis par dernier usage. */
+export function aggregateSkills(sessions: SessionState[]): SkillAgg[] {
+  const agg = new Map<string, SkillAgg>()
+  for (const s of sessions)
+    for (const k of s.skills.values()) {
+      const a = agg.get(k.name) ?? { name: k.name, user: 0, agent: 0, read: 0, last: 0 }
+      a.user += k.user
+      a.agent += k.agent
+      a.read += k.read
+      a.last = Math.max(a.last, k.last)
+      if (k.source && !a.source) a.source = k.source
+      agg.set(k.name, a)
+    }
+  const total = (x: SkillAgg) => x.user + x.agent + x.read
+  return [...agg.values()].sort((a, b) => total(b) - total(a) || b.last - a.last)
 }

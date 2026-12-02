@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { Store } from '../src/state'
-import { aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus } from '../src/derive'
+import { aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, tokenFlux, tokenRate, tokenTotals } from '../src/derive'
 
 const NOW = 1_000_000_000
 const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW, active: true, dormant: false, demo: false, ...over })
@@ -115,5 +115,64 @@ describe('creditTotals', () => {
     expect(creditTotals(st.list(), NOW).ratePerMin).toBeCloseTo(1)
     st.get('a').progress = progress('a', { etaMs: 60_000 })
     expect(creditTotals(st.list(), NOW).projected).toBeCloseTo(3.5)
+  })
+})
+
+type UsageEvent = Extract<NeuralEvent, { kind: 'usage' }>
+const usage = (id: string, ts: number, over: Partial<UsageEvent> = {}): UsageEvent => ({
+  sessionId: id, ts, kind: 'usage', model: 'm', input: 1000, output: 100, cacheRead: 600, cacheWrite: 0, reasoning: 50,
+  nanoAiu: 0, premium: 0, durationMs: 0, maxPrompt: 0, ...over
+})
+const skill = (id: string, name: string, trigger: 'user' | 'agent', ts = NOW): NeuralEvent => ({ sessionId: id, ts, kind: 'skill', name, trigger })
+
+describe('flux de tokens', () => {
+  it('tokenFlux additionne les seaux des sessions, en tokens/min, et ignore ce qui sort de la fenêtre', () => {
+    const st = store(info('a'), info('b'))
+    st.get('a').apply(usage('a', NOW - 20 * 60_000)) // hors fenêtre (10 min)
+    st.get('a').apply(usage('a', NOW - 5_000))
+    st.get('b').apply(usage('b', NOW - 5_000, { input: 2000, cacheRead: 1000, output: 10, reasoning: 0 }))
+    const flux = tokenFlux([st.get('a'), st.get('b')], NOW)
+    expect(flux).toHaveLength(61)
+    expect(flux[0].t).toBe(NOW - 10 * 60_000)
+    expect(flux[60].t).toBe(NOW)
+    // seau NOW-10s : cache 600+1000, input (1000-600)+(2000-1000), output 110, reasoning 50 ; ×6 pour passer en /min
+    expect(flux[59].values).toEqual([1600 * 6, 1400 * 6, 110 * 6, 50 * 6])
+    expect(flux.filter((p) => p.values.some((v) => v > 0))).toHaveLength(1)
+  })
+  it('tokenRate somme les quatre valeurs par seau', () => {
+    const st = store(info('a'))
+    st.get('a').apply(usage('a', NOW - 5_000))
+    const r = tokenRate([st.get('a')], NOW)
+    expect(r).toHaveLength(61)
+    expect(r[59]).toBe((600 + 400 + 100 + 50) * 6)
+    expect(r[0]).toBe(0)
+  })
+  it('tokenTotals : totaux et part du cache', () => {
+    const st = store(info('a'), info('b'))
+    st.get('a').apply(usage('a', NOW))
+    st.get('b').apply(usage('b', NOW, { input: 3000, cacheRead: 2400, output: 20, reasoning: 5 }))
+    expect(tokenTotals([st.get('a'), st.get('b')])).toEqual({ input: 4000, output: 120, cacheRead: 3000, reasoning: 55, cachePct: 75 })
+    expect(tokenTotals([]).cachePct).toBe(0)
+  })
+})
+
+describe('skills', () => {
+  it('SessionState compte explicite, implicite et lectures de SKILL.md (au démarrage seulement)', () => {
+    const s = store(info('a')).get('a')
+    s.apply(skill('a', 'tdd', 'user', NOW - 3000))
+    s.apply(skill('a', 'tdd', 'agent', NOW - 2000))
+    s.apply(toolStart('a', 'c1', { tool: 'view', category: 'read', group: 'view', label: 'tdd/SKILL.md', skill: 'tdd', ts: NOW - 1000 }))
+    s.apply(toolStart('a', 'c1', { phase: 'end', tool: 'view', category: 'read', group: 'view', label: 'tdd/SKILL.md', skill: 'tdd', ts: NOW, success: true }))
+    expect(s.skills.get('tdd')).toMatchObject({ name: 'tdd', user: 1, agent: 1, read: 1, last: NOW - 1000 })
+  })
+  it('aggregateSkills additionne par nom et trie par total puis par dernier usage', () => {
+    const st = store(info('a'), info('b'))
+    st.get('a').apply(skill('a', 'tdd', 'user', NOW - 9000))
+    st.get('b').apply(skill('b', 'tdd', 'agent', NOW - 8000))
+    st.get('a').apply(skill('a', 'plans', 'agent', NOW - 1000))
+    st.get('b').apply(skill('b', 'debug', 'user', NOW - 500))
+    const agg = aggregateSkills([st.get('a'), st.get('b')])
+    expect(agg.map((x) => x.name)).toEqual(['tdd', 'debug', 'plans'])
+    expect(agg[0]).toMatchObject({ user: 1, agent: 1, read: 0, last: NOW - 8000 })
   })
 })

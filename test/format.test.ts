@@ -14,6 +14,10 @@ describe('formats et texte des événements', () => {
     expect(describeEvent({ ...tool, phase: 'end', success: false })).toMatchObject({ text: 'FAIL bash pnpm test', error: true })
     expect(describeEvent({ ...b, kind: 'turn', phase: 'start' })).toBeNull()
     expect(describeEvent({ ...b, kind: 'todos', items: [] })).toBeNull()
+    expect(describeEvent({ ...b, kind: 'skill', name: 'tdd', trigger: 'user' })).toEqual({ icon: '✦', tone: 'skill', text: 'SKILL tdd · explicite', error: false })
+    expect(describeEvent({ ...b, kind: 'skill', name: 'tdd', trigger: 'agent' })?.text).toBe('SKILL tdd · implicite')
+    const view = { ...b, kind: 'tool' as const, callId: 'v', tool: 'view', category: 'read' as const, group: 'view', label: 'tdd/SKILL.md', skill: 'tdd' }
+    expect(describeEvent({ ...view, phase: 'start' })).toMatchObject({ icon: '✦', tone: 'skill', text: 'SKILL tdd · lu (SKILL.md)' })
   })
 
   it('hmDay préfixe le décalage de jour', () => {

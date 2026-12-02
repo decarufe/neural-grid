@@ -28,8 +28,10 @@ export function describeEvent(e: NeuralEvent): EventText | null {
     case 'usage': return t('¤', 'credit', `${e.model} · in ${fmt(e.input)} · out ${fmt(e.output)} · ${(e.nanoAiu / 1e9).toFixed(2)} AIU`)
     case 'checkpoint': return t('⧗', 'credit', `CHECKPOINT ${(e.totalNanoAiu / 1e9).toFixed(2)} AIU · +${e.linesAdded}/-${e.linesRemoved}`)
     case 'subagent': return t('◈', 'agent', `AGENT ${e.phase === 'start' ? 'SPAWN' : 'JOIN'} ${e.name}${e.model ? ' · ' + e.model : ''}`)
+    case 'skill': return t('✦', 'skill', `SKILL ${e.name} · ${e.trigger === 'user' ? 'explicite' : 'implicite'}`)
     case 'tool': {
       const icon = CATEGORY_ICON[e.category] ?? '·'
+      if (e.phase === 'start' && e.skill) return t('✦', 'skill', `SKILL ${e.skill} · lu (SKILL.md)`)
       if (e.phase === 'start') return t(icon, e.category, `${e.category.toUpperCase()} ${e.category === 'mcp' ? e.group + '::' : ''}${e.label}`)
       if (e.success !== false) return null
       return t(icon, e.category, `FAIL ${e.tool} ${e.label}`, true)
