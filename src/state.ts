@@ -1,414 +1,488 @@
-import type { Category, EstimateInfo, NeuralEvent, ProgressInfo, RunKind, SessionInfo, SysMetrics, TodoItem } from '../shared/types'
-import { ActivityTracker } from '../shared/activity'
+import type {
+  Category,
+  EstimateInfo,
+  NeuralEvent,
+  ProgressInfo,
+  RunKind,
+  SessionInfo,
+  SysMetrics,
+  TodoItem,
+} from "../shared/types";
+import { ActivityTracker } from "../shared/activity";
 
-export const PALETTE = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c', '#3cc8ff', '#e6ff3c']
+export const PALETTE = [
+  "#00f0ff",
+  "#ff2bd6",
+  "#ffb300",
+  "#39ff88",
+  "#8a7dff",
+  "#ff5a3c",
+  "#3cc8ff",
+  "#e6ff3c",
+];
 export const CAT_COLOR: Record<Category, string> = {
-  command: '#ffb300',
-  edit: '#39ff88',
-  read: '#3cc8ff',
-  skill: '#ff2bd6',
-  mcp: '#8a7dff',
-  subagent: '#ff5a3c',
-  web: '#00f0ff',
-  system: '#9fb3c8'
-}
+  command: "#ffb300",
+  edit: "#39ff88",
+  read: "#3cc8ff",
+  skill: "#ff2bd6",
+  mcp: "#8a7dff",
+  subagent: "#ff5a3c",
+  web: "#00f0ff",
+  system: "#9fb3c8",
+};
 
-export const BUCKET_MS = 10_000
-export const WINDOW_MS = 10 * 60_000
+export const BUCKET_MS = 10_000;
+export const WINDOW_MS = 10 * 60_000;
 
 export interface ToolStat {
-  key: string
-  category: Category
-  group: string
-  count: number
-  fails: number
+  key: string;
+  category: Category;
+  group: string;
+  count: number;
+  fails: number;
   /** appels terminés (pour la durée moyenne) */
-  done: number
-  totalMs: number
-  last: number
-  running: number
+  done: number;
+  totalMs: number;
+  last: number;
+  running: number;
   /** sous-outils / commandes / fichiers → nombre d'appels */
-  subs: Map<string, number>
+  subs: Map<string, number>;
 }
 
-export function subKey(e: { category: Category; label: string; files?: string[] }): string[] {
-  if (e.category === 'edit' && e.files?.length) return e.files.map((f) => f.replace(/\\/g, '/').split('/').slice(-2).join('/'))
-  const l = e.label.length > 48 ? e.label.slice(0, 47) + '…' : e.label
-  return [l]
+export function subKey(e: {
+  category: Category;
+  label: string;
+  files?: string[];
+}): string[] {
+  if (e.category === "edit" && e.files?.length)
+    return e.files.map((f) =>
+      f.replace(/\\/g, "/").split("/").slice(-2).join("/"),
+    );
+  const l = e.label.length > 48 ? e.label.slice(0, 47) + "…" : e.label;
+  return [l];
 }
 
 export interface TokenBucket {
-  t: number
-  input: number
-  output: number
-  cache: number
-  reasoning: number
+  t: number;
+  input: number;
+  output: number;
+  cache: number;
+  reasoning: number;
 }
 
 export class SessionState {
-  project = ''
-  cwd = ''
-  model = ''
-  effort = ''
-  version = ''
-  colorIdx: number
-  info: SessionInfo | null = null
-  nanoUsage = 0
-  nanoCheckpoint = 0
-  premium = 0
-  premiumCheckpoint = 0
-  tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
-  contextUsed = 0
-  contextMax = 0
-  calls = 0
-  turns = 0
-  commands = 0
-  edits = 0
-  linesAdded = 0
-  linesRemoved = 0
-  filesModified = 0
-  files = new Map<string, number>()
-  tools = new Map<string, ToolStat>()
-  models = new Map<string, { nano: number; calls: number; tokens: number }>()
+  project = "";
+  cwd = "";
+  model = "";
+  effort = "";
+  version = "";
+  colorIdx: number;
+  info: SessionInfo | null = null;
+  nanoUsage = 0;
+  nanoCheckpoint = 0;
+  premium = 0;
+  premiumCheckpoint = 0;
+  tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 };
+  contextUsed = 0;
+  contextMax = 0;
+  calls = 0;
+  turns = 0;
+  commands = 0;
+  edits = 0;
+  linesAdded = 0;
+  linesRemoved = 0;
+  filesModified = 0;
+  files = new Map<string, number>();
+  tools = new Map<string, ToolStat>();
+  models = new Map<string, { nano: number; calls: number; tokens: number }>();
   /** Courbe cumulée des crédits (t, nano) */
-  credit: { t: number; v: number }[] = []
-  buckets: TokenBucket[] = []
-  progress: ProgressInfo | null = null
+  credit: { t: number; v: number }[] = [];
+  buckets: TokenBucket[] = [];
+  progress: ProgressInfo | null = null;
   /** liste de todos de l'agent (dernier instantané reçu) */
-  todos: TodoItem[] = []
-  lastTs = 0
-  firstTs = 0
-  agents = new Map<string, string>()
-  agentCalls = new Map<string, number>()
-  userMessages = 0
-  pendingCalls = new Map<string, { ts: number; key: string }>()
+  todos: TodoItem[] = [];
+  lastTs = 0;
+  firstTs = 0;
+  agents = new Map<string, string>();
+  agentCalls = new Map<string, number>();
+  userMessages = 0;
+  pendingCalls = new Map<string, { ts: number; key: string }>();
   /** commandes, outils et sous-agents en cours */
-  readonly activity = new ActivityTracker()
+  readonly activity = new ActivityTracker();
 
-  constructor(public id: string, colorIdx: number) {
-    this.colorIdx = colorIdx
+  constructor(
+    public id: string,
+    colorIdx: number,
+  ) {
+    this.colorIdx = colorIdx;
   }
 
   get color() {
-    return PALETTE[this.colorIdx % PALETTE.length]
+    return PALETTE[this.colorIdx % PALETTE.length];
   }
   get nano() {
-    return Math.max(this.nanoUsage, this.nanoCheckpoint)
+    return Math.max(this.nanoUsage, this.nanoCheckpoint);
   }
   get credits() {
-    return this.nano / 1e9
+    return this.nano / 1e9;
   }
   get premiumTotal() {
     // usage.cost n'est pas un compteur fiable : le checkpoint fait foi lorsqu'il existe.
-    return this.premiumCheckpoint > 0 ? this.premiumCheckpoint : this.premium
+    return this.premiumCheckpoint > 0 ? this.premiumCheckpoint : this.premium;
   }
   get name() {
-    return this.project || this.id.slice(0, 8)
+    return this.project || this.id.slice(0, 8);
   }
 
   private bucket(ts: number): TokenBucket {
-    const t = Math.floor(ts / BUCKET_MS) * BUCKET_MS
-    let b = this.buckets[this.buckets.length - 1]
+    const t = Math.floor(ts / BUCKET_MS) * BUCKET_MS;
+    let b = this.buckets[this.buckets.length - 1];
     if (!b || b.t < t) {
-      b = { t, input: 0, output: 0, cache: 0, reasoning: 0 }
-      this.buckets.push(b)
-      const cut = t - WINDOW_MS * 3
-      while (this.buckets.length && this.buckets[0].t < cut) this.buckets.shift()
+      b = { t, input: 0, output: 0, cache: 0, reasoning: 0 };
+      this.buckets.push(b);
+      const cut = t - WINDOW_MS * 3;
+      while (this.buckets.length && this.buckets[0].t < cut)
+        this.buckets.shift();
     } else if (b.t > t) {
       // événement en retard (rejeu) : on cherche le bon seau
-      const found = this.buckets.find((x) => x.t === t)
-      if (found) return found
+      const found = this.buckets.find((x) => x.t === t);
+      if (found) return found;
     }
-    return b
+    return b;
   }
 
   apply(e: NeuralEvent) {
-    if (!this.firstTs) this.firstTs = e.ts
-    this.lastTs = Math.max(this.lastTs, e.ts)
-    this.activity.onEvent(e)
+    if (!this.firstTs) this.firstTs = e.ts;
+    this.lastTs = Math.max(this.lastTs, e.ts);
+    this.activity.onEvent(e);
     switch (e.kind) {
-      case 'session':
-        if (e.cwd) this.cwd = e.cwd
-        if (e.project) this.project = e.project
-        this.version = e.version
-        break
-      case 'model':
-        this.model = e.model
-        this.effort = e.effort ?? ''
-        break
-      case 'user':
-        this.userMessages++
-        break
-      case 'turn':
-        if (e.phase === 'start') this.turns++
-        break
-      case 'usage': {
-        this.nanoUsage += e.nanoAiu
-        this.premium += e.premium
-        this.tokens.input += e.input
-        this.tokens.output += e.output
-        this.tokens.cacheRead += e.cacheRead
-        this.tokens.cacheWrite += e.cacheWrite
-        this.tokens.reasoning += e.reasoning
+      case "session":
+        if (e.cwd) this.cwd = e.cwd;
+        if (e.project) this.project = e.project;
+        this.version = e.version;
+        break;
+      case "model":
+        this.model = e.model;
+        this.effort = e.effort ?? "";
+        break;
+      case "user":
+        this.userMessages++;
+        break;
+      case "turn":
+        if (e.phase === "start") this.turns++;
+        break;
+      case "usage": {
+        this.nanoUsage += e.nanoAiu;
+        this.premium += e.premium;
+        this.tokens.input += e.input;
+        this.tokens.output += e.output;
+        this.tokens.cacheRead += e.cacheRead;
+        this.tokens.cacheWrite += e.cacheWrite;
+        this.tokens.reasoning += e.reasoning;
         if (!e.agentId) {
-          this.contextUsed = e.input
-          if (e.maxPrompt) this.contextMax = e.maxPrompt
+          this.contextUsed = e.input;
+          if (e.maxPrompt) this.contextMax = e.maxPrompt;
         }
-        if (!this.model) this.model = e.model
-        const m = this.models.get(e.model) ?? { nano: 0, calls: 0, tokens: 0 }
-        m.nano += e.nanoAiu
-        m.calls++
-        m.tokens += e.input + e.output
-        this.models.set(e.model, m)
-        const b = this.bucket(e.ts)
-        b.input += Math.max(0, e.input - e.cacheRead)
-        b.cache += e.cacheRead
-        b.output += e.output
-        b.reasoning += e.reasoning
-        this.pushCredit(e.ts)
-        break
+        if (!this.model) this.model = e.model;
+        const m = this.models.get(e.model) ?? { nano: 0, calls: 0, tokens: 0 };
+        m.nano += e.nanoAiu;
+        m.calls++;
+        m.tokens += e.input + e.output;
+        this.models.set(e.model, m);
+        const b = this.bucket(e.ts);
+        b.input += Math.max(0, e.input - e.cacheRead);
+        b.cache += e.cacheRead;
+        b.output += e.output;
+        b.reasoning += e.reasoning;
+        this.pushCredit(e.ts);
+        break;
       }
-      case 'checkpoint':
-        this.nanoCheckpoint = Math.max(this.nanoCheckpoint, e.totalNanoAiu)
-        this.premiumCheckpoint = Math.max(this.premiumCheckpoint, e.premiumRequests)
+      case "checkpoint":
+        this.nanoCheckpoint = Math.max(this.nanoCheckpoint, e.totalNanoAiu);
+        this.premiumCheckpoint = Math.max(
+          this.premiumCheckpoint,
+          e.premiumRequests,
+        );
         if (e.linesAdded || e.linesRemoved) {
-          this.linesAdded = e.linesAdded
-          this.linesRemoved = e.linesRemoved
+          this.linesAdded = e.linesAdded;
+          this.linesRemoved = e.linesRemoved;
         }
-        if (e.filesModified) this.filesModified = e.filesModified
-        this.pushCredit(e.ts)
-        break
-      case 'tool': {
-        if (e.phase === 'start') {
-          this.calls++
-          if (e.category === 'command') this.commands++
-          if (e.category === 'edit') {
-            this.edits++
-            for (const f of e.files ?? []) this.files.set(f, (this.files.get(f) ?? 0) + 1)
+        if (e.filesModified) this.filesModified = e.filesModified;
+        this.pushCredit(e.ts);
+        break;
+      case "tool": {
+        if (e.phase === "start") {
+          this.calls++;
+          if (e.category === "command") this.commands++;
+          if (e.category === "edit") {
+            this.edits++;
+            for (const f of e.files ?? [])
+              this.files.set(f, (this.files.get(f) ?? 0) + 1);
           }
         }
-        const key = `${e.category}:${e.group}`
-        const st =
-          this.tools.get(key) ??
-          { key, category: e.category, group: e.group, count: 0, fails: 0, done: 0, totalMs: 0, last: 0, running: 0, subs: new Map() }
-        if (e.phase === 'start') {
-          st.count++
-          st.running++
-          this.pendingCalls.set(e.callId, { ts: e.ts, key })
+        const key = `${e.category}:${e.group}`;
+        const st = this.tools.get(key) ?? {
+          key,
+          category: e.category,
+          group: e.group,
+          count: 0,
+          fails: 0,
+          done: 0,
+          totalMs: 0,
+          last: 0,
+          running: 0,
+          subs: new Map(),
+        };
+        if (e.phase === "start") {
+          st.count++;
+          st.running++;
+          this.pendingCalls.set(e.callId, { ts: e.ts, key });
           for (const k of subKey(e)) {
-            st.subs.set(k, (st.subs.get(k) ?? 0) + 1)
-            if (st.subs.size > 60) st.subs.delete(st.subs.keys().next().value!)
+            st.subs.set(k, (st.subs.get(k) ?? 0) + 1);
+            if (st.subs.size > 60) st.subs.delete(st.subs.keys().next().value!);
           }
-          if (e.agentId) this.agentCalls.set(e.agentId, (this.agentCalls.get(e.agentId) ?? 0) + 1)
+          if (e.agentId)
+            this.agentCalls.set(
+              e.agentId,
+              (this.agentCalls.get(e.agentId) ?? 0) + 1,
+            );
         } else {
-          if (e.success === false) st.fails++
-          const p = this.pendingCalls.get(e.callId)
+          if (e.success === false) st.fails++;
+          const p = this.pendingCalls.get(e.callId);
           if (p) {
-            this.pendingCalls.delete(e.callId)
-            st.running = Math.max(0, st.running - 1)
-            st.done++
-            st.totalMs += Math.max(0, e.ts - p.ts)
+            this.pendingCalls.delete(e.callId);
+            st.running = Math.max(0, st.running - 1);
+            st.done++;
+            st.totalMs += Math.max(0, e.ts - p.ts);
           }
         }
-        st.last = e.ts
-        this.tools.set(key, st)
-        break
+        st.last = e.ts;
+        this.tools.set(key, st);
+        break;
       }
-      case 'todos':
-        this.todos = e.items
-        break
-      case 'subagent':
-        if (e.phase === 'start') this.agents.set(e.agentId, e.name)
-        break
+      case "todos":
+        this.todos = e.items;
+        break;
+      case "subagent":
+        if (e.phase === "start") this.agents.set(e.agentId, e.name);
+        break;
     }
   }
 
   private pushCredit(ts: number) {
-    const v = this.nano
-    const last = this.credit[this.credit.length - 1]
-    if (last && ts - last.t < 1000) last.v = v
-    else this.credit.push({ t: ts, v })
-    if (this.credit.length > 4000) this.credit.splice(0, this.credit.length - 4000)
+    const v = this.nano;
+    const last = this.credit[this.credit.length - 1];
+    if (last && ts - last.t < 1000) last.v = v;
+    else this.credit.push({ t: ts, v });
+    if (this.credit.length > 4000)
+      this.credit.splice(0, this.credit.length - 4000);
   }
 
   /** Taux de crédits récent (nano / ms) sur les 5 dernières minutes. */
   rate(now: number): number {
-    const pts = this.credit
-    if (pts.length < 2) return 0
-    const from = now - 5 * 60_000
-    let a = pts.find((p) => p.t >= from) ?? pts[0]
-    const b = pts[pts.length - 1]
-    if (b.t - a.t < 10_000) a = pts[0]
-    const dt = Math.max(1, Math.max(b.t, now - 1) - a.t)
-    return (b.v - a.v) / dt
+    const pts = this.credit;
+    if (pts.length < 2) return 0;
+    const from = now - 5 * 60_000;
+    let a = pts.find((p) => p.t >= from) ?? pts[0];
+    const b = pts[pts.length - 1];
+    if (b.t - a.t < 10_000) a = pts[0];
+    const dt = Math.max(1, Math.max(b.t, now - 1) - a.t);
+    return (b.v - a.v) / dt;
   }
 
   fileCount() {
-    return Math.max(this.filesModified, this.files.size)
+    return Math.max(this.filesModified, this.files.size);
   }
 }
 
 // ---------- ordinateur local : charge CPU/RAM + durées de compilation et de tests ----------
 
-export const MACHINE_COLOR = '#5ef0c8'
-export const RUN_KINDS: RunKind[] = ['build', 'unit', 'ui', 'system']
+export const MACHINE_COLOR = "#5ef0c8";
+export const RUN_KINDS: RunKind[] = ["build", "unit", "ui", "system"];
 export const RUN_META: Record<RunKind, { title: string; color: string }> = {
-  build: { title: 'COMPILATION', color: '#ffb300' },
-  unit: { title: 'TESTS UNITAIRES', color: '#3cc8ff' },
-  ui: { title: 'TESTS UI', color: '#ff2bd6' },
-  system: { title: 'TESTS SYSTÈME', color: '#8a7dff' }
-}
+  build: { title: "COMPILATION", color: "#ffb300" },
+  unit: { title: "TESTS UNITAIRES", color: "#3cc8ff" },
+  ui: { title: "TESTS UI", color: "#ff2bd6" },
+  system: { title: "TESTS SYSTÈME", color: "#8a7dff" },
+};
 /** Au-delà, un appel sans fin connue (session plantée, rejeu tronqué) n'est plus considéré « en cours ». */
-export const RUN_STALE_MS = 30 * 60_000
-const MAX_SAMPLES = 900
-const MAX_RECENT = 30
+export const RUN_STALE_MS = 30 * 60_000;
+const MAX_SAMPLES = 900;
+const MAX_RECENT = 30;
 
 export interface RunStat {
-  kind: RunKind
+  kind: RunKind;
   /** lancements */
-  count: number
-  fails: number
+  count: number;
+  fails: number;
   /** exécutions terminées dont la durée est connue */
-  done: number
-  totalMs: number
-  lastMs: number
-  maxMs: number
+  done: number;
+  totalMs: number;
+  lastMs: number;
+  maxMs: number;
   /** horodatage du dernier lancement */
-  last: number
+  last: number;
   /** dernières durées (ms), de la plus ancienne à la plus récente (ordre de fin) */
-  recent: number[]
+  recent: number[];
   /** mêmes durées avec leur horodatage de fin : un rejeu session par session arrive dans le désordre */
-  recentAt: { ts: number; ms: number }[]
+  recentAt: { ts: number; ms: number }[];
 }
 
 function newRunStat(kind: RunKind): RunStat {
-  return { kind, count: 0, fails: 0, done: 0, totalMs: 0, lastMs: 0, maxMs: 0, last: 0, recent: [], recentAt: [] }
+  return {
+    kind,
+    count: 0,
+    fails: 0,
+    done: 0,
+    totalMs: 0,
+    lastMs: 0,
+    maxMs: 0,
+    last: 0,
+    recent: [],
+    recentAt: [],
+  };
 }
 
 export class Machine {
-  samples: SysMetrics[] = []
+  samples: SysMetrics[] = [];
   runs: Record<RunKind, RunStat> = {
-    build: newRunStat('build'),
-    unit: newRunStat('unit'),
-    ui: newRunStat('ui'),
-    system: newRunStat('system')
-  }
-  private pending = new Map<string, { ts: number; kind: RunKind }>()
+    build: newRunStat("build"),
+    unit: newRunStat("unit"),
+    ui: newRunStat("ui"),
+    system: newRunStat("system"),
+  };
+  private pending = new Map<string, { ts: number; kind: RunKind }>();
+  private seenStarts = new Set<string>();
+  private seenEnds = new Set<string>();
 
   /** Remet à zéro les exécutions (changement de source d'événements) ; la charge CPU/RAM, elle, ne dépend pas de la source. */
   resetRuns() {
-    for (const k of RUN_KINDS) this.runs[k] = newRunStat(k)
-    this.pending.clear()
+    for (const k of RUN_KINDS) this.runs[k] = newRunStat(k);
+    this.pending.clear();
+    this.seenStarts.clear();
+    this.seenEnds.clear();
   }
 
   reset() {
-    this.samples = []
-    this.resetRuns()
+    this.samples = [];
+    this.resetRuns();
   }
 
   get latest(): SysMetrics | null {
-    return this.samples[this.samples.length - 1] ?? null
+    return this.samples[this.samples.length - 1] ?? null;
   }
 
   onSys(m: SysMetrics) {
-    this.samples.push(m)
-    if (this.samples.length > MAX_SAMPLES) this.samples.splice(0, this.samples.length - MAX_SAMPLES)
+    this.samples.push(m);
+    if (this.samples.length > MAX_SAMPLES)
+      this.samples.splice(0, this.samples.length - MAX_SAMPLES);
   }
 
   /** Moyenne et pic de CPU sur les `windowMs` derniers millisecondes. */
   cpuStats(windowMs: number): { avg: number; peak: number } {
-    const last = this.latest
-    if (!last) return { avg: 0, peak: 0 }
-    let sum = 0
-    let n = 0
-    let peak = 0
-    for (let i = this.samples.length - 1; i >= 0 && last.ts - this.samples[i].ts <= windowMs; i--) {
-      const c = this.samples[i].cpu
-      sum += c
-      n++
-      if (c > peak) peak = c
+    const last = this.latest;
+    if (!last) return { avg: 0, peak: 0 };
+    let sum = 0;
+    let n = 0;
+    let peak = 0;
+    for (
+      let i = this.samples.length - 1;
+      i >= 0 && last.ts - this.samples[i].ts <= windowMs;
+      i--
+    ) {
+      const c = this.samples[i].cpu;
+      sum += c;
+      n++;
+      if (c > peak) peak = c;
     }
-    return { avg: n ? sum / n : 0, peak }
+    return { avg: n ? sum / n : 0, peak };
   }
 
   /** Exécutions en cours (hors appels périmés). */
   running(kind: RunKind, now = Date.now()): number {
-    let n = 0
-    for (const p of this.pending.values()) if (p.kind === kind && now - p.ts < RUN_STALE_MS) n++
-    return n
+    let n = 0;
+    for (const p of this.pending.values())
+      if (p.kind === kind && now - p.ts < RUN_STALE_MS) n++;
+    return n;
   }
 
   onEvent(e: NeuralEvent) {
-    if (e.kind !== 'tool' || !e.run) return
-    const st = this.runs[e.run]
-    if (e.phase === 'start') {
-      st.count++
-      st.last = Math.max(st.last, e.ts)
-      this.pending.set(e.callId, { ts: e.ts, kind: e.run })
-      if (this.pending.size > 200) this.pending.delete(this.pending.keys().next().value!)
-      return
+    if (e.kind !== "tool" || !e.run) return;
+    const st = this.runs[e.run];
+    if (e.phase === "start") {
+      if (this.seenStarts.has(e.callId)) return;
+      this.seenStarts.add(e.callId);
+      st.count++;
+      st.last = Math.max(st.last, e.ts);
+      this.pending.set(e.callId, { ts: e.ts, kind: e.run });
+      if (this.pending.size > 200)
+        this.pending.delete(this.pending.keys().next().value!);
+      return;
     }
-    const p = this.pending.get(e.callId)
-    if (!p) return
-    this.pending.delete(e.callId)
-    const ms = Math.max(0, e.ts - p.ts)
-    st.done++
-    st.totalMs += ms
-    st.maxMs = Math.max(st.maxMs, ms)
-    if (e.success === false) st.fails++
+    if (this.seenEnds.has(e.callId)) return;
+    this.seenEnds.add(e.callId);
+    const p = this.pending.get(e.callId);
+    if (!p) return;
+    this.pending.delete(e.callId);
+    const ms = Math.max(0, e.ts - p.ts);
+    st.done++;
+    st.totalMs += ms;
+    st.maxMs = Math.max(st.maxMs, ms);
+    if (e.success === false) st.fails++;
     // Insertion par horodatage de fin : « dernière durée » reste la plus récente même si le rejeu arrive dans le désordre
-    let i = st.recentAt.length
-    while (i > 0 && st.recentAt[i - 1].ts > e.ts) i--
-    st.recentAt.splice(i, 0, { ts: e.ts, ms })
-    if (st.recentAt.length > MAX_RECENT) st.recentAt.shift()
-    st.recent = st.recentAt.map((x) => x.ms)
-    st.lastMs = st.recent[st.recent.length - 1]
+    let i = st.recentAt.length;
+    while (i > 0 && st.recentAt[i - 1].ts > e.ts) i--;
+    st.recentAt.splice(i, 0, { ts: e.ts, ms });
+    if (st.recentAt.length > MAX_RECENT) st.recentAt.shift();
+    st.recent = st.recentAt.map((x) => x.ms);
+    st.lastMs = st.recent[st.recent.length - 1];
   }
 }
 
 export class Store {
-  sessions = new Map<string, SessionState>()
-  infos: SessionInfo[] = []
-  mode: 'live' | 'demo' = 'live'
-  readonly machine = new Machine()
+  sessions = new Map<string, SessionState>();
+  infos: SessionInfo[] = [];
+  mode: "live" | "demo" = "live";
+  readonly machine = new Machine();
   /** estimation globale des sessions longues (autopilot / goal), par session */
-  estimates = new Map<string, EstimateInfo>()
-  private nextColor = 0
+  estimates = new Map<string, EstimateInfo>();
+  private nextColor = 0;
 
   setEstimates(list: EstimateInfo[]) {
-    this.estimates = new Map(list.map((e) => [e.sessionId, e]))
+    this.estimates = new Map(list.map((e) => [e.sessionId, e]));
   }
 
   reset() {
-    this.estimates.clear()
-    this.sessions.clear()
-    this.infos = []
-    this.nextColor = 0
-    this.machine.resetRuns()
+    this.estimates.clear();
+    this.sessions.clear();
+    this.infos = [];
+    this.nextColor = 0;
+    this.machine.resetRuns();
   }
 
   get(id: string): SessionState {
-    let s = this.sessions.get(id)
+    let s = this.sessions.get(id);
     if (!s) {
-      s = new SessionState(id, this.nextColor++)
-      this.sessions.set(id, s)
+      s = new SessionState(id, this.nextColor++);
+      this.sessions.set(id, s);
     }
-    return s
+    return s;
   }
 
   setInfos(list: SessionInfo[]) {
-    this.infos = list
-    const ids = new Set(list.map((i) => i.id))
+    this.infos = list;
+    const ids = new Set(list.map((i) => i.id));
     for (const i of list) {
-      const s = this.get(i.id)
-      s.info = i
-      if (!s.project && i.project) s.project = i.project
-      if (!s.cwd && i.cwd) s.cwd = i.cwd
+      const s = this.get(i.id);
+      s.info = i;
+      if (!s.project && i.project) s.project = i.project;
+      if (!s.cwd && i.cwd) s.cwd = i.cwd;
     }
-    for (const id of [...this.sessions.keys()]) if (!ids.has(id)) this.sessions.delete(id)
+    for (const id of [...this.sessions.keys()])
+      if (!ids.has(id)) this.sessions.delete(id);
   }
 
   list(): SessionState[] {
-    return [...this.sessions.values()].filter((s) => s.info)
+    return [...this.sessions.values()].filter((s) => s.info);
   }
 }

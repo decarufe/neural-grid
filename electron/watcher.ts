@@ -1,48 +1,75 @@
-import { promises as fs } from 'node:fs'
-import { basename, join } from 'node:path'
-import { homedir } from 'node:os'
-import type { AppConfig, AvailableSession, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
-import { LineTailer } from './tail'
-import { createContext, normalize, projectName, type NormalizeContext } from './normalize'
-import { readSessionTodos, todosEventFromRaw } from './todos'
-import { ProgressEstimator } from './progress'
-import { buildEstimate, MissionTracker, parseObjective } from './mission'
-import { listVsChatFiles, readVsTitle, readVsWorkspace, VsChatParser } from './vscodeChat'
-import { buildPrompt, createCopilotRunner, ESTIMATE_MIN_AGE_MS, ModelEstimator, resolveCopilot } from './estimator'
+import { promises as fs } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { homedir } from "node:os";
+import type {
+  AppConfig,
+  AvailableSession,
+  EstimateInfo,
+  NeuralEvent,
+  ProgressInfo,
+  SessionInfo,
+} from "../shared/types";
+import { LineTailer } from "./tail";
+import {
+  createContext,
+  normalize,
+  projectName,
+  type NormalizeContext,
+} from "./normalize";
+import { readSessionTodos, todosEventFromRaw } from "./todos";
+import { ProgressEstimator } from "./progress";
+import { buildEstimate, MissionTracker, parseObjective } from "./mission";
+import {
+  listVsChatFiles,
+  readVsTitle,
+  readVsWorkspace,
+  VsChatParser,
+} from "./vscodeChat";
+import {
+  buildPrompt,
+  createCopilotRunner,
+  ESTIMATE_MIN_AGE_MS,
+  ModelEstimator,
+  resolveCopilot,
+} from "./estimator";
 
-export const DORMANT_MS = 10 * 60_000
+export const DORMANT_MS = 10 * 60_000;
 /** Une session dont le CLI est encore ouvert (verrou `inuse.*.lock`) reste « active » pendant ce délai sans activité. */
-export const DROP_MS = 30 * 60_000
+export const DROP_MS = 30 * 60_000;
 /** Nombre maximal de sessions suivies automatiquement (les plus récentes). */
-export const MAX_SESSIONS = 5
+export const MAX_SESSIONS = 5;
 /** Durée de rétention : seules les sessions actives pendant ce délai sont suivies automatiquement. */
-export const RETENTION_MS = 60 * 60_000
+export const RETENTION_MS = 60 * 60_000;
 /** Bornes de la durée de rétention acceptée par le processus principal. */
-export const RETENTION_MIN_MS = 60_000
-export const RETENTION_MAX_MS = 7 * 24 * 60 * 60_000
-const POLL_MS = 300
+export const RETENTION_MIN_MS = 60_000;
+export const RETENTION_MAX_MS = 7 * 24 * 60 * 60_000;
+const POLL_MS = 300;
 
 /** Préfixe du dossier de travail temporaire des demandes d'estimation au modèle (voir createCopilotRunner). */
-export const ESTIMATE_CWD_PREFIX = 'neuralgrid-est-'
+export const ESTIMATE_CWD_PREFIX = "neuralgrid-est-";
 
 /** Vrai pour le dossier de travail d'une session éphémère d'estimation, quel que soit le processus qui l'a créée. */
 export function isEstimateCwd(cwd: string): boolean {
-  return basename(cwd).startsWith(ESTIMATE_CWD_PREFIX)
+  return (
+    basename(cwd).startsWith(ESTIMATE_CWD_PREFIX) &&
+    resolve(dirname(cwd)) === resolve(tmpdir())
+  );
 }
 
 export interface SessionCandidate {
-  id: string
+  id: string;
   /** dernière modification de events.jsonl */
-  mtime: number
+  mtime: number;
 }
 
-export type SessionState = AvailableSession['state']
+export type SessionState = AvailableSession["state"];
 
 /** Choix de l'utilisateur : découverte automatique, sessions épinglées (toujours suivies) et masquées (jamais suivies). */
 export interface SelectionOptions {
-  autoDiscover?: boolean
-  pinned?: ReadonlySet<string>
-  hidden?: ReadonlySet<string>
+  autoDiscover?: boolean;
+  pinned?: ReadonlySet<string>;
+  hidden?: ReadonlySet<string>;
 }
 
 /**
@@ -55,21 +82,31 @@ export function sessionStates(
   now: number,
   max = MAX_SESSIONS,
   retentionMs = RETENTION_MS,
-  opts: SelectionOptions = {}
+  opts: SelectionOptions = {},
 ): Map<string, SessionState> {
-  const hidden = opts.hidden ?? new Set<string>()
-  const pinned = opts.pinned ?? new Set<string>()
-  const auto = new Set<string>()
+  const hidden = opts.hidden ?? new Set<string>();
+  const pinned = opts.pinned ?? new Set<string>();
+  const auto = new Set<string>();
   if (opts.autoDiscover !== false) {
     candidates
       .filter((c) => !hidden.has(c.id) && now - c.mtime <= retentionMs)
       .sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
       .slice(0, Math.max(0, max))
-      .forEach((c) => auto.add(c.id))
+      .forEach((c) => auto.add(c.id));
   }
-  const out = new Map<string, SessionState>()
-  for (const c of candidates) out.set(c.id, hidden.has(c.id) ? 'hidden' : pinned.has(c.id) ? 'pinned' : auto.has(c.id) ? 'auto' : 'off')
-  return out
+  const out = new Map<string, SessionState>();
+  for (const c of candidates)
+    out.set(
+      c.id,
+      hidden.has(c.id)
+        ? "hidden"
+        : pinned.has(c.id)
+          ? "pinned"
+          : auto.has(c.id)
+            ? "auto"
+            : "off",
+    );
+  return out;
 }
 
 /**
@@ -81,126 +118,146 @@ export function selectSessions(
   now: number,
   max = MAX_SESSIONS,
   retentionMs = RETENTION_MS,
-  opts: SelectionOptions = {}
+  opts: SelectionOptions = {},
 ): SessionCandidate[] {
-  const states = sessionStates(candidates, now, max, retentionMs, opts)
+  const states = sessionStates(candidates, now, max, retentionMs, opts);
   return [...candidates]
     .sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
     .filter((c) => {
-      const s = states.get(c.id)
-      return s === 'pinned' || s === 'auto'
-    })
+      const s = states.get(c.id);
+      return s === "pinned" || s === "auto";
+    });
 }
 
-const MAX_CHOICES = 500
+const MAX_CHOICES = 500;
 const idList = (v: unknown): Set<string> =>
-  new Set((Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 128).slice(0, MAX_CHOICES))
-const SCAN_MS = 2000
+  new Set(
+    (Array.isArray(v) ? v : [])
+      .filter(
+        (x): x is string =>
+          typeof x === "string" && x.length > 0 && x.length <= 128,
+      )
+      .slice(0, MAX_CHOICES),
+  );
+const SCAN_MS = 2000;
 
 export function copilotHome(): string {
-  return process.env.COPILOT_HOME || join(homedir(), '.copilot')
+  return process.env.COPILOT_HOME || join(homedir(), ".copilot");
 }
 
 interface Tracked {
-  info: SessionInfo
-  dir: string
+  info: SessionInfo;
+  dir: string;
   /** journal lu (events.jsonl, ou journal de chat VS Code) */
-  file: string
+  file: string;
   /** présent pour une session Copilot Chat de VS Code */
-  vsc?: VsChatParser
-  tailer: LineTailer
-  ctx: NormalizeContext
-  progress: ProgressEstimator
-  planMtime: number
+  vsc?: VsChatParser;
+  tailer: LineTailer;
+  ctx: NormalizeContext;
+  progress: ProgressEstimator;
+  planMtime: number;
   /** suivi du mode (autopilot) et de l'objectif / goal, pour l'estimation globale */
-  mission: MissionTracker
-  objectiveMtime: number
+  mission: MissionTracker;
+  objectiveMtime: number;
   /** signature (date, taille) de session.db et de son journal WAL, pour ne relire la table `todos` qu'au changement */
-  dbSig: string
+  dbSig: string;
   /** dernière liste de todos lue dans session.db (JSON) ; null = jamais de todos dans la base */
-  dbTodos: string | null
-  replayed: boolean
+  dbTodos: string | null;
+  replayed: boolean;
 }
 
 export interface WatcherSink {
-  events(e: NeuralEvent[]): void
-  sessions(s: SessionInfo[]): void
-  progress(p: ProgressInfo): void
-  estimates(list: EstimateInfo[]): void
+  events(e: NeuralEvent[]): void;
+  sessions(s: SessionInfo[]): void;
+  progress(p: ProgressInfo): void;
+  estimates(list: EstimateInfo[]): void;
 }
 
 /** Estimateur par défaut : actif si le CLI Copilot est trouvé et si NEURAL_AI_ESTIMATE n'est pas « 0 ». */
 function defaultEstimator(home: string): ModelEstimator {
-  const cmd = process.env.NEURAL_AI_ESTIMATE === '0' ? null : resolveCopilot()
-  return new ModelEstimator({ enabled: cmd != null, run: cmd ? createCopilotRunner(cmd, home) : async () => '' })
+  const cmd = process.env.NEURAL_AI_ESTIMATE === "0" ? null : resolveCopilot();
+  return new ModelEstimator({
+    enabled: cmd != null,
+    run: cmd ? createCopilotRunner(cmd, home) : async () => "",
+  });
 }
 
 /** Session trouvée sur le disque : Copilot CLI (`session-state/<id>`) ou Copilot Chat de VS Code. */
 interface Found extends SessionCandidate {
-  size: number
-  dir: string
-  file: string
-  wsDir?: string
-  vsc: boolean
+  size: number;
+  dir: string;
+  file: string;
+  wsDir?: string;
+  vsc: boolean;
 }
 
 /** Surveille toutes les sessions Copilot CLI actives et diffuse leurs événements normalisés. */
 export class SessionManager {
-  private tracked = new Map<string, Tracked>()
-  private timers: NodeJS.Timeout[] = []
-  private mcpServers: string[] = []
-  private root: string
-  private lastSessionsJson = ''
+  private tracked = new Map<string, Tracked>();
+  private timers: NodeJS.Timeout[] = [];
+  private mcpServers: string[] = [];
+  private root: string;
+  private lastSessionsJson = "";
 
-  private estimator: ModelEstimator
-  private max = MAX_SESSIONS
-  private retentionMs = RETENTION_MS
-  private autoDiscover = true
-  private pinned = new Set<string>()
-  private hidden = new Set<string>()
+  private estimator: ModelEstimator;
+  private max = MAX_SESSIONS;
+  private retentionMs = RETENTION_MS;
+  private autoDiscover = true;
+  private pinned = new Set<string>();
+  private hidden = new Set<string>();
   /** sessions présentes sur le disque et non masquées (lors du dernier balayage), même hors de la fenêtre de rétention */
-  private discoverable = 0
+  private discoverable = 0;
   /** verdict « session d'estimation » par session, une fois son dossier de travail connu */
-  private estimateIds = new Map<string, boolean>()
+  private estimateIds = new Map<string, boolean>();
 
   /** `vscodeDirs` : dossiers `User` de VS Code dont on lit aussi les sessions Copilot Chat (voir vscodeUserDirs). */
   constructor(
     private sink: WatcherSink,
     home = copilotHome(),
     estimator?: ModelEstimator,
-    private vscodeDirs: string[] = []
+    private vscodeDirs: string[] = [],
   ) {
-    this.estimator = estimator ?? defaultEstimator(home)
-    this.root = join(home, 'session-state')
-    this.loadMcp(home)
+    this.estimator = estimator ?? defaultEstimator(home);
+    this.root = join(home, "session-state");
+    this.loadMcp(home);
   }
 
   private async loadMcp(home: string) {
     try {
-      const j = JSON.parse(await fs.readFile(join(home, 'mcp-config.json'), 'utf8'))
-      this.mcpServers = Object.keys(j.mcpServers ?? j.servers ?? {})
+      const j = JSON.parse(
+        await fs.readFile(join(home, "mcp-config.json"), "utf8"),
+      );
+      this.mcpServers = Object.keys(j.mcpServers ?? j.servers ?? {});
     } catch {
-      this.mcpServers = []
+      this.mcpServers = [];
     }
-    for (const t of this.tracked.values()) t.ctx.mcpServers = this.mcpServers
+    for (const t of this.tracked.values()) t.ctx.mcpServers = this.mcpServers;
   }
 
   /** Applique les réglages de l'utilisateur (nombre maximal de sessions, durée de rétention, estimation par le modèle). */
   setConfig(c: AppConfig) {
-    const max = Math.round(c.maxSessions)
-    this.max = Number.isFinite(max) ? Math.max(1, Math.min(50, max)) : MAX_SESSIONS
-    const ms = Math.round(c.retentionMin) * 60_000
-    this.retentionMs = Number.isFinite(ms) ? Math.max(RETENTION_MIN_MS, Math.min(RETENTION_MAX_MS, ms)) : RETENTION_MS
-    this.estimator.setUserEnabled(c.aiEstimate)
-    this.autoDiscover = c.autoDiscover !== false
-    this.hidden = idList(c.hidden)
-    this.pinned = idList(c.pinned)
-    for (const id of this.hidden) this.pinned.delete(id) // une session masquée ne peut pas être épinglée
-    void this.scan()
+    const max = Math.round(c.maxSessions);
+    this.max = Number.isFinite(max)
+      ? Math.max(1, Math.min(50, max))
+      : MAX_SESSIONS;
+    const ms = Math.round(c.retentionMin) * 60_000;
+    this.retentionMs = Number.isFinite(ms)
+      ? Math.max(RETENTION_MIN_MS, Math.min(RETENTION_MAX_MS, ms))
+      : RETENTION_MS;
+    this.estimator.setUserEnabled(c.aiEstimate);
+    this.autoDiscover = c.autoDiscover !== false;
+    this.hidden = idList(c.hidden);
+    this.pinned = idList(c.pinned);
+    for (const id of this.hidden) this.pinned.delete(id); // une session masquée ne peut pas être épinglée
+    void this.scan();
   }
 
   private selection(): SelectionOptions {
-    return { autoDiscover: this.autoDiscover, pinned: this.pinned, hidden: this.hidden }
+    return {
+      autoDiscover: this.autoDiscover,
+      pinned: this.pinned,
+      hidden: this.hidden,
+    };
   }
 
   /**
@@ -209,23 +266,34 @@ export class SessionManager {
    */
   async refresh(): Promise<void> {
     for (const t of this.tracked.values()) {
-      t.planMtime = 0
-      t.objectiveMtime = 0
+      t.planMtime = 0;
+      t.objectiveMtime = 0;
     }
-    await this.scan()
+    await this.scan();
   }
 
   /** Sessions présentes sur le disque (les plus récentes d'abord), avec titre et état de suivi. */
   async listAvailable(limit = 300): Promise<AvailableSession[]> {
-    const found = await this.findAll()
-    const states = sessionStates(found, Date.now(), this.max, this.retentionMs, this.selection())
-    const top = found.sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id)).slice(0, limit)
+    const found = await this.findAll();
+    const states = sessionStates(
+      found,
+      Date.now(),
+      this.max,
+      this.retentionMs,
+      this.selection(),
+    );
+    const top = found
+      .sort((a, b) => b.mtime - a.mtime || a.id.localeCompare(b.id))
+      .slice(0, limit);
     return Promise.all(
       top.map(async (c) => {
         const meta = c.vsc
-          ? { cwd: await readVsWorkspace(c.wsDir), title: await readVsTitle(c.file) }
-          : await readMeta(c.dir)
-        const state = states.get(c.id) ?? 'off'
+          ? {
+              cwd: await readVsWorkspace(c.wsDir),
+              title: await readVsTitle(c.file),
+            }
+          : await readMeta(c.dir);
+        const state = states.get(c.id) ?? "off";
         return {
           id: c.id,
           project: projectName(meta.cwd) || c.id.slice(0, 8),
@@ -233,88 +301,111 @@ export class SessionManager {
           lastActivity: c.mtime,
           size: c.size,
           state,
-          tracked: state === 'pinned' || state === 'auto'
-        }
-      })
-    )
+          tracked: state === "pinned" || state === "auto",
+        };
+      }),
+    );
   }
 
   /** Toutes les sessions présentes sur le disque (CLI et VS Code). */
   private async findAll(): Promise<Found[]> {
-    let names: string[] = []
+    let names: string[] = [];
     try {
       names = (await fs.readdir(this.root, { withFileTypes: true }))
         // Les sessions créées par nos propres demandes d'estimation ne sont pas des sessions de l'utilisateur
-        .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !this.estimator.ignored.has(d.name))
-        .map((d) => d.name)
+        .filter(
+          (d) =>
+            d.isDirectory() &&
+            !d.name.startsWith(".") &&
+            !this.estimator.ignored.has(d.name),
+        )
+        .map((d) => d.name);
     } catch {
       /* pas de session CLI */
     }
     const cli = await Promise.all(
       names.map(async (id): Promise<Found | null> => {
-        const dir = join(this.root, id)
-        const file = join(dir, 'events.jsonl')
+        const dir = join(this.root, id);
+        const file = join(dir, "events.jsonl");
         try {
-          const st = await fs.stat(file)
+          const st = await fs.stat(file);
           // Sessions d'estimation créées par une autre instance (app Electron + TUI) : leur ensemble `ignored` nous est inconnu.
-          if (await this.isEstimateSession(id, dir)) return null
-          return { id, mtime: st.mtimeMs, size: st.size, dir, file, vsc: false }
+          if (await this.isEstimateSession(id, dir)) return null;
+          return {
+            id,
+            mtime: st.mtimeMs,
+            size: st.size,
+            dir,
+            file,
+            vsc: false,
+          };
         } catch {
-          return null
+          return null;
         }
-      })
-    )
-    const vsc = this.vscodeDirs.length ? await listVsChatFiles(this.vscodeDirs) : []
+      }),
+    );
+    const vsc = this.vscodeDirs.length
+      ? await listVsChatFiles(this.vscodeDirs)
+      : [];
     return [
       ...cli.filter((c): c is Found => c !== null),
-      ...vsc.map((v) => ({ id: v.id, mtime: v.mtime, size: v.size, dir: v.wsDir ?? '', file: v.file, wsDir: v.wsDir, vsc: true }))
-    ]
+      ...vsc.map((v) => ({
+        id: v.id,
+        mtime: v.mtime,
+        size: v.size,
+        dir: v.wsDir ?? "",
+        file: v.file,
+        wsDir: v.wsDir,
+        vsc: true,
+      })),
+    ];
   }
 
   /** Le dossier de travail est lu une fois connu ; tant qu'il est vide (workspace.yaml pas encore écrit), on réessaie. */
   private async isEstimateSession(id: string, dir: string): Promise<boolean> {
-    const known = this.estimateIds.get(id)
-    if (known !== undefined) return known
-    const cwd = await readCwd(dir)
-    if (!cwd) return false
-    const v = isEstimateCwd(cwd)
-    this.estimateIds.set(id, v)
-    return v
+    const known = this.estimateIds.get(id);
+    if (known !== undefined) return known;
+    const cwd = await readCwd(dir);
+    if (!cwd) return false;
+    const v = isEstimateCwd(cwd);
+    this.estimateIds.set(id, v);
+    return v;
   }
 
   start() {
-    void this.scan()
-    this.timers.push(setInterval(() => void this.scan(), SCAN_MS))
-    this.timers.push(setInterval(() => void this.poll(), POLL_MS))
-    this.timers.push(setInterval(() => this.emitProgress(), 1000))
+    void this.scan();
+    this.timers.push(setInterval(() => void this.scan(), SCAN_MS));
+    this.timers.push(setInterval(() => void this.poll(), POLL_MS));
+    this.timers.push(setInterval(() => this.emitProgress(), 1000));
   }
 
   stop() {
-    this.timers.forEach(clearInterval)
-    this.timers = []
+    this.timers.forEach(clearInterval);
+    this.timers = [];
   }
 
   /** Renvoie l'état complet (sessions + historique rejoué) pour un renderer qui (re)charge. */
   resend() {
-    this.lastSessionsJson = ''
+    this.lastSessionsJson = "";
     for (const t of this.tracked.values()) {
-      t.tailer = new LineTailer(t.file)
-      if (t.vsc) t.vsc = new VsChatParser(t.info.id, t.info.cwd, () => this.mcpServers)
-      t.ctx = createContext(t.info.id, this.mcpServers)
-      t.progress = new ProgressEstimator(t.info.id)
-      t.planMtime = 0
-      t.mission = new MissionTracker()
-      t.objectiveMtime = 0
-      t.dbSig = ''
-      t.dbTodos = null
-      t.replayed = false
+      t.tailer = new LineTailer(t.file);
+      if (t.vsc)
+        t.vsc = new VsChatParser(t.info.id, t.info.cwd, () => this.mcpServers);
+      t.ctx = createContext(t.info.id, this.mcpServers);
+      t.progress = new ProgressEstimator(t.info.id);
+      t.planMtime = 0;
+      t.mission = new MissionTracker();
+      t.objectiveMtime = 0;
+      t.dbSig = "";
+      t.dbTodos = null;
+      t.replayed = false;
     }
-    this.publishSessions()
+    this.publishSessions();
   }
 
   hasActive(): boolean {
-    for (const t of this.tracked.values()) if (t.info.active) return true
-    return false
+    for (const t of this.tracked.values()) if (t.info.active) return true;
+    return false;
   }
 
   /**
@@ -323,125 +414,154 @@ export class SessionManager {
    * d'inactivité : seulement quand il n'existe aucune session.
    */
   hasSessions(): boolean {
-    return this.tracked.size > 0 || (this.autoDiscover && this.discoverable > 0)
+    return (
+      this.tracked.size > 0 || (this.autoDiscover && this.discoverable > 0)
+    );
   }
 
   private async scan() {
-    const all = await this.findAll()
-    this.discoverable = all.filter((f) => !this.hidden.has(f.id)).length
-    const byId = new Map(all.map((f) => [f.id, f]))
-    const found: SessionCandidate[] = all.map(({ id, mtime }) => ({ id, mtime }))
-    const now = Date.now()
-    const seen = new Set<string>()
-    const selected = selectSessions(found, now, this.max, this.retentionMs, this.selection())
+    const all = await this.findAll();
+    this.discoverable = all.filter((f) => !this.hidden.has(f.id)).length;
+    const byId = new Map(all.map((f) => [f.id, f]));
+    const found: SessionCandidate[] = all.map(({ id, mtime }) => ({
+      id,
+      mtime,
+    }));
+    const now = Date.now();
+    const seen = new Set<string>();
+    const selected = selectSessions(
+      found,
+      now,
+      this.max,
+      this.retentionMs,
+      this.selection(),
+    );
     await Promise.all(
       selected.map(async ({ id, mtime }) => {
-        const f = byId.get(id)!
-        const dir = f.dir
-        let locked = false
+        const f = byId.get(id)!;
+        const dir = f.dir;
+        let locked = false;
         if (!f.vsc)
           try {
-            locked = (await fs.readdir(dir)).some((n) => /^inuse\.\d+\.lock$/.test(n))
+            locked = (await fs.readdir(dir)).some((n) =>
+              /^inuse\.\d+\.lock$/.test(n),
+            );
           } catch {
             /* ignore */
           }
-        seen.add(id)
-        let t = this.tracked.get(id)
+        seen.add(id);
+        let t = this.tracked.get(id);
         if (!t) {
-          const cwd = f.vsc ? await readVsWorkspace(f.wsDir) : await readCwd(dir)
+          const cwd = f.vsc
+            ? await readVsWorkspace(f.wsDir)
+            : await readCwd(dir);
           t = {
             dir,
             file: f.file,
-            vsc: f.vsc ? new VsChatParser(id, cwd, () => this.mcpServers) : undefined,
-            info: { id, cwd, project: projectName(cwd), lastActivity: mtime, active: false, dormant: false, demo: false },
+            vsc: f.vsc
+              ? new VsChatParser(id, cwd, () => this.mcpServers)
+              : undefined,
+            info: {
+              id,
+              cwd,
+              project: projectName(cwd),
+              lastActivity: mtime,
+              active: false,
+              dormant: false,
+              demo: false,
+            },
             tailer: new LineTailer(f.file),
             ctx: createContext(id, this.mcpServers),
             progress: new ProgressEstimator(id),
             planMtime: 0,
             mission: new MissionTracker(),
             objectiveMtime: 0,
-            dbSig: '',
+            dbSig: "",
             dbTodos: null,
-            replayed: false
-          }
-          this.tracked.set(id, t)
+            replayed: false,
+          };
+          this.tracked.set(id, t);
         }
-        t.info.lastActivity = Math.max(t.info.lastActivity, mtime)
-        const recent = now - t.info.lastActivity < DORMANT_MS
-        t.info.active = recent || (locked && now - t.info.lastActivity < DROP_MS)
-        t.info.dormant = !recent
-      })
-    )
+        t.info.lastActivity = Math.max(t.info.lastActivity, mtime);
+        const recent = now - t.info.lastActivity < DORMANT_MS;
+        t.info.active =
+          recent || (locked && now - t.info.lastActivity < DROP_MS);
+        t.info.dormant = !recent;
+      }),
+    );
     for (const id of [...this.tracked.keys()])
       if (!seen.has(id)) {
-        this.tracked.delete(id)
-        this.estimator.forget(id)
+        this.tracked.delete(id);
+        this.estimator.forget(id);
       }
-    this.publishSessions()
+    this.publishSessions();
   }
 
   private publishSessions() {
-    const list = [...this.tracked.values()].map((t) => t.info).sort((a, b) => a.id.localeCompare(b.id))
-    const json = JSON.stringify(list)
+    const list = [...this.tracked.values()]
+      .map((t) => t.info)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const json = JSON.stringify(list);
     if (json !== this.lastSessionsJson) {
-      this.lastSessionsJson = json
-      this.sink.sessions(list)
+      this.lastSessionsJson = json;
+      this.sink.sessions(list);
     }
   }
 
   private async poll() {
-    const out: NeuralEvent[] = []
+    const out: NeuralEvent[] = [];
     for (const t of this.tracked.values()) {
-      const lines = await t.tailer.read()
+      const lines = await t.tailer.read();
       for (const line of lines) {
         if (t.vsc) {
           for (const e of t.vsc.parse(line)) {
-            t.progress.onEvent(e)
-            t.mission.onEvent(e)
-            out.push(e)
+            t.progress.onEvent(e);
+            t.mission.onEvent(e);
+            out.push(e);
           }
-          continue
+          continue;
         }
-        let raw
+        let raw;
         try {
-          raw = JSON.parse(line)
+          raw = JSON.parse(line);
         } catch {
-          continue
+          continue;
         }
-        const e = normalize(raw, t.ctx)
-        if (!e) continue
-        if (e.kind === 'session' && e.cwd) {
-          t.info.cwd = e.cwd
-          t.info.project = e.project
+        const e = normalize(raw, t.ctx);
+        if (!e) continue;
+        if (e.kind === "session" && e.cwd) {
+          t.info.cwd = e.cwd;
+          t.info.project = e.project;
         }
-        t.progress.onEvent(e)
-        t.mission.onEvent(e)
-        const todos = todosEventFromRaw(raw, t.info.id)
-        if (todos) out.push(todos)
+        t.progress.onEvent(e);
+        t.mission.onEvent(e);
+        const todos = todosEventFromRaw(raw, t.info.id);
+        if (todos) out.push(todos);
         // Le changement de mode ne concerne que l'estimation globale : le renderer n'en a pas besoin
-        if (e.kind === 'mode') continue
-        out.push(e)
+        if (e.kind === "mode") continue;
+        out.push(e);
       }
-      if (lines.length && t.replayed) t.info.lastActivity = Date.now()
-      t.replayed = true
-      if (t.vsc) continue
-      await this.checkPlan(t)
-      await this.checkObjective(t)
-      await this.checkTodos(t, out)
+      if (lines.length && t.replayed) t.info.lastActivity = Date.now();
+      t.replayed = true;
+      if (t.vsc) continue;
+      await this.checkPlan(t);
+      await this.checkObjective(t);
+      await this.checkTodos(t, out);
     }
     if (out.length) {
       // Envoi par lots pour ne pas saturer l'IPC lors des rejeux.
-      for (let i = 0; i < out.length; i += 400) this.sink.events(out.slice(i, i + 400))
+      for (let i = 0; i < out.length; i += 400)
+        this.sink.events(out.slice(i, i + 400));
     }
   }
 
   private async checkPlan(t: Tracked) {
     try {
-      const p = join(t.dir, 'plan.md')
-      const st = await fs.stat(p)
+      const p = join(t.dir, "plan.md");
+      const st = await fs.stat(p);
       if (st.mtimeMs !== t.planMtime) {
-        t.planMtime = st.mtimeMs
-        t.progress.setPlan(await fs.readFile(p, 'utf8'))
+        t.planMtime = st.mtimeMs;
+        t.progress.setPlan(await fs.readFile(p, "utf8"));
       }
     } catch {
       /* pas de plan */
@@ -450,12 +570,12 @@ export class SessionManager {
 
   private async checkObjective(t: Tracked) {
     try {
-      const p = join(t.dir, 'autopilot-objective.json')
-      const st = await fs.stat(p)
-      if (st.mtimeMs === t.objectiveMtime) return
-      const o = parseObjective(JSON.parse(await fs.readFile(p, 'utf8')))
-      t.objectiveMtime = st.mtimeMs
-      t.mission.setObjective(o)
+      const p = join(t.dir, "autopilot-objective.json");
+      const st = await fs.stat(p);
+      if (st.mtimeMs === t.objectiveMtime) return;
+      const o = parseObjective(JSON.parse(await fs.readFile(p, "utf8")));
+      t.objectiveMtime = st.mtimeMs;
+      t.mission.setObjective(o);
     } catch {
       /* pas d'objectif, ou fichier en cours d'écriture : on réessaie au prochain passage */
     }
@@ -466,46 +586,48 @@ export class SessionManager {
    * une table vide ne remplace pas la liste d'un éventuel `update_todo`.
    */
   private async checkTodos(t: Tracked, out: NeuralEvent[]) {
-    const db = join(t.dir, 'session.db')
-    let sig = ''
+    const db = join(t.dir, "session.db");
+    let sig = "";
     try {
-      for (const f of [db, db + '-wal']) {
+      for (const f of [db, db + "-wal"]) {
         try {
-          const st = await fs.stat(f)
-          sig += `${st.mtimeMs}:${st.size};`
+          const st = await fs.stat(f);
+          sig += `${st.mtimeMs}:${st.size};`;
         } catch {
-          sig += '-;'
+          sig += "-;";
         }
       }
-      if (sig === t.dbSig || sig === '-;-;') return
-      t.dbSig = sig
-      const items = await readSessionTodos(db)
-      if (!items) return
-      const json = JSON.stringify(items)
-      if (json === (t.dbTodos ?? '[]')) return
-      if (!items.length && t.dbTodos == null) return
-      t.dbTodos = json
-      out.push({ kind: 'todos', sessionId: t.info.id, ts: Date.now(), items })
+      if (sig === t.dbSig || sig === "-;-;") return;
+      t.dbSig = sig;
+      const items = await readSessionTodos(db);
+      if (!items) return;
+      const json = JSON.stringify(items);
+      if (json === (t.dbTodos ?? "[]")) return;
+      if (!items.length && t.dbTodos == null) return;
+      t.dbTodos = json;
+      out.push({ kind: "todos", sessionId: t.info.id, ts: Date.now(), items });
     } catch {
       /* base verrouillée ou en cours d'écriture : nouvel essai au prochain changement */
-      t.dbSig = ''
+      t.dbSig = "";
     }
   }
 
   private emitProgress() {
-    for (const t of this.tracked.values()) this.sink.progress(t.progress.snapshot())
-    this.emitEstimates()
+    for (const t of this.tracked.values())
+      this.sink.progress(t.progress.snapshot());
+    this.emitEstimates();
   }
 
   /** Invite d'estimation d'une session (null = rien à estimer). */
   private promptFor(t: Tracked, now: number): string | null {
-    const m = t.mission
-    const start = m.startTs
-    if (start == null || m.completed || now - start < ESTIMATE_MIN_AGE_MS) return null
-    const plan = t.progress.snapshot(now)
-    const o = m.objective
+    const m = t.mission;
+    const start = m.startTs;
+    if (start == null || m.completed || now - start < ESTIMATE_MIN_AGE_MS)
+      return null;
+    const plan = t.progress.snapshot(now);
+    const o = m.objective;
     return buildPrompt({
-      objective: o?.objective ?? '',
+      objective: o?.objective ?? "",
       elapsedMs: now - start,
       turns: o?.turns ?? 0,
       tokens: o?.tokens ?? 0,
@@ -517,19 +639,22 @@ export class SessionManager {
       runFails: m.runFails,
       plan: plan.rough ? [] : plan.items,
       previous: this.estimator.get(t.info.id).est,
-      now
-    })
+      now,
+    });
   }
 
   /** Estimation globale des sessions longues (autopilot / goal) ; demande périodique au modèle pour les sessions actives. */
   private emitEstimates() {
-    const now = Date.now()
-    const list: EstimateInfo[] = []
+    const now = Date.now();
+    const list: EstimateInfo[] = [];
     for (const t of this.tracked.values()) {
-      const m = t.mission
-      if (!t.replayed || !m.qualifies) continue
-      if (!m.completed) this.estimator.tick(t.info.id, t.info.active && !t.info.dormant, () => this.promptFor(t, now))
-      const st = this.estimator.get(t.info.id)
+      const m = t.mission;
+      if (!t.replayed || !m.qualifies) continue;
+      if (!m.completed)
+        this.estimator.tick(t.info.id, t.info.active && !t.info.dormant, () =>
+          this.promptFor(t, now),
+        );
+      const st = this.estimator.get(t.info.id);
       const e = buildEstimate({
         sessionId: t.info.id,
         tracker: m,
@@ -538,26 +663,29 @@ export class SessionManager {
         now,
         dormant: t.info.dormant,
         nextAt: st.nextAt,
-        pending: st.pending
-      })
-      if (e) list.push(e)
+        pending: st.pending,
+      });
+      if (e) list.push(e);
     }
-    this.sink.estimates(list)
+    this.sink.estimates(list);
   }
 }
 
 /** Dossier de travail et titre d'une session, lus dans workspace.yaml (affichage local uniquement). */
 async function readMeta(dir: string): Promise<{ cwd: string; title: string }> {
   try {
-    const y = await fs.readFile(join(dir, 'workspace.yaml'), 'utf8')
-    const cwd = /^\s*(?:cwd|git_root|gitRoot|workspace|path):\s*["']?(.+?)["']?\s*$/m.exec(y)?.[1] ?? ''
-    const title = /^name:\s*["']?(.+?)["']?\s*$/m.exec(y)?.[1] ?? ''
-    return { cwd, title: title.length > 90 ? title.slice(0, 89) + '…' : title }
+    const y = await fs.readFile(join(dir, "workspace.yaml"), "utf8");
+    const cwd =
+      /^\s*(?:cwd|git_root|gitRoot|workspace|path):\s*["']?(.+?)["']?\s*$/m.exec(
+        y,
+      )?.[1] ?? "";
+    const title = /^name:\s*["']?(.+?)["']?\s*$/m.exec(y)?.[1] ?? "";
+    return { cwd, title: title.length > 90 ? title.slice(0, 89) + "…" : title };
   } catch {
-    return { cwd: '', title: '' }
+    return { cwd: "", title: "" };
   }
 }
 
 async function readCwd(dir: string): Promise<string> {
-  return (await readMeta(dir)).cwd
+  return (await readMeta(dir)).cwd;
 }
