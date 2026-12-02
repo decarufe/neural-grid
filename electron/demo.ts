@@ -151,7 +151,7 @@ export class DemoEngine {
       { kind: 'model', sessionId: s, ts: this.t, model: sim.model, effort: pick(['medium', 'high']) },
       { kind: 'user', sessionId: s, ts: this.t },
       // L'utilisateur démarre souvent par un skill explicite (`/nom`)
-      ...(Math.random() < 0.7 ? [this.skill(sim, p.skills[0], 'user')] : []),
+      ...(this.launchIdx === 1 || Math.random() < 0.7 ? [this.skill(sim, p.skills[0], 'user')] : []),
       this.todos(sim)
     ])
     this.publishSessions()
@@ -310,6 +310,8 @@ export class DemoEngine {
         sim.agent = { id, name, until: this.t + rnd(8000, 16000) }
         this.tool(sim, out, 'subagent', 'agents', name, 'task')
         out.push({ kind: 'subagent', sessionId: s, ts: this.t, phase: 'start', agentId: id, name, model: p.models[p.models.length - 1] })
+        // Un sous-agent charge souvent un skill de lui-même (implicite)
+        out.push(this.skill(sim, pick(p.skills), 'agent', id))
       } else this.tool(sim, out, 'read', 'view', `view ${pick(p.files)}`, 'view', undefined, agentId)
     } else {
       if (r < 0.55) this.tool(sim, out, 'command', 'powershell', pick(p.commands.filter((c) => /test|build|tsc|pytest|ruff|lint/.test(c))) ?? p.commands[0], 'powershell')

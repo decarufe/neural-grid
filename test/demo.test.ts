@@ -1,0 +1,43 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { NeuralEvent } from '../shared/types'
+import { DemoEngine } from '../electron/demo'
+
+/** Générateur pseudo-aléatoire déterministe (LCG) pour rendre la démo reproductible. */
+function seeded(seed: number) {
+  let s = seed >>> 0
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    return s / 2 ** 32
+  }
+}
+
+function run(seed: number, ms: number): NeuralEvent[] {
+  vi.useFakeTimers({ now: 1_700_000_000_000 })
+  vi.spyOn(Math, 'random').mockImplementation(seeded(seed))
+  const events: NeuralEvent[] = []
+  const demo = new DemoEngine({ events: (e) => events.push(...e), sessions: () => {}, progress: () => {}, estimates: () => {} } as never)
+  demo.start()
+  vi.advanceTimersByTime(ms)
+  demo.stop()
+  return events
+}
+
+describe('démo : skills', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('montre au moins un skill explicite et un implicite en 20 s', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const skills = run(seed, 20_000).filter((e): e is Extract<NeuralEvent, { kind: 'skill' }> => e.kind === 'skill')
+      expect(skills.some((e) => e.trigger === 'user'), `graine ${seed} : explicite`).toBe(true)
+      expect(skills.some((e) => e.trigger === 'agent'), `graine ${seed} : implicite`).toBe(true)
+    }
+  })
+
+  it('lit parfois un SKILL.md sans l’invoquer', () => {
+    const reads = run(3, 120_000).filter((e) => e.kind === 'tool' && e.phase === 'start' && e.skill)
+    expect(reads.length).toBeGreaterThan(0)
+  })
+})
