@@ -1,8 +1,9 @@
-import type { EstimateInfo, ProgressInfo, TodoItem, TodoStatus } from '../../shared/types'
+import type { ProgressInfo, TodoItem, TodoStatus } from '../../shared/types'
 import type { SettingsStore } from '../settings'
 import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
 import { hmDay, hms } from '../../shared/format'
+import { aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost } from '../derive'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const ICON: Record<string, string> = { command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·' }
@@ -172,25 +173,21 @@ export class Hud {
   }
 
   private renderCredits(sessions: SessionState[], now: number) {
-    const nano = sessions.reduce((a, s) => a + s.nano, 0)
-    const premium = sessions.reduce((a, s) => a + s.premiumTotal, 0)
-    const rate = sessions.reduce((a, s) => a + s.rate(now), 0) // nano/ms
-    this.credits.set(nano / 1e9)
-    $('credits-premium').textContent = fmtPremium(premium)
-    $('credits-rate').textContent = ((rate * 60_000) / 1e9).toFixed(2)
+    const totals = creditTotals(sessions, now)
+    const nano = totals.credits * 1e9
+    this.credits.set(totals.credits)
+    $('credits-premium').textContent = fmtPremium(totals.premium)
+    $('credits-rate').textContent = totals.ratePerMin.toFixed(2)
 
     // Projection : crédits supplémentaires d'ici la fin estimée de chaque session
-    let projectedExtra = 0
     let until = now
     for (const s of sessions) {
       const p = s.progress
       if (!p || p.state === 'done' || p.etaMs == null) continue
-      const r = s.rate(now)
-      projectedExtra += r * p.etaMs
       until = Math.max(until, now + p.etaMs)
     }
-    const projected = (nano + projectedExtra) / 1e9
-    $('credits-proj').textContent = until > now ? projected.toFixed(1) : '—'
+    const projectedExtra = totals.projected != null ? totals.projected * 1e9 - nano : 0
+    $('credits-proj').textContent = until > now && totals.projected != null ? totals.projected.toFixed(1) : '—'
 
     const first = Math.min(...sessions.map((s) => s.credit[0]?.t ?? now), now)
     // Fenêtre : depuis le premier crédit (max 3 h), au moins 10 min
@@ -254,23 +251,14 @@ export class Hud {
   }
 
   private renderModels(sessions: SessionState[]) {
-    const agg = new Map<string, { nano: number; calls: number }>()
-    for (const s of sessions)
-      for (const [m, v] of s.models) {
-        const a = agg.get(m) ?? { nano: 0, calls: 0 }
-        a.nano += v.nano
-        a.calls += v.calls
-        agg.set(m, a)
-      }
-    const list = [...agg.entries()].sort((a, b) => b[1].nano - a[1].nano || b[1].calls - a[1].calls)
-    const useNano = list.some(([, v]) => v.nano > 0)
+    const list = aggregateModels(sessions)
+    const useNano = list.some((v) => v.nano > 0)
     const colors = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c']
-    const slices = list.map(([, v], i) => ({ value: useNano ? v.nano : v.calls, color: colors[i % colors.length] }))
+    const slices = list.map((v, i) => ({ value: useNano ? v.nano : v.calls, color: colors[i % colors.length] }))
     drawDonut($('c-models') as HTMLCanvasElement, slices, String(list.length), (performance.now() - this.start) / 1000)
-    const total = slices.reduce((a, s) => a + s.value, 0) || 1
     $('models-list').innerHTML = list
       .slice(0, 6)
-      .map(([m, v], i) => `<div class="row" style="--c:${colors[i % colors.length]}"><span>${esc(m)}</span><b>${Math.round(((useNano ? v.nano : v.calls) / total) * 100)}% · ${v.calls}</b></div>`)
+      .map((v, i) => `<div class="row" style="--c:${colors[i % colors.length]}"><span>${esc(v.model)}</span><b>${Math.round(v.share * 100)}% · ${v.calls}</b></div>`)
       .join('')
   }
 
@@ -304,23 +292,11 @@ export class Hud {
   }
 
   private renderTools(sessions: SessionState[], now: number) {
-    const agg = new Map<string, { category: string; group: string; count: number; fails: number; done: number; totalMs: number; last: number; running: number; subs: Map<string, number> }>()
-    for (const s of sessions)
-      for (const t of s.tools.values()) {
-        const a = agg.get(t.key) ?? { category: t.category, group: t.group, count: 0, fails: 0, done: 0, totalMs: 0, last: 0, running: 0, subs: new Map() }
-        a.count += t.count
-        a.fails += t.fails
-        a.done += t.done
-        a.totalMs += t.totalMs
-        a.last = Math.max(a.last, t.last)
-        if (!s.info?.dormant) a.running += t.running
-        for (const [k, v] of t.subs) a.subs.set(k, (a.subs.get(k) ?? 0) + v)
-        agg.set(t.key, a)
-      }
+    const tools = aggregateTools(sessions)
 
     // Répartition par catégorie
     const cats = new Map<string, number>()
-    for (const t of agg.values()) cats.set(t.category, (cats.get(t.category) ?? 0) + t.count)
+    for (const t of tools) cats.set(t.category, (cats.get(t.category) ?? 0) + t.count)
     const total = [...cats.values()].reduce((a, b) => a + b, 0) || 1
     const catList = [...cats.entries()].sort((a, b) => b[1] - a[1])
     const CAT_LABEL: Record<string, string> = { command: 'CMD', edit: 'EDIT', read: 'READ', skill: 'SKILL', mcp: 'MCP', subagent: 'AGENT', web: 'WEB', system: 'TOOL' }
@@ -331,7 +307,7 @@ export class Hud {
       .map(([c, n]) => `<span style="--c:${CAT_COLOR[c as keyof typeof CAT_COLOR]}">${CAT_LABEL[c] ?? c} <b>${n}</b> <em>${Math.round((n / total) * 100)}%</em></span>`)
       .join('')
 
-    const list = [...agg.values()].sort((a, b) => b.count - a.count).slice(0, this.settings.value.content.toolsRows)
+    const list = tools.slice(0, this.settings.value.content.toolsRows)
     const max = Math.max(1, ...list.map((t) => t.count))
     $('tools-list').innerHTML = list
       .map((t) => {
@@ -443,30 +419,16 @@ export class Hud {
 
   /** Estimation globale des sessions longues (autopilot / goal) : début, fin estimée, progression. */
   private renderEstimate(all: SessionState[], now: number) {
-    type Row = { s: SessionState; e: EstimateInfo }
-    const rows = all
-      .map((s) => ({ s, e: this.store.estimates.get(s.id) }))
-      .filter((x): x is Row => !!x.e)
-      .sort((a, b) => Number(a.e.state === 'done') - Number(b.e.state === 'done') || a.e.startTs - b.e.startTs)
-    if (!rows.length) {
+    const g = globalEstimate(all, this.store.estimates, now)
+    if (!g) {
       const html = '<div class="est-empty">Aucune session autopilot ou goal détectée.<br/>Ce panneau estime le début, la fin et la progression des sessions longues.</div>'
       if (html !== this.estHtml) $('estimate').innerHTML = this.estHtml = html
       return
     }
-    const start = Math.min(...rows.map((r) => r.e.startTs))
-    const ends = rows.map((r) => r.e.endTs).filter((x): x is number => x != null)
-    const unknownEnd = rows.some((r) => r.e.state !== 'done' && r.e.endTs == null)
-    const end = ends.length ? Math.max(...ends) : null
-    // Progression globale : moyenne des sessions pondérée par leur durée totale estimée
-    let weight = 0
-    let acc = 0
-    for (const { e } of rows) {
-      const span = Math.max(60_000, (e.endTs ?? now) - e.startTs)
-      weight += span
-      acc += e.ratio * span
-    }
-    const ratio = weight ? acc / weight : 0
-    const pct = Math.round(ratio * 100)
+    const byId = new Map(all.map((s) => [s.id, s]))
+    const rows = g.rows.map((r) => ({ s: byId.get(r.sessionId)!, e: r.e }))
+    const { startTs: start, endTs: end, unknownEnd } = g
+    const pct = Math.round(g.ratio * 100)
     const left = end != null && end > now ? `<small>reste ${fmtDur(end - now)}</small>` : end != null && rows.some((r) => r.e.state !== 'done') ? '<small>dépassée</small>' : ''
     const summary = `<div class="est-sum">
         <div><label>DÉBUT</label><b>${this.hmDay(start, now)}</b></div>
@@ -511,10 +473,8 @@ export class Hud {
   }
 
   private projectedCost(s: SessionState, p: ProgressInfo | null): string {
-    if (!p) return '—'
-    if (p.state === 'done' || p.ratio >= 1) return s.credits.toFixed(1)
-    if (p.ratio > 0.02) return (s.credits / p.ratio).toFixed(1)
-    return '—'
+    const c = projectedCost(s, p)
+    return c == null ? '—' : c.toFixed(1)
   }
 }
 
