@@ -122,6 +122,34 @@ Champs utilisés :
 Pour nommer les sous-agents, lire aussi `subagent.started` / `subagent.completed` / `subagent.failed`
 (`agentId` à la racine ou `data.toolCallId`, nom dans `data.agentDisplayName` ou `data.agentName`).
 
+**Chargement d'un skill : `skill.invoked` et `skill.invoked_ref`.** Copilot CLI émet l'un de ces événements chaque
+fois qu'un skill est chargé, qu'il soit invoqué par l'utilisateur (`/nom`) ou choisi par l'agent :
+
+```json
+{"type":"skill.invoked",
+ "data":{"name":"brainstorming","trigger":"user-invoked","source":"plugin",
+         "content":"…","description":"…"},
+ "timestamp":"2026-11-17T02:55:45.000Z",
+ "agentId":"…"}
+```
+
+| Champ | Usage |
+| --- | --- |
+| `data.name` | nom du skill (tronqué à 60 caractères) |
+| `data.trigger` | `user-invoked` → **explicite** ; toute autre valeur (`agent-invoked`) → **implicite** |
+| `data.source` | origine : `project`, `plugin`, `personal-agents`, `custom`… (tronquée à 24 caractères) |
+| `agentId` (racine) | présent si le skill est chargé par un sous-agent |
+
+`data.content` (le texte du skill), `data.description` et tout chemin éventuel ne sont **jamais** conservés. Ces
+événements deviennent `{ kind: 'skill', name, trigger: 'user' | 'agent', source?, agentId? }`. Les compteurs explicite et
+implicite viennent **seulement** d'eux : l'appel à l'outil `skill` reste compté dans le tableau des outils (catégorie
+`skill`, échecs « Skill not found »), sans double compte.
+
+**Lecture directe d'un `SKILL.md`.** Un agent peut aussi lire un skill sans l'invoquer, avec `view` (ou
+`str_replace_based_edit_tool` en commande `view`). Quand `arguments.path` se termine par `<nom>/SKILL.md`
+(`/[\\/]([^\\/]+)[\\/]SKILL\.md$/i`, insensible à la casse), l'événement `tool` porte `skill: <nom>` (dossier parent) ; il
+est compté comme **lecture** (au démarrage de l'appel seulement), à part de l'explicite et de l'implicite.
+
 > `data.error.message` est disponible sur les échecs mais n'est **pas** exploité aujourd'hui. Si vous l'affichez,
 > tronquez-le et considérez qu'il peut contenir des données de l'utilisateur.
 
