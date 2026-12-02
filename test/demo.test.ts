@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NeuralEvent } from '../shared/types'
 import { DemoEngine } from '../electron/demo'
+import type { WatcherSink } from '../electron/watcher'
 
 /** Générateur pseudo-aléatoire déterministe (LCG) pour rendre la démo reproductible. */
 function seeded(seed: number) {
@@ -15,7 +16,8 @@ function run(seed: number, ms: number): NeuralEvent[] {
   vi.useFakeTimers({ now: 1_700_000_000_000 })
   vi.spyOn(Math, 'random').mockImplementation(seeded(seed))
   const events: NeuralEvent[] = []
-  const demo = new DemoEngine({ events: (e) => events.push(...e), sessions: () => {}, progress: () => {}, estimates: () => {} } as never)
+  const sink: WatcherSink = { events: (e) => events.push(...e), sessions: () => {}, progress: () => {}, estimates: () => {} }
+  const demo = new DemoEngine(sink)
   demo.start()
   vi.advanceTimersByTime(ms)
   demo.stop()
