@@ -56,6 +56,14 @@ export interface FeedSnapshot {
   events(sessionId?: string, limit?: number): EventLine[]
 }
 
+/**
+ * Estimateur passé à SessionManager. Sans --ai-estimate : un estimateur désactivé, donc aucun appel au modèle
+ * (l'app Electron ouverte en même temps paie déjà les siens). Avec : undefined, l'estimateur par défaut du watcher.
+ */
+export function liveEstimator(aiEstimate: boolean): ModelEstimator | undefined {
+  return aiEstimate ? undefined : new ModelEstimator({ enabled: false, run: async () => '' })
+}
+
 /** Nombre de lignes conservées dans le journal. */
 export const EVENT_RING = 2000
 const TICK_MS = 500
@@ -177,9 +185,7 @@ export class Feed {
   private createLive(sink: WatcherSink): Source {
     if (this.deps.createLive) return this.deps.createLive(sink)
     const o = this.opts
-    // Sans --ai-estimate, aucun appel au modèle : l'app Electron ouverte en même temps paierait déjà les siens.
-    const estimator = o.aiEstimate ? undefined : new ModelEstimator({ enabled: false, run: async () => '' })
-    const m = new SessionManager(sink, this.home, estimator, o.vscode ? vscodeUserDirs() : [])
+    const m = new SessionManager(sink, this.home, liveEstimator(o.aiEstimate), o.vscode ? vscodeUserDirs() : [])
     m.setConfig({ maxSessions: o.maxSessions, retentionMin: o.retentionMin, aiEstimate: o.aiEstimate, autoDiscover: true, pinned: [], hidden: [] })
     return m
   }

@@ -90,6 +90,48 @@ Pour une session en autopilot ou avec un objectif actif, l'application demande t
 - **Traces** : chaque appel crée une session Copilot éphémère ; elle est masquée dans l'application puis supprimée de `session-state`.
 - **Désactiver** : `NEURAL_AI_ESTIMATE=0`. Sans modèle (CLI introuvable, échec, désactivé), l'estimation retombe sur le plan puis sur l'heuristique.
 
+## Application terminal (TUI)
+
+Une vue texte des mêmes sessions, pour suivre les agents sans ouvrir la fenêtre : une ligne par session (état, attente de réponse, progression, ETA, crédits, contexte, travaux en cours), puis le détail d'une session au besoin.
+
+```bash
+pnpm tui          # sessions réelles
+pnpm tui --demo   # simulation
+```
+
+| Option | Défaut | Effet |
+|---|---|---|
+| `--demo` | non | démarre en simulation |
+| `--max <n>` | 10 | nombre maximal de sessions suivies (1 à 50) |
+| `--retention <min>` | 60 | durée de rétention en minutes (15 à 10080) |
+| `--no-vscode` | — | ignore les sessions Copilot Chat de VS Code |
+| `--ai-estimate` | non | active l'estimation de fin par le modèle |
+| `--no-bell` | — | pas de cloche du terminal pour les alertes critiques |
+| `--home <dossier>` | — | dossier de Copilot CLI, prioritaire sur `COPILOT_HOME` |
+| `-h`, `--help` | — | affiche l'aide |
+
+| Touche | Action |
+|---|---|
+| `↑` `↓` (ou `k` `j`) | choisir une session ; dans le détail, faire défiler |
+| `Entrée`, `→` ou `l` | ouvrir le détail de la session |
+| `Échap`, `←`, `h` ou `Retour arrière` | fermer la surcouche, revenir à la vue globale |
+| `1`–`9` | ouvrir le détail de la session n |
+| `Tab` / `Maj+Tab` | onglet suivant / précédent (Résumé, Outils, Journal) |
+| `?` | aide |
+| `n` | notifications |
+| `a` | acquitter les alertes et les notifications |
+| `d` | basculer entre le live et la démo |
+| `q` (ou `Ctrl+C`) | quitter |
+
+**Vue globale** : crédits AIU, premium, rythme et projection ; alertes de permission ou de question ; une ligne par session ; estimation globale autopilot ; CPU et RAM ; durées de compilation et de tests. **Détail** : progression, ETA et coût projeté, travaux en exécution, todos et plan (Résumé) ; outils, modèles, tokens, contexte, opérations et fichiers édités (Outils) ; journal des événements (Journal). Les données viennent des mêmes fichiers que l'application (voir « Source des données »), en lecture seule ; aucun port n'est ouvert. Une alerte critique fait retentir la cloche du terminal.
+
+Deux différences avec l'application :
+
+- **Pas de bascule automatique en démo** : sans session, la TUI affiche un écran vide ; la démo ne démarre qu'avec `--demo` ou la touche `d`.
+- **Estimation par le modèle désactivée par défaut** (`--ai-estimate` pour l'activer) : l'application ouverte en même temps paie déjà ses propres appels.
+
+Terminal conseillé : Windows Terminal, ou tout terminal UTF-8 avec couleurs 24 bits. Le terminal est restauré à la sortie (écran précédent, curseur visible), y compris après `Ctrl+C` ou une erreur.
+
 ## Auto-test visuel
 
 ```bash

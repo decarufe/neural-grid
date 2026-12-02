@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { NeuralEvent, SessionInfo } from '../../shared/types'
 import type { WatcherSink } from '../../electron/watcher'
-import { EVENT_RING, Feed, type FeedOptions, type Source } from '../../tui/feed'
+import { EVENT_RING, Feed, liveEstimator, type FeedOptions, type Source } from '../../tui/feed'
 
 const OPTS: FeedOptions = { mode: 'live', home: '/nulle-part', vscode: false, maxSessions: 5, retentionMin: 60, aiEstimate: false, sys: false }
 
@@ -137,4 +137,11 @@ describe('Feed : intégration avec SessionManager', () => {
       rmSync(home, { recursive: true, force: true })
     }
   }, 10_000)
+})
+
+describe('Feed : estimation par le modèle', () => {
+  it('désactivée par défaut : aucun appel au modèle', () => {
+    expect(liveEstimator(false)?.enabled).toBe(false)
+    expect(liveEstimator(true)).toBeUndefined()
+  })
 })
