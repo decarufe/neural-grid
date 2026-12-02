@@ -2,7 +2,10 @@
 
 const BLOCKS = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
 
-/** Rééchantillonne vers `width` colonnes : chaque colonne additionne son groupe de valeurs (une valeur répétée s'il en manque). */
+/**
+ * Rééchantillonne vers `width` colonnes : chaque colonne prend la moyenne de son groupe de valeurs (une valeur répétée
+ * s'il en manque). Les valeurs sont des débits : une somme gonflerait les groupes plus gros que les autres.
+ */
 function resample(values: number[], width: number): number[] {
   const n = values.length
   if (!n) return new Array(width).fill(0)
@@ -11,7 +14,7 @@ function resample(values: number[], width: number): number[] {
     const end = Math.max(start + 1, Math.floor(((i + 1) * n) / width))
     let sum = 0
     for (let k = start; k < end; k++) sum += Math.max(0, values[k] ?? 0)
-    return sum
+    return sum / (end - start)
   })
 }
 
