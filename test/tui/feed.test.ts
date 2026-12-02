@@ -156,7 +156,7 @@ describe("Feed", () => {
         ts: Date.now(),
         kind: "wait",
         phase: "start",
-        reason: "question",
+        reason: "permission",
         requestId: "q1",
       },
     ]);
