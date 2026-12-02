@@ -3,11 +3,17 @@ import type { DetailVM, SessionRow, OverviewVM } from '../../tui/view-model'
 
 export const NOW = new Date(2026, 11, 2, 14, 32, 5).getTime()
 
+/** Débit de tokens sur 10 min (61 seaux) : silence au début, puis une vague jusqu'à 48k/min. */
+export const SERIES = Array.from({ length: 61 }, (_, i) => (i < 10 ? 0 : Math.round(24_000 + 24_000 * Math.sin(i / 5))))
+
+const line = (sessionId: string, name: string, color: string, ago: number, icon: string, tone: 'command' | 'edit' | 'skill', text: string, error = false) =>
+  ({ ts: NOW - ago, sessionId, name, color, text: { icon, tone, text, error } })
+
 export function row(over: Partial<SessionRow> = {}): SessionRow {
   return {
     id: 'id-' + (over.name ?? 'x'), index: 1, name: 'x', color: '#00f0ff', status: 'working', waitSince: null,
     model: 'gpt-5', effort: '', ratio: 0.25, etaMs: null, credits: 2.1, projected: null, context: 0.31,
-    running: { subagents: 0, commands: 0, tools: 0 }, activity: '', lastActivity: NOW, ...over
+    running: { subagents: 0, commands: 0, tools: 0 }, activity: '', lastActivity: NOW, spark: SERIES, ...over
   }
 }
 
@@ -31,6 +37,17 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     rows,
     unacked: 3,
     source: { home: 'C:/Users/u/.copilot', retentionMin: 60 },
+    tokens: { input: 1_200_000, output: 80_000, cacheRead: 864_000, reasoning: 12_000, cachePct: 72, series: SERIES, last10: 312_000, peakPerMin: 48_000 },
+    skills: [
+      { name: 'brainstorming', user: 2, agent: 1, read: 0, last: NOW - 60_000 },
+      { name: 'test-discipline', user: 0, agent: 0, read: 4, last: NOW - 120_000 }
+    ],
+    log: [
+      line('api', 'api-server', '#00f0ff', 30_000, '✦', 'skill', 'SKILL brainstorming · explicite'),
+      line('web', 'web-ui', '#ff2bd6', 20_000, '❯', 'command', 'COMMAND pnpm test'),
+      line('web', 'web-ui', '#ff2bd6', 10_000, '❯', 'command', 'FAIL bash pnpm test', true),
+      line('api', 'api-server', '#00f0ff', 5_000, '✎', 'edit', 'EDIT src/db/schema.ts')
+    ],
     ...over
   }
 }
@@ -56,6 +73,8 @@ export function detail(over: Partial<DetailVM> = {}): DetailVM {
     models: [{ model: 'gpt-5', nano: 2.1e9, calls: 12, share: 1 }],
     files: [{ path: 'src/app.ts', edits: 5 }],
     events: [],
+    series: SERIES,
+    skills: [{ name: 'tdd', user: 1, agent: 2, read: 3, last: NOW - 30_000 }],
     ...over
   }
 }

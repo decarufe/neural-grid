@@ -2,11 +2,12 @@
 import type { EstimateInfo, ProgressInfo, RunKind, TodoItem } from '../shared/types'
 import type { RunningCounts, RunningItem } from '../shared/activity'
 import type { WaitReason } from '../src/alerts'
-import { RUN_KINDS, RUN_META, type SessionState } from '../src/state'
+import { BUCKET_MS, RUN_KINDS, RUN_META, type SessionState } from '../src/state'
 import {
-  aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus,
-  type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type ToolAgg
+  aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, tokenRate, tokenTotals,
+  type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type SkillAgg, type TokenTotals, type ToolAgg
 } from '../src/derive'
+import type { EventText } from '../src/event-text'
 import type { EventLine, FeedSnapshot } from './feed'
 
 export interface SessionRow {
@@ -29,6 +30,17 @@ export interface SessionRow {
   /** todo en cours, sinon étape courante du plan, sinon phase */
   activity: string
   lastActivity: number
+  /** débit de tokens (tokens/min) par seau de 10 s sur 10 min ; vide pour une session dormante */
+  spark: number[]
+}
+
+/** Ligne du journal combiné de la vue globale, préfixée par sa session. */
+export interface LogLine {
+  ts: number
+  sessionId: string
+  name: string
+  color: string
+  text: EventText
 }
 
 export interface RunSummary {
@@ -51,6 +63,11 @@ export interface OverviewVM {
   rows: SessionRow[]
   unacked: number
   source: { home: string; retentionMin: number }
+  /** series : tokens/min par seau de 10 s ; last10 : tokens consommés sur la fenêtre ; peakPerMin : max de la série */
+  tokens: TokenTotals & { series: number[]; last10: number; peakPerMin: number }
+  skills: SkillAgg[]
+  /** 60 dernières lignes, toutes sessions, les plus récentes à la fin */
+  log: LogLine[]
 }
 
 export interface DetailVM {
@@ -77,12 +94,18 @@ export interface DetailVM {
   files: { path: string; edits: number }[]
   /** 200 au plus, les plus récents à la fin */
   events: EventLine[]
+  /** tokens/min par seau de 10 s sur 10 min */
+  series: number[]
+  skills: SkillAgg[]
 }
 
 const RANK: Record<SessionStatus, number> = { permission: 0, question: 0, working: 1, waiting: 2, idle: 3, done: 4, dormant: 5 }
 const NO_RUNNING: RunningCounts = { subagents: 0, commands: 0, tools: 0 }
 export const MAX_FILES = 15
 export const MAX_EVENTS = 200
+export const MAX_LOG = 60
+/** couleur d'une ligne de journal dont la session n'est plus suivie */
+const GONE_COLOR = '#7f8c99'
 
 function activityText(s: SessionState): string {
   const todo = s.todos.find((t) => t.status === 'in_progress')
@@ -114,7 +137,8 @@ function buildRows(snap: FeedSnapshot, now: number): { rows: SessionRow[]; byId:
       context: s.contextMax > 0 ? s.contextUsed / s.contextMax : null,
       running: s.info?.dormant ? { ...NO_RUNNING } : s.activity.counts(now),
       activity: activityText(s),
-      lastActivity: s.info?.lastActivity ?? s.lastTs
+      lastActivity: s.info?.lastActivity ?? s.lastTs,
+      spark: s.info?.dormant ? [] : tokenRate([s], now)
     }
   })
   rows.sort((a, b) => RANK[a.status] - RANK[b.status] || b.lastActivity - a.lastActivity || a.id.localeCompare(b.id))
@@ -127,6 +151,7 @@ export function overviewVM(snap: FeedSnapshot, now: number): OverviewVM {
   const sessions = snap.store.list()
   const m = snap.store.machine
   const latest = m.latest
+  const series = tokenRate(sessions, now)
   return {
     mode: snap.mode,
     now,
@@ -151,7 +176,19 @@ export function overviewVM(snap: FeedSnapshot, now: number): OverviewVM {
     estimate: globalEstimate(sessions, snap.store.estimates, now),
     rows,
     unacked: snap.unacked,
-    source: snap.source
+    source: snap.source,
+    tokens: {
+      ...tokenTotals(sessions),
+      series,
+      // chaque valeur est un débit par minute sur un seau de 10 s
+      last10: Math.round(series.reduce((a, v) => a + v, 0) * (BUCKET_MS / 60_000)),
+      peakPerMin: Math.max(0, ...series)
+    },
+    skills: aggregateSkills(sessions),
+    log: snap.events(undefined, MAX_LOG).map((l) => {
+      const s = snap.store.sessions.get(l.sessionId)
+      return { ts: l.ts, sessionId: l.sessionId, name: s?.name ?? l.sessionId.slice(0, 8), color: s?.color ?? GONE_COLOR, text: l.text }
+    })
   }
 }
 
@@ -197,6 +234,8 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number): DetailVM 
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, MAX_FILES)
       .map(([path, edits]) => ({ path, edits })),
-    events: snap.events(id, MAX_EVENTS)
+    events: snap.events(id, MAX_EVENTS),
+    series: tokenRate([s], now),
+    skills: aggregateSkills([s])
   }
 }

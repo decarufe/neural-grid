@@ -106,3 +106,66 @@ describe('detailVM', () => {
     expect(vm.row.id).toBe('a')
   })
 })
+
+type UsageEvent = Extract<NeuralEvent, { kind: 'usage' }>
+const usage = (id: string, ts: number, over: Partial<UsageEvent> = {}): UsageEvent => ({
+  sessionId: id, ts, kind: 'usage', model: 'm', input: 1000, output: 100, cacheRead: 600, cacheWrite: 0, reasoning: 50,
+  nanoAiu: 0, premium: 0, durationMs: 0, maxPrompt: 0, ...over
+})
+const line = (sessionId: string, ts: number, text: string): EventLine => ({ ts, sessionId, text: { icon: '·', tone: 'system', text, error: false } })
+
+describe('consommation, journal combiné et skills', () => {
+  it('log mélange les sessions avec leur nom et leur couleur, 60 lignes au plus', () => {
+    const st = new Store()
+    st.setInfos([info('api-server'), info('web-ui')])
+    const lines = Array.from({ length: 70 }, (_, i) => line(i % 2 ? 'web-ui' : 'api-server', NOW - 70_000 + i * 1000, 'e' + i))
+    lines.push(line('gone-session-123', NOW, 'orpheline'))
+    const vm = overviewVM(snap(st, new Map(), lines), NOW)
+    expect(vm.log).toHaveLength(60)
+    const last = vm.log[vm.log.length - 1]
+    expect(last).toMatchObject({ sessionId: 'gone-session-123', name: 'gone-ses' })
+    const prev = vm.log[vm.log.length - 2]
+    expect(prev).toMatchObject({ sessionId: 'web-ui', name: 'web-ui', color: st.get('web-ui').color, text: { text: 'e69' } })
+    expect(new Set(vm.log.map((l) => l.name))).toEqual(new Set(['api-server', 'web-ui', 'gone-ses']))
+  })
+
+  it('tokens globaux : totaux, série 10 min, consommation sur la fenêtre et pic', () => {
+    const st = new Store()
+    st.setInfos([info('a'), info('b')])
+    st.get('a').apply(usage('a', NOW - 5_000))
+    st.get('b').apply(usage('b', NOW - 65_000, { input: 2000, cacheRead: 0, output: 0, reasoning: 0 }))
+    const t = overviewVM(snap(st), NOW).tokens
+    expect(t).toMatchObject({ input: 3000, output: 100, cacheRead: 600, reasoning: 50, cachePct: 20 })
+    expect(t.series).toHaveLength(61)
+    expect(t.last10).toBe(1150 + 2000)
+    expect(t.peakPerMin).toBe(2000 * 6)
+  })
+
+  it('spark d’une session suit ses usages ; vide pour une session dormante', () => {
+    const st = new Store()
+    st.setInfos([info('a'), info('z', { dormant: true })])
+    st.get('a').apply(usage('a', NOW - 5_000))
+    st.get('z').apply(usage('z', NOW - 5_000))
+    const rows = overviewVM(snap(st), NOW).rows
+    const a = rows.find((r) => r.id === 'a')!
+    expect(a.spark).toHaveLength(61)
+    expect(a.spark.findIndex((v) => v > 0)).toBe(59)
+    expect(rows.find((r) => r.id === 'z')!.spark).toEqual([])
+  })
+
+  it('skills : vue globale additionnée, détail de la session seule avec sa série', () => {
+    const st = new Store()
+    st.setInfos([info('a'), info('b')])
+    const a = st.get('a')
+    a.apply({ sessionId: 'a', ts: NOW - 3000, kind: 'skill', name: 'tdd', trigger: 'user' })
+    a.apply({ sessionId: 'a', ts: NOW - 2000, kind: 'skill', name: 'tdd', trigger: 'agent' })
+    a.apply({ sessionId: 'a', ts: NOW - 1000, kind: 'tool', phase: 'start', callId: 'v', tool: 'view', category: 'read', group: 'view', label: 'SKILL.md', skill: 'tdd' })
+    a.apply(usage('a', NOW - 5_000))
+    st.get('b').apply({ sessionId: 'b', ts: NOW, kind: 'skill', name: 'tdd', trigger: 'user' })
+    expect(overviewVM(snap(st), NOW).skills[0]).toMatchObject({ name: 'tdd', user: 2, agent: 1, read: 1 })
+    const d = detailVM(snap(st), 'a', NOW)!
+    expect(d.skills).toEqual([{ name: 'tdd', user: 1, agent: 1, read: 1, last: NOW - 1000 }])
+    expect(d.series).toHaveLength(61)
+    expect(d.series[59]).toBeGreaterThan(0)
+  })
+})
