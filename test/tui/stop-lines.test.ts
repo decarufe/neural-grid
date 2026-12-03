@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { CandidateView, CandidatesResult, StopReport } from '../../shared/types'
 import type { CommandRec } from '../../src/state'
 import { lineWidth, type Line } from '../../tui/ui/lines'
-import { moveStop, stopCursorLine, stopLines, stopTargetOptions, toggleStop, type StopStep } from '../../tui/ui/stop-lines'
+import { confirmFits, moveStop, stopCursorLine, stopLines, stopTargetOptions, toggleStop, type StopStep } from '../../tui/ui/stop-lines'
 import { NOW } from './fixtures'
 
 const C = (over: Partial<CandidateView> = {}): CandidateView => ({ token: 't'.repeat(32), pid: 18244, name: 'node.exe', cmd: 'node C:\\w\\vitest.mjs run', ageMs: 872_000, descendants: 3, preselected: true, ...over })
@@ -119,5 +119,44 @@ describe('état de l’arrêt', () => {
     const lines = txt(stopLines(s, NOW, 80))
     expect(lines[stopCursorLine(s, NOW, 80)]).toContain('▸')
     expect(lines[stopCursorLine(s, NOW, 80)]).toContain('101')
+  })
+})
+
+describe('confirmation et hauteur du terminal', () => {
+  const many = (n: number, over: Partial<CandidateView> = {}) => Array.from({ length: n }, (_, i) => C({ pid: 1000 + i, token: String(i % 10).repeat(32), name: `proc${i}.exe`, cmd: 'node ' + 'x'.repeat(250), ...over }))
+  const confirm = (chosen: CandidateView[], target: 'command' | 'subagent' | 'agent') => ({ step: 'confirm', chosen, target }) as StopStep
+  const WARNINGS = ['le sous-agent continue : ses commandes arrêtées lui reviennent en échec', 'arrête toutes les commandes de ce shell', 'la session sera fermée ; le tour en cours est perdu']
+
+  it('à toute hauteur utile, la question, o / N et toutes les mises en garde sont visibles, la liste est bornée', () => {
+    const s = confirm([...many(5), C({ pid: 77, name: 'pwsh.exe', warning: 'shell' }), C({ pid: 78, name: 'agent.exe', warning: 'agent' })], 'subagent')
+    expect(confirmFits(s, 100, 3)).toBe(false)
+    for (const width of [80, 100]) for (let h = 8; h <= 40; h++) {
+      expect(confirmFits(s, width, h)).toBe(true)
+      const lines = stopLines(s, NOW, width, h)
+      const t = txt(lines).join('\n')
+      expect(lines.length).toBeLessThanOrEqual(h)
+      expect(t).toContain('Arrêter ces 7 processus ?')
+      expect(t).toContain('o / N')
+      for (const w of WARNINGS) expect(t).toContain(w)
+      for (const l of lines) expect(lineWidth(l)).toBeLessThanOrEqual(width)
+      expect(t).toContain('Arrêter 1000 proc0.exe') // au moins le premier est montré
+      const shown = (t.match(/^Arrêter \d+ /gm) ?? []).length
+      if (shown < 7) expect(t).toContain(`… et ${7 - shown} autre${7 - shown > 1 ? 's' : ''} processus`)
+    }
+  })
+  it('un seul processus tient dans une hauteur minimale ; sans place, la confirmation est refusée et n’affiche pas o / N', () => {
+    const one = confirm([C()], 'command')
+    expect(confirmFits(one, 100, 3)).toBe(true)
+    expect(stopLines(one, NOW, 100, 3).length).toBeLessThanOrEqual(3)
+    const tight = confirm([C({ warning: 'shell' }), C({ pid: 2 })], 'subagent')
+    expect(confirmFits(tight, 100, 3)).toBe(false)
+    const t = txt(stopLines(tight, NOW, 100, 3)).join('\n')
+    expect(t).toContain('agrandissez le terminal')
+    expect(t).not.toContain('o / N')
+  })
+  it('sans hauteur donnée, tout est montré', () => {
+    const t = txt(stopLines(confirm(many(4), 'command'), NOW, 100)).join('\n')
+    for (let i = 0; i < 4; i++) expect(t).toContain(`Arrêter ${1000 + i} proc${i}.exe`)
+    expect(t).not.toContain('autres processus')
   })
 })

@@ -82,12 +82,73 @@ function header(title: string, keys: string, width: number): Line {
   return clipLine([{ text: title, color: C.title, bold: true }, { text: keys ? '  ' + keys : '', color: C.label }], width)
 }
 
+/** Lignes au plus pour un processus à la confirmation (la ligne de commande complète se lit à l'étape des candidats). */
+const CONFIRM_ENTRY_LINES = 3
+
+/**
+ * Confirmation : d'abord, jamais défilable, la question avec `o / N` et toutes les mises en garde ; puis un bloc par processus,
+ * borné à la hauteur restante, suivi de `… et K autres processus`. `fits` est faux quand même le bloc d'en-tête et au moins un
+ * processus (et la ligne « autres » s'il y en a plusieurs) ne tiennent pas : `o` ne doit alors pas confirmer (rien d'invisible).
+ */
+function confirmLayout(s: StopStep & { step: 'confirm' }, w: number, height: number): { lines: Line[]; fits: boolean } {
+  const text = (t: string, color: string = C.text, bold = false): Line[] => wrap(t, w).map((part) => [{ text: part, color, bold }])
+  const n = s.chosen.length
+  const notes = new Set<string>()
+  if (s.target === 'subagent') notes.add(SUBAGENT_WARNING)
+  for (const c of s.chosen) {
+    if (c.warning === 'shell') notes.add(SHELL_WARNING)
+    if (c.warning === 'agent') notes.add(AGENT_WARNING)
+  }
+  if (s.target === 'agent') notes.add(AGENT_WARNING)
+  const head: Line[] = [...text(`Arrêter ${n === 1 ? 'ce processus' : `ces ${n} processus`} ?  o / N`, C.title, true)]
+  for (const note of notes) head.push(...text(note, C.waiting))
+  const entries = s.chosen.map((c): Line[] => {
+    const desc = fmtDesc(c.descendants, false)
+    const q = `Arrêter ${c.pid} ${oneLine(c.name)} « ${clipText(oneLine(c.cmd), CMD_MAX)} » — lancé il y a ${fmtDur(c.ageMs)}${desc ? ` — ${desc}` : ''} ?`
+    const parts = wrap(q, w)
+    if (parts.length > CONFIRM_ENTRY_LINES) {
+      parts.length = CONFIRM_ENTRY_LINES
+      parts[CONFIRM_ENTRY_LINES - 1] = [...parts[CONFIRM_ENTRY_LINES - 1]].slice(0, Math.max(0, w - 1)).join('') + '…'
+    }
+    return parts.map((part) => [{ text: part, color: C.text, bold: true }])
+  })
+  const room = height - head.length
+  if (room < (n > 1 ? 2 : 1)) {
+    const lines = wrap("terminal trop petit pour confirmer : agrandissez le terminal (toute touche revient aux candidats)", w).map((part): Line => [{ text: part, color: C.alert }])
+    return { lines, fits: false }
+  }
+  const total = entries.reduce((k, e) => k + e.length, 0)
+  const lines: Line[] = [...head]
+  if (total <= room) {
+    for (const e of entries) lines.push(...e)
+    return { lines, fits: true }
+  }
+  let left = room - 1 // une ligne reste pour « … et K autres processus »
+  let shown = 0
+  for (const e of entries) {
+    if (e.length > left && shown > 0) break
+    const part = e.slice(0, Math.max(1, left))
+    lines.push(...part)
+    left -= part.length
+    shown++
+    if (left <= 0) break
+  }
+  const more = n - shown
+  if (more > 0) lines.push([{ text: `… et ${more} autre${more > 1 ? 's' : ''} processus`, color: C.label }])
+  return { lines, fits: true }
+}
+
+/** La confirmation tient-elle dans `height` lignes (question, `o / N`, mises en garde et au moins un processus visibles) ? */
+export function confirmFits(s: StopStep, width: number, height: number): boolean {
+  return s.step === 'confirm' && confirmLayout(s, Math.max(1, width), height).fits
+}
+
 interface Built {
   lines: Line[]
   cursorLine: number
 }
 
-function build(s: StopStep, now: number, width: number): Built {
+function build(s: StopStep, width: number, height: number): Built {
   const w = Math.max(1, width)
   const text = (t: string, color: string = C.text, bold = false): Line[] => wrap(t, w).map((part) => [{ text: part, color, bold }])
   switch (s.step) {
@@ -132,23 +193,8 @@ function build(s: StopStep, now: number, width: number): Built {
       lines.push([], [{ text: ALL_HINT, color: C.label }])
       return { lines, cursorLine }
     }
-    case 'confirm': {
-      const lines: Line[] = [header('ARRÊT', 'confirmation', w), []]
-      const notes = new Set<string>()
-      for (const c of s.chosen) {
-        const desc = fmtDesc(c.descendants, false)
-        const q = `Arrêter ${c.pid} ${oneLine(c.name)} « ${clipText(oneLine(c.cmd), CMD_MAX)} » — lancé il y a ${fmtDur(c.ageMs)}${desc ? ` — ${desc}` : ''} ?`
-        lines.push(...text(q, C.text, true))
-        if (c.warning === 'shell') notes.add(SHELL_WARNING)
-        if (c.warning === 'agent') notes.add(AGENT_WARNING)
-      }
-      if (s.target === 'subagent') notes.add(SUBAGENT_WARNING)
-      if (s.target === 'agent') notes.add(AGENT_WARNING)
-      lines.push([])
-      for (const n of notes) lines.push(...text(n, C.waiting))
-      lines.push([{ text: 'o / N', color: C.title, bold: true }])
-      return { lines, cursorLine: 0 }
-    }
+    case 'confirm':
+      return { lines: confirmLayout(s, w, height).lines, cursorLine: 0 }
     case 'report': {
       const r = s.report
       const lines: Line[] = [header('ARRÊT', '[Échap] fermer', w), []]
@@ -162,11 +208,11 @@ function build(s: StopStep, now: number, width: number): Built {
 }
 
 /** Lignes de l'étape courante de l'arrêt ; aucune n'est plus large que `width`. */
-export function stopLines(s: StopStep, now: number, width: number): Line[] {
-  return build(s, now, width).lines
+export function stopLines(s: StopStep, now: number, width: number, height = Infinity): Line[] {
+  return build(s, width, height).lines
 }
 
 /** Indice (dans `stopLines`) de la ligne du curseur, pour la garder visible. */
 export function stopCursorLine(s: StopStep, now: number, width: number): number {
-  return build(s, now, width).cursorLine
+  return build(s, width, Infinity).cursorLine
 }

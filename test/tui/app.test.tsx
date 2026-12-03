@@ -279,6 +279,35 @@ describe('App', () => {
       expect(feed.stopProcesses).not.toHaveBeenCalled()
     })
 
+    it('terminal bas : la confirmation garde la question, o / N et les mises en garde à l’écran ; trop bas, o ne confirme pas', async () => {
+      const cands = [0, 1, 2, 3, 4].map((i) => ({ ...CAND, pid: 100 + i, token: String(i).repeat(32), name: `p${i}.exe`, ...(i === 0 ? { warning: 'shell' as const } : {}) }))
+      const run = async (rows: number) => {
+        const feed = fakeFeed(withCommand('s1', { running: true, agent: true }))
+        feed.processCandidates.mockResolvedValue({ ok: true, candidates: cands })
+        const r = open(feed);
+        (r.stdout as unknown as { rows: number }).rows = rows
+        await tick(); r.stdin.write('x'); await tick(); r.stdin.write('s'); await tick(); r.stdin.write(DOWN); await tick(); r.stdin.write(ENTER); await tick(); await tick()
+        return { feed, ...r }
+      }
+      // 5 cochés (présélectionnés), terminal de 12 lignes : corps de 7 lignes
+      const ok = await run(12)
+      ok.stdin.write(ENTER); await tick()
+      const frame = ok.lastFrame() ?? ''
+      expect(frame).toContain('Arrêter ces 5 processus ?'); expect(frame).toContain('o / N')
+      expect(frame).toContain('arrête toutes les commandes de ce shell'); expect(frame).toContain('le sous-agent continue')
+      expect(frame).toMatch(/… et \d+ autres? processus?/)
+      ok.stdin.write('o'); await tick(); await tick()
+      expect(ok.feed.stopProcesses).toHaveBeenCalledTimes(1)
+      expect(ok.feed.stopProcesses.mock.calls[0][0]).toHaveLength(5)
+      cleanup()
+      // terminal de 8 lignes : corps de 3 lignes, les mises en garde ne tiennent pas
+      const tiny = await run(8)
+      tiny.stdin.write(ENTER); await tick()
+      expect(tiny.lastFrame()).toContain('agrandissez le terminal'); expect(tiny.lastFrame()).not.toContain('o / N')
+      tiny.stdin.write('o'); await tick(); await tick()
+      expect(tiny.feed.stopProcesses).not.toHaveBeenCalled()
+    })
+
     it('raison, résultat vide et compte rendu d’un processus changé', async () => {
       const feed = fakeFeed(withCommand('cc:u1'))
       const go = async (r: CandidatesResult) => {

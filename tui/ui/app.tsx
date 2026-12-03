@@ -16,7 +16,7 @@ import { UNITS } from '../../src/cost'
 import { commandList } from '../../src/derive'
 import { sourceOf, type CandidatesResult, type CommandDetail, type StopReport, type StopTarget } from '../../shared/types'
 import { commandCursorLine, commandListFor, commandListLines, commandLoadingLines, commandViewLines } from './command-lines'
-import { moveStop, stopChosen, stopCursorLine, stopLines, stopTargetOptions, toggleStop, type StopStep } from './stop-lines'
+import { confirmFits, moveStop, stopChosen, stopCursorLine, stopLines, stopTargetOptions, toggleStop, type StopStep } from './stop-lines'
 
 export interface FeedLike {
   snapshot(): FeedSnapshot
@@ -211,7 +211,11 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
       } else if (c.type === 'stop-cancel') {
         if (stopBack.current) setStop(stopBack.current)
         else dispatch({ type: 'stop-close' })
-      } else if (c.type === 'stop-confirm' && step.step === 'confirm') confirmStop(step)
+      } else if (c.type === 'stop-confirm' && step.step === 'confirm') {
+        // `o` ne confirme que ce qui est entièrement visible : question, mises en garde et au moins un processus
+        if (confirmFits(step, width, height)) confirmStop(step)
+        else if (stopBack.current) setStop(stopBack.current)
+      }
       return
     }
     if (view.overlay === 'commands') {
@@ -269,7 +273,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     body = view.overlay === 'help' ? helpLines()
       : view.overlay === 'config' ? configLines(snap.settings, snap.forced, view.configCursor, width, snap.configFile)
       : view.overlay === 'commands' ? commandListLines(cmdList, agentName, cmdCursor, now, width, canStop)
-      : view.overlay === 'stop' ? stopLines(stop ?? { step: 'loading' }, now, width)
+      : view.overlay === 'stop' ? stopLines(stop ?? { step: 'loading' }, now, width, height)
       : view.overlay === 'command' ? (cmdDetail ? commandViewLines(cmdDetail, agentName(('agentId' in cmdDetail ? cmdDetail.agentId : undefined) ?? openCall?.agentId), now, width, cmdSession?.info?.dormant ? cmdLastActivity : undefined) : commandLoadingLines())
       : notificationLines(snap.notices, now)
     scrolls = true
