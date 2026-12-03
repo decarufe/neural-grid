@@ -92,12 +92,15 @@ export function verifyAgent(
   const proc = procs.find((p) => p.pid === claim.pid)
   if (!proc || !AGENT_NAME.test(proc.name)) return { ok: false }
   if (claim.domain !== undefined && claim.domain !== local) return { ok: false }
+  // Sans preuve horaire (ni heure exacte ni borne), le PID seul ne prouve rien : refus
   if (claim.exact !== undefined) {
     if (Math.abs(proc.created - claim.exact) > EXACT_TOLERANCE_MS) return { ok: false }
   } else if (claim.notAfter !== undefined) {
     if (proc.created > claim.notAfter + EXACT_TOLERANCE_MS || claim.notAfter - proc.created > MAX_AGE_MS) {
       return { ok: false }
     }
+  } else {
+    return { ok: false }
   }
   return { ok: true, proc }
 }

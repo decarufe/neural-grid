@@ -92,13 +92,16 @@ export function parsePs(text: string): Proc[] {
   return out
 }
 
-/** `child` peut avoir `parent` pour parent : même PPID, et l'enfant n'est pas plus ancien que le parent (PID réutilisé). */
+/**
+ * `child` peut avoir `parent` pour parent : même PPID, et l'enfant n'est pas plus ancien que le parent (PID réutilisé).
+ * `ancestors` s'en sert aussi ; pour `descendants` (cibles d'arrêt), un âge inconnu (`created <= 0`) n'est pas vérifiable.
+ */
 const isChildOf = (child: Proc, parent: Proc): boolean =>
   child.ppid === parent.pid && child.created >= parent.created - AGE_SLACK_MS
 
 export function childrenOf(procs: readonly Proc[], pid: number): Proc[] {
   const parent = procs.find((p) => p.pid === pid)
-  return parent ? procs.filter((p) => isChildOf(p, parent)) : []
+  return parent ? procs.filter((p) => p.created > 0 && isChildOf(p, parent)) : []
 }
 
 /** Parcours en largeur, racine exclue, niveau par niveau ; un cycle ne boucle pas. */
@@ -135,10 +138,27 @@ export function ancestors(procs: readonly Proc[], pid: number): Proc[] {
   return out
 }
 
-/** Jamais candidats à l'arrêt : 0, 1, 4, neural-grid, ses ancêtres (TUI lancée depuis l'agent) et ses descendants. */
+/**
+ * Jamais candidats à l'arrêt : 0, 1, 4, neural-grid, ses ancêtres (TUI lancée depuis l'agent) et ses descendants.
+ * Volontairement sur-inclusif : liens suivis par PPID seul, sans règle d'âge (PID réutilisé, âge inconnu) ; protéger
+ * trop est sans danger, protéger trop peu viserait l'agent ou neural-grid. Garde de cycle.
+ */
 export function protectedPids(procs: readonly Proc[], self: number): Set<number> {
   const set = new Set<number>([0, 1, 4, self])
-  for (const p of ancestors(procs, self)) set.add(p.pid)
-  for (const p of descendants(procs, self)) set.add(p.pid)
+  const byPid = new Map<number, Proc>()
+  const kids = new Map<number, number[]>()
+  for (const p of procs) {
+    if (!byPid.has(p.pid)) byPid.set(p.pid, p)
+    kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p.pid])
+  }
+  for (let cur = byPid.get(self); cur && !set.has(cur.ppid); cur = byPid.get(cur.ppid)) set.add(cur.ppid)
+  const queue = [self]
+  for (let pid = queue.shift(); pid !== undefined; pid = queue.shift()) {
+    for (const k of kids.get(pid) ?? []) {
+      if (set.has(k)) continue
+      set.add(k)
+      queue.push(k)
+    }
+  }
   return set
 }

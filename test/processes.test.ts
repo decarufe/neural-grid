@@ -78,6 +78,28 @@ describe('relevé des processus', () => {
     expect([...protectedPids(procs, 300)].sort((a, b) => a - b)).toEqual([0, 1, 4, 100, 200, 300, 400])
   })
 
+  it('protectedPids : PID parent réutilisé par un processus plus récent, l’agent reste protégé', () => {
+    // 200 (ancien parent de neural-grid) est mort, son PID est repris à 9000 ; le PPID de 300 le désigne encore
+    const procs = [P(100, 1, 1000, 'claude.exe'), P(200, 100, 9000), P(300, 200, 3000)]
+    expect([...protectedPids(procs, 300)].sort((a, b) => a - b)).toEqual([0, 1, 4, 100, 200, 300])
+  })
+
+  it('protectedPids : self d’âge inconnu (created 0), ses ancêtres et ses enfants restent protégés', () => {
+    const procs = [P(100, 1, 1000, 'claude.exe'), P(200, 100, 2000), P(300, 200, 0), P(400, 300, 0)]
+    expect([...protectedPids(procs, 300)].sort((a, b) => a - b)).toEqual([0, 1, 4, 100, 200, 300, 400])
+  })
+
+  it('protectedPids : un cycle de PPID ne boucle pas', () => {
+    const procs = [P(10, 20, 5), P(20, 10, 5), P(30, 20, 5)]
+    expect([...protectedPids(procs, 30)].sort((a, b) => a - b)).toEqual([0, 1, 4, 10, 20, 30])
+  })
+
+  it('arbre : un enfant d’âge inconnu (created 0) n’est pas un descendant de l’agent', () => {
+    const procs = [P(100, 1, 1000, 'claude.exe'), P(150, 100, 0), P(160, 100, 2000), P(170, 150, 3000)]
+    expect(childrenOf(procs, 100).map((p) => p.pid)).toEqual([160])
+    expect(descendants(procs, 100).map((p) => p.pid)).toEqual([160])
+  })
+
   it('listProcesses : commande exécutée, délai et taille bornés ; échec → []', async () => {
     const exec = vi.fn(async () => '[]')
     await listProcesses({ platform: 'win32', exec })
@@ -133,8 +155,14 @@ describe('agent vérifié', () => {
     expect(verifyAgent(at(t - 7 * 86_400_000 - 1), { pid: 7, notAfter: t }, 'l').ok).toBe(false)
     // exact présent : notAfter n'est pas consulté
     expect(verifyAgent(at(t), { pid: 7, exact: t, notAfter: t - 10 * 86_400_000 }, 'l').ok).toBe(true)
-    expect(verifyAgent([P(7, 1, t, 'claude.exe')], { pid: 7 }, 'l').ok).toBe(true)
-    expect(verifyAgent([P(7, 1, t, 'node')], { pid: 7 }, 'l').ok).toBe(true)
+    expect(verifyAgent([P(7, 1, t, 'claude.exe')], { pid: 7, notAfter: t }, 'l').ok).toBe(true)
+    expect(verifyAgent([P(7, 1, t, 'node')], { pid: 7, notAfter: t }, 'l').ok).toBe(true)
+  })
+
+  it('verifyAgent : une déclaration sans aucune preuve horaire est refusée', () => {
+    const t = 1_800_000_000_000
+    expect(verifyAgent([P(7, 1, t, 'claude.exe')], { pid: 7 }, 'l').ok).toBe(false)
+    expect(verifyAgent([P(7, 1, t, 'node')], { pid: 7, domain: 'l' }, 'l').ok).toBe(false)
   })
 
   it('copilotAgentClaims : PID du nom du verrou, date du verrou', async () => {
