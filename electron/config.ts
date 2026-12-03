@@ -1,6 +1,6 @@
 import { promises as fs, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { applyPatch, type PatchOp } from '../src/settings-patch'
+import { applyPatch, parsePatch, type PatchOp } from '../src/settings-patch'
 import { defaultSettings, sanitizeSettings, type Settings } from '../src/settings'
 import { neuralHome } from './pricing'
 
@@ -28,15 +28,21 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 interface RawConfig {
   status: ConfigStatus
   raw: unknown
+  /** Erreur d'accès au fichier (EBUSY, EPERM…) : le contenu est inconnu, ce qui n'est pas la même chose qu'incompris. */
+  readError?: unknown
 }
 
-/** Contenu brut du fichier : absent → `missing` ; JSON illisible, non-objet ou version inconnue → `invalid`. */
+/**
+ * Contenu brut du fichier : absent → `missing` ; JSON illisible, non-objet ou version inconnue → `invalid` ; erreur
+ * d'accès autre qu'ENOENT → `invalid` avec `readError` (les écrivains ne doivent alors pas toucher au fichier).
+ */
 async function readRaw(dir: string): Promise<RawConfig> {
   let text: string
   try {
     text = await fs.readFile(join(dir, CONFIG_FILE), 'utf8')
   } catch (e) {
-    return { status: (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'invalid', raw: undefined }
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'missing', raw: undefined }
+    return { status: 'invalid', raw: undefined, readError: e }
   }
   try {
     const raw: unknown = JSON.parse(text)
@@ -104,11 +110,13 @@ async function writeAtomic(dir: string, data: unknown): Promise<void> {
 
 /**
  * Applique `ops` sur le fichier relu sous verrou. Si le fichier existe mais n'est pas compris (illisible, version
- * inconnue), ses octets sont d'abord copiés en `config.json.bak` et l'on repart d'un objet vide.
+ * inconnue), ses octets sont d'abord copiés en `config.json.bak` et l'on repart d'un objet vide. Si le fichier n'a pas
+ * pu être lu (erreur d'accès passagère), l'écriture échoue sans rien toucher : on ne remplace pas ce qu'on n'a pas vu.
  */
 export async function writeConfigNow(ops: readonly PatchOp[], dir = neuralHome()): Promise<Settings> {
   return withLock(dir, async () => {
-    const { status, raw } = await readRaw(dir)
+    const { status, raw, readError } = await readRaw(dir)
+    if (readError !== undefined) throw readError
     if (status === 'invalid') await fs.copyFile(join(dir, CONFIG_FILE), join(dir, `${CONFIG_FILE}.bak`))
     const next = applyPatch(status === 'ok' ? raw : {}, ops)
     await writeAtomic(dir, next)
@@ -127,6 +135,15 @@ export function writeConfig(ops: readonly PatchOp[], dir = neuralHome()): Promis
   }
   run.then(clear, clear)
   return run
+}
+
+/**
+ * Modifications reçues par IPC : validées, puis écrites. Sans opération valide, rien n'est écrit (ni `.bak`) et l'état
+ * courant du fichier est renvoyé.
+ */
+export async function patchConfig(rawOps: unknown, dir = neuralHome()): Promise<Settings> {
+  const ops = parsePatch(rawOps)
+  return ops.length ? writeConfig(ops, dir) : (await readConfig(dir)).settings
 }
 
 /**

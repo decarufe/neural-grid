@@ -9,8 +9,7 @@ import { DemoEngine } from './demo'
 import { SysMonitor } from './sysmon'
 import { loadPricing, neuralHome, savePricing, watchPricing } from './pricing'
 import { ClaudeUsageClient, claudeConfig, usageOptions, type ClaudeConfig } from './claudeUsage'
-import { migrateConfig, readConfig, watchConfig, writeConfig } from './config'
-import { parsePatch } from '../src/settings-patch'
+import { migrateConfig, patchConfig, readConfig, watchConfig } from './config'
 import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../shared/pricing'
 import { vscodeUrl } from '../shared/links'
 
@@ -264,7 +263,7 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
       if (r.status === 'missing' && (await migrateConfig(legacy))) r = await readConfig()
       return r.settings
     })
-    ipcMain.handle('neural:patch-settings', (_e, ops: unknown) => writeConfig(parsePatch(ops)))
+    ipcMain.handle('neural:patch-settings', (_e, ops: unknown) => patchConfig(ops))
     ipcMain.handle('neural:list-sessions', () => live.listAvailable())
     ipcMain.handle('neural:refresh-sessions', async () => {
       await live.refresh()

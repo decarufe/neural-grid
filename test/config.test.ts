@@ -3,7 +3,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultSettings } from '../src/settings'
-import { migrateConfig, readConfig, watchConfig, writeConfig, writeConfigNow } from '../electron/config'
+import { promises as fsp } from 'node:fs'
+import { migrateConfig, patchConfig, readConfig, watchConfig, writeConfig, writeConfigNow } from '../electron/config'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -89,5 +90,32 @@ describe('config.json partagé', () => {
     await sleep(120)
     expect(seen.length).toBe(n)
     stop()
+  })
+
+  it('erreur de lecture passagère : l’écriture échoue, rien n’est touché, pas de .bak', async () => {
+    const text = JSON.stringify({ version: 1, volume: 0.4, inconnue: true })
+    writeFileSync(join(dir, 'config.json'), text)
+    const spy = vi.spyOn(fsp, 'readFile').mockRejectedValue(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+    try {
+      await expect(writeConfigNow([{ op: 'set', path: 'volume', value: 0.3 }], dir)).rejects.toThrow('busy')
+      expect((await readConfig(dir)).status).not.toBe('ok') // l'affichage reste tolérant
+    } finally {
+      spy.mockRestore()
+    }
+    expect(existsSync(join(dir, 'config.json.bak'))).toBe(false)
+    expect(readFileSync(join(dir, 'config.json'), 'utf8')).toBe(text)
+    expect(readdirSync(dir).sort()).toEqual(['config.json'])
+  })
+
+  it('patchConfig : aucune opération valide → rien écrit, même avec un fichier invalide', async () => {
+    writeFileSync(join(dir, 'config.json'), '{pas du json')
+    const r = await patchConfig([{ op: 'set', path: '__proto__.x', value: 1 }, 'junk', { op: 'set', path: 'sessions', value: 1 }], dir)
+    expect(r).toEqual(defaultSettings())
+    expect(readFileSync(join(dir, 'config.json'), 'utf8')).toBe('{pas du json')
+    expect(existsSync(join(dir, 'config.json.bak'))).toBe(false)
+    expect(await patchConfig('x', dir)).toEqual(defaultSettings())
+    const ok = await patchConfig([{ op: 'set', path: 'volume', value: 0.2 }], dir)
+    expect(ok.volume).toBe(0.2)
+    expect(existsSync(join(dir, 'config.json.bak'))).toBe(true)
   })
 })
