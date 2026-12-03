@@ -8,13 +8,13 @@ export type Screen = { name: 'overview' } | { name: 'detail'; id: string; tab: D
 export interface NavState {
   screen: Screen
   selectedId: string | null
-  overlay: 'none' | 'help' | 'notifications' | 'config' | 'commands' | 'command'
+  overlay: 'none' | 'help' | 'notifications' | 'config' | 'commands' | 'command' | 'stop'
   scroll: number
   /** page de configuration : réglage sélectionné */
   configCursor: number
   /** liste des commandes : ligne sélectionnée (en cours puis terminées) */
   cmdCursor: number
-  /** vue d'une commande : identifiant d'appel de la commande ouverte ; null sinon */
+  /** vue d'une commande : identifiant d'appel de la commande ouverte ; null sinon (gardé pendant l'arrêt lancé depuis cette vue) */
   cmdId: string | null
   /** vue globale : ce qui reçoit ↑↓ et PgPréc/PgSuiv */
   focus: 'sessions' | 'log'
@@ -44,6 +44,8 @@ export type NavAction =
   | { type: 'commands' }
   | { type: 'cmd-move'; dir: 1 | -1 }
   | { type: 'cmd-open'; callId: string }
+  | { type: 'stop-open' }
+  | { type: 'stop-close' }
   | { type: 'page'; dir: 1 | -1 }
   | { type: 'home' }
   | { type: 'sync' }
@@ -81,6 +83,9 @@ export function clampLogScroll(state: NavState, ctx: LogCtx, logLen: number): Na
   return max === 0 ? { ...state, logScroll: 0, logSeq: 0 } : { ...state, logScroll: max }
 }
 
+/** Fin de l'arrêt : retour à la vue d'où il est parti (la commande ouverte, sinon la liste). */
+const stopClosed = (state: NavState): NavState => ({ ...state, overlay: state.cmdId ? 'command' : 'commands', scroll: 0 })
+
 /** Réduit une action. Renvoie le même objet quand rien ne change (sync est envoyé à chaque rendu). */
 export function navReduce(state: NavState, action: NavAction, rows: SessionRow[], ctx: LogCtx = NO_CTX): NavState {
   const scrolling = state.overlay !== 'none' || state.screen.name === 'detail'
@@ -97,7 +102,7 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
         if (!rows.some((r) => r.id === id)) s = { ...s, screen: { name: 'overview' }, scroll: 0 }
       }
       // les commandes sont celles d'une session : sans détail ouvert, plus de liste ni de vue
-      if (s.screen.name !== 'detail' && (s.overlay === 'commands' || s.overlay === 'command')) s = { ...s, overlay: 'none', scroll: 0, cmdCursor: 0, cmdId: null }
+      if (s.screen.name !== 'detail' && (s.overlay === 'commands' || s.overlay === 'command' || s.overlay === 'stop')) s = { ...s, overlay: 'none', scroll: 0, cmdCursor: 0, cmdId: null }
       return s
     }
     case 'up':
@@ -117,6 +122,7 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
       if (!rows.some((r) => r.id === state.selectedId)) return state
       return { ...state, screen: detail(state.selectedId), scroll: 0 }
     case 'back':
+      if (state.overlay === 'stop') return stopClosed(state)
       if (state.overlay === 'command') return { ...state, overlay: 'commands', scroll: 0, cmdId: null }
       if (state.overlay !== 'none') return { ...state, overlay: 'none', scroll: 0, cmdCursor: 0 }
       if (state.screen.name === 'detail') return { ...state, screen: { name: 'overview' }, selectedId: state.screen.id, scroll: 0 }
@@ -159,5 +165,9 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
     }
     case 'cmd-open':
       return state.overlay === 'commands' ? { ...state, overlay: 'command', scroll: 0, cmdId: action.callId } : state
+    case 'stop-open':
+      return state.overlay === 'commands' || state.overlay === 'command' ? { ...state, overlay: 'stop', scroll: 0 } : state
+    case 'stop-close':
+      return state.overlay === 'stop' ? stopClosed(state) : state
   }
 }

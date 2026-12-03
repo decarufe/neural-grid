@@ -1,8 +1,9 @@
 // Touches de la TUI → commandes.
 import type { Key } from 'ink'
 import type { NavAction } from './nav'
+import type { StopStep } from './ui/stop-lines'
 
-export type Command = NavAction | { type: 'quit' } | { type: 'ack' } | { type: 'demo' } | { type: 'unit' }
+export type Command = NavAction | { type: 'quit' } | { type: 'ack' } | { type: 'demo' } | { type: 'unit' } | { type: 'stop' }
 
 export function keyToCommand(input: string, key: Key): Command | null {
   if (key.upArrow || input === 'k') return { type: 'up' }
@@ -22,6 +23,7 @@ export function keyToCommand(input: string, key: Key): Command | null {
     case 'd': return { type: 'demo' }
     case 'c': return { type: 'overlay', which: 'config' }
     case 'x': return { type: 'commands' }
+    case 's': return { type: 'stop' }
     case 'u': return { type: 'unit' }
     case 'q': return { type: 'quit' }
   }
@@ -49,17 +51,49 @@ export function configKeyToCommand(input: string, key: Key): ConfigCommand | nul
 export type CommandsCommand =
   | { type: 'cmd-move'; dir: 1 | -1 }
   | { type: 'cmd-enter' }
+  | { type: 'stop' }
   | { type: 'back' }
   | { type: 'quit' }
 
-/** Touches de la liste des commandes (elles remplacent celles de `keyToCommand` tant qu'elle est ouverte) ; `s` (arrêt) n'est pas encore câblée. */
+/** Touches de la liste des commandes (elles remplacent celles de `keyToCommand` tant qu'elle est ouverte) ; `s` demande l'arrêt (l'application vérifie qu'il est permis). */
 export function commandsKeyToCommand(input: string, key: Key): CommandsCommand | null {
   if (key.upArrow || input === 'k') return { type: 'cmd-move', dir: -1 }
   if (key.downArrow || input === 'j') return { type: 'cmd-move', dir: 1 }
   if (key.return || key.rightArrow || input === 'l') return { type: 'cmd-enter' }
   if (key.escape || key.leftArrow || key.backspace || key.delete || input === 'h') return { type: 'back' }
   if (key.ctrl || key.meta) return null
+  if (input === 's') return { type: 'stop' }
   if (input === 'q') return { type: 'quit' }
+  return null
+}
+
+export type StopCommand =
+  | { type: 'stop-move'; dir: 1 | -1 }
+  | { type: 'stop-enter' }
+  | { type: 'stop-toggle' }
+  | { type: 'stop-all' }
+  | { type: 'stop-confirm' }
+  | { type: 'stop-cancel' }
+  | { type: 'stop-close' }
+  | { type: 'quit' }
+
+/**
+ * Touches de l'arrêt (elles remplacent celles de `keyToCommand` tant qu'il est ouvert). À l'étape de confirmation, `o` seule
+ * confirme ; toute autre touche, Entrée comprise, revient aux candidats sans rien arrêter. `o` ne fait rien ailleurs.
+ */
+export function stopKeyToCommand(input: string, key: Key, step: StopStep['step']): StopCommand | null {
+  if (step === 'confirm') return input === 'o' && !key.ctrl && !key.meta && !key.return ? { type: 'stop-confirm' } : { type: 'stop-cancel' }
+  if (key.escape || key.leftArrow || key.backspace || key.delete || input === 'h') return { type: 'stop-close' }
+  if (key.ctrl || key.meta) return null
+  if (step === 'loading' || step === 'report') return null
+  if (key.upArrow || input === 'k') return { type: 'stop-move', dir: -1 }
+  if (key.downArrow || input === 'j') return { type: 'stop-move', dir: 1 }
+  if (key.return) return { type: 'stop-enter' }
+  if (input === 'q') return { type: 'quit' }
+  if (step === 'candidates') {
+    if (input === ' ') return { type: 'stop-toggle' }
+    if (input === 't') return { type: 'stop-all' }
+  }
   return null
 }
 
@@ -76,6 +110,7 @@ export const KEY_HELP: [string, string][] = [
   ['?', 'aide'],
   ['n', 'notifications'],
   ['x', 'commandes de la session (texte complet et sortie)'],
+  ['s', 'arrêter une commande, un sous-agent ou l’agent (confirmation o)'],
   ['a', 'acquitter les alertes et les notifications'],
   ['d', 'basculer entre le live et la démo'],
   ['u', 'unité : tokens → AIU → $'],

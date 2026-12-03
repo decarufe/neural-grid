@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stripVTControlCharacters } from 'node:util'
 import { Box } from 'ink'
 import { render, cleanup } from 'ink-testing-library'
-import type { CommandDetail, NeuralEvent, SessionInfo } from '../../shared/types'
+import type { CandidateView, CandidatesResult, CommandDetail, NeuralEvent, SessionInfo, StopReport } from '../../shared/types'
 import { sourceOf } from '../../shared/types'
 import { Store } from '../../src/state'
 import { defaultSettings } from '../../src/settings'
@@ -14,8 +14,9 @@ import { LineView, stripControls } from '../../tui/ui/line-view'
 const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false, source: sourceOf(id) })
 
 const DETAIL: CommandDetail = { command: 'pnpm test --run', commandHidden: 0, cwd: '/w/s1', since: Date.now() - 90_000, durationMs: 90_000, state: 'failed', exitCode: 1, lines: ['FAIL a', 'boom'], hiddenBefore: 0 }
+const CAND: CandidateView = { token: 't'.repeat(32), pid: 18244, name: 'node.exe', cmd: 'node vitest.mjs run', ageMs: 872_000, descendants: 3, preselected: true }
 
-type FakeFeed = FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn>; updateSettings: ReturnType<typeof vi.fn>; commandDetail: ReturnType<typeof vi.fn> }
+type FakeFeed = FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn>; updateSettings: ReturnType<typeof vi.fn>; commandDetail: ReturnType<typeof vi.fn>; processCandidates: ReturnType<typeof vi.fn>; stopProcesses: ReturnType<typeof vi.fn> }
 
 function fakeFeed(over: Partial<FeedSnapshot> = {}): FakeFeed {
   const store = new Store()
@@ -28,7 +29,7 @@ function fakeFeed(over: Partial<FeedSnapshot> = {}): FakeFeed {
     events: () => [],
     ...over
   }
-  return { mode: 'live', snapshot: () => snap, onChange: () => () => {}, ack: vi.fn(), setMode: vi.fn(), updateSettings: vi.fn(), commandDetail: vi.fn(async () => DETAIL) }
+  return { mode: 'live', snapshot: () => snap, onChange: () => () => {}, ack: vi.fn(), setMode: vi.fn(), updateSettings: vi.fn(), commandDetail: vi.fn(async () => DETAIL), processCandidates: vi.fn(async (): Promise<CandidatesResult> => ({ ok: true, candidates: [CAND] })), stopProcesses: vi.fn(async (): Promise<StopReport> => ({ stopped: 2, changed: false, failures: [] })) }
 }
 
 /** Une session `id` avec une commande terminée en échec (c1) et, sur demande, une commande en cours (c2). */
@@ -193,6 +194,155 @@ describe('App', () => {
     expect(lastFrame()).toContain('[x] commandes')
     stdin.write('?'); await tick()
     expect(lastFrame()).toContain('commandes de la session')
+  })
+
+  describe('arrêt depuis la TUI', () => {
+    const open = (feed: FakeFeed) => {
+      const r = render(<App feed={feed} onQuit={() => {}} />)
+      r.stdin.write('\r')
+      return r
+    }
+    const ENTER = '\r', ESC = '\u001B', DOWN = '\u001B[B'
+
+    it('cible, candidats, Entrée n’arrête rien, o arrête par jeton', async () => {
+      const feed = fakeFeed(withCommand('cc:u1'))
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('x'); await tick(); stdin.write('s'); await tick()
+      expect(lastFrame()).toContain('cette commande')
+      expect(lastFrame()).toContain("l'agent entier")
+      expect(feed.processCandidates).not.toHaveBeenCalled()
+      stdin.write(ENTER); await tick(); await tick()
+      expect(feed.processCandidates).toHaveBeenCalledWith('cc:u1', { kind: 'command', callId: 'c1' }, false)
+      expect(lastFrame()).toContain('[x] 18244')
+      stdin.write(ENTER); await tick(); expect(lastFrame()).toContain('o / N')
+      expect(lastFrame()).toContain('Arrêter 18244 node.exe « node vitest.mjs run » — lancé il y a 14m 32s — et 3 descendants ?')
+      stdin.write(ENTER); await tick(); expect(feed.stopProcesses).not.toHaveBeenCalled()
+      expect(lastFrame()).toContain('[x] 18244') // revenu aux candidats
+      stdin.write(ENTER); await tick(); stdin.write('o'); await tick(); await tick()
+      expect(feed.stopProcesses).toHaveBeenCalledTimes(1)
+      expect(feed.stopProcesses).toHaveBeenCalledWith(['t'.repeat(32)])
+      expect(lastFrame()).toContain('2 processus arrêtés')
+      stdin.write(ESC); await tick(); expect(lastFrame()).toContain('COMMANDES')
+    })
+
+    it('toute autre touche que o revient aux candidats sans rien arrêter', async () => {
+      const feed = fakeFeed(withCommand('cc:u1'))
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('x'); await tick(); stdin.write('s'); await tick(); stdin.write(ENTER); await tick(); await tick()
+      for (const key of ['y', 'O', ' ', ESC, 'q', DOWN]) {
+        stdin.write(ENTER); await tick(); expect(lastFrame()).toContain('o / N')
+        stdin.write(key); await tick()
+        expect(lastFrame()).toContain('[x] 18244'); expect(lastFrame()).not.toContain('o / N')
+      }
+      stdin.write('o'); await tick() // hors confirmation, o ne fait rien
+      expect(feed.stopProcesses).not.toHaveBeenCalled()
+    })
+
+    it('Espace décoche : sans candidat coché, Entrée ne demande pas de confirmation ; seuls les cochés partent', async () => {
+      const feed = fakeFeed(withCommand('cc:u1'))
+      feed.processCandidates.mockResolvedValue({ ok: true, candidates: [CAND, { ...CAND, pid: 99, token: 'u'.repeat(32), name: 'pwsh.exe', warning: 'shell', preselected: false }] })
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('x'); await tick(); stdin.write('s'); await tick(); stdin.write(ENTER); await tick(); await tick()
+      expect(lastFrame()).toContain('[ ] 99'); expect(lastFrame()).toContain('arrête toutes les commandes de ce shell')
+      stdin.write(' '); await tick(); expect(lastFrame()).toContain('[ ] 18244')
+      stdin.write(ENTER); await tick(); expect(lastFrame()).not.toContain('o / N')
+      stdin.write(DOWN); await tick(); stdin.write(' '); await tick(); expect(lastFrame()).toContain('[x] 99')
+      stdin.write(ENTER); await tick(); expect(lastFrame()).toContain('Arrêter 99 pwsh.exe'); expect(lastFrame()).not.toContain('Arrêter 18244')
+      stdin.write('o'); await tick(); await tick()
+      expect(feed.stopProcesses).toHaveBeenCalledWith(['u'.repeat(32)])
+    })
+
+    it('sous-agent : choix de la cible, mise en garde à la confirmation', async () => {
+      const feed = fakeFeed(withCommand('s1', { running: true, agent: true }))
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('x'); await tick(); stdin.write('s'); await tick()
+      expect(lastFrame()).toContain('les commandes du sous-agent explore')
+      stdin.write(DOWN); await tick(); stdin.write(ENTER); await tick(); await tick()
+      expect(feed.processCandidates).toHaveBeenCalledWith('s1', { kind: 'subagent', agentId: 'ag1' }, false)
+      stdin.write(ENTER); await tick()
+      expect(lastFrame()).toContain('le sous-agent continue : ses commandes arrêtées lui reviennent en échec')
+    })
+
+    it('agent entier depuis la vue d’une commande ; t relève tous les processus ; Échap revient à la vue', async () => {
+      const feed = fakeFeed(withCommand('s1', { running: true, agent: true }))
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('x'); await tick(); stdin.write(ENTER); await tick(); await tick()
+      stdin.write('s'); await tick()
+      expect(lastFrame()).toContain('cette commande')
+      stdin.write(DOWN); await tick(); stdin.write(DOWN); await tick(); stdin.write(ENTER); await tick(); await tick()
+      expect(feed.processCandidates).toHaveBeenLastCalledWith('s1', { kind: 'agent' }, false)
+      feed.processCandidates.mockResolvedValue({ ok: true, candidates: [{ ...CAND, warning: 'agent', preselected: false }, { ...CAND, pid: 5, token: 'v'.repeat(32) }] })
+      stdin.write('t'); await tick(); await tick()
+      expect(feed.processCandidates).toHaveBeenLastCalledWith('s1', { kind: 'agent' }, true)
+      expect(lastFrame()).toContain('la session sera fermée ; le tour en cours est perdu')
+      stdin.write(ESC); await tick(); expect(lastFrame()).toContain('COMMANDE'); expect(lastFrame()).toContain('pnpm test --run'); expect(lastFrame()).not.toContain('[x] 18244')
+      expect(feed.stopProcesses).not.toHaveBeenCalled()
+    })
+
+    it('raison, résultat vide et compte rendu d’un processus changé', async () => {
+      const feed = fakeFeed(withCommand('cc:u1'))
+      const go = async (r: CandidatesResult) => {
+        feed.processCandidates.mockResolvedValue(r)
+        const o = open(feed)
+        await tick(); o.stdin.write('x'); await tick(); o.stdin.write('s'); await tick(); o.stdin.write(ENTER); await tick(); await tick()
+        return o
+      }
+      const fail = await go({ ok: false, reason: 'neural-grid dépend de cet agent' })
+      expect(fail.lastFrame()).toContain('arrêt impossible : neural-grid dépend de cet agent')
+      fail.stdin.write(ENTER); await tick(); expect(fail.lastFrame()).toContain('arrêt impossible'); fail.stdin.write(ESC); await tick()
+      expect(fail.lastFrame()).toContain('COMMANDES')
+      cleanup()
+      const empty = await go({ ok: true, candidates: [], empty: true })
+      expect(empty.lastFrame()).toContain('aucun processus correspondant')
+      cleanup()
+      feed.stopProcesses.mockResolvedValue({ stopped: 0, changed: true, failures: [] })
+      const changed = await go({ ok: true, candidates: [CAND] })
+      changed.stdin.write(ENTER); await tick(); changed.stdin.write('o'); await tick(); await tick()
+      expect(changed.lastFrame()).toContain("le processus a changé depuis la confirmation : rien n'a été arrêté")
+    })
+
+    it('un relevé qui échoue affiche une raison, jamais d’arrêt', async () => {
+      const feed = fakeFeed(withCommand('cc:u1'))
+      feed.processCandidates.mockRejectedValue(new Error('boom'))
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('x'); await tick(); stdin.write('s'); await tick(); stdin.write(ENTER); await tick(); await tick()
+      expect(lastFrame()).toContain('arrêt impossible')
+      expect(feed.stopProcesses).not.toHaveBeenCalled()
+    })
+
+    it('s ne fait rien : arrêt désactivé, VS Code, démo', async () => {
+      const noStop = defaultSettings(); noStop.commands.stop = false
+      for (const over of [withCommand('vsc:abc'), { ...withCommand(), mode: 'demo' as const }, { ...withCommand('cc:u1'), settings: noStop }]) {
+        const feed = fakeFeed(over)
+        const { lastFrame, stdin } = open(feed)
+        await tick(); stdin.write('x'); await tick(); stdin.write('s'); await tick()
+        expect(lastFrame()).toContain('COMMANDES'); expect(lastFrame()).not.toContain('cette commande')
+        stdin.write(ENTER); await tick(); stdin.write('s'); await tick() // vue d'une commande
+        expect(lastFrame()).not.toContain('cette commande')
+        expect(feed.processCandidates).not.toHaveBeenCalled()
+        cleanup()
+      }
+    })
+
+    it('s ne fait rien sans commande sous le curseur ni hors des commandes', async () => {
+      const feed = fakeFeed()
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('s'); await tick(); expect(lastFrame()).not.toContain('cette commande')
+      stdin.write('x'); await tick(); stdin.write('s'); await tick()
+      expect(lastFrame()).not.toContain('cette commande'); expect(feed.processCandidates).not.toHaveBeenCalled()
+    })
+
+    it('l’aide décrit s, aucune ligne plus large que le terminal', async () => {
+      const feed = fakeFeed(withCommand('cc:u1'))
+      feed.processCandidates.mockResolvedValue({ ok: true, candidates: [{ ...CAND, cmd: 'node ' + 'x'.repeat(300) }] })
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('?'); await tick(); expect(lastFrame()).toContain('arrêter une commande')
+      stdin.write(ESC); await tick(); stdin.write('x'); await tick(); stdin.write('s'); await tick(); stdin.write(ENTER); await tick(); await tick()
+      for (const step of [() => {}, () => stdin.write(ENTER)]) {
+        step(); await tick()
+        for (const l of (lastFrame() ?? '').split('\n')) expect([...stripVTControlCharacters(l)].length).toBeLessThanOrEqual(100)
+      }
+    })
   })
 
   it('x ne fait rien dans la vue globale ; aucune ligne plus large que le terminal', async () => {
@@ -417,7 +567,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     store.setInfos(both)
     const cbs = new Set<() => void>()
     const snap: FeedSnapshot = { mode: 'live', settings: defaultSettings(), forced: {}, configFile: '/c/config.json', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null, source: { home: '/h', retentionMin: 60, claudeRoot: null }, eventSeq: 0, events: () => [] }
-    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {}, commandDetail: async () => ({ unavailable: 'introuvable' }) }
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {}, commandDetail: async () => ({ unavailable: 'introuvable' }), processCandidates: async () => ({ ok: false, reason: 'désactivé' }), stopProcesses: async () => ({ stopped: 0, changed: true, failures: [] }) }
     const changed = () => cbs.forEach((cb) => cb())
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
     await tick()
@@ -445,7 +595,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
       eventSeq: lines.length,
       events: (id, limit) => (limit != null ? lines.slice(-limit) : lines).filter((l) => !id || l.sessionId === id)
     }
-    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {}, commandDetail: async () => ({ unavailable: 'introuvable' }) }
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {}, commandDetail: async () => ({ unavailable: 'introuvable' }), processCandidates: async () => ({ ok: false, reason: 'désactivé' }), stopProcesses: async () => ({ stopped: 0, changed: true, failures: [] }) }
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
     await tick()
     expect(lastFrame()).toContain('JOURNAL · toutes les sessions  Tab journal')

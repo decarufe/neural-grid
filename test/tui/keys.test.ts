@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Key } from 'ink'
-import { KEY_HELP, commandsKeyToCommand, configKeyToCommand, keyToCommand } from '../../tui/keys'
+import { KEY_HELP, commandsKeyToCommand, configKeyToCommand, keyToCommand, stopKeyToCommand } from '../../tui/keys'
 
 const K = (over: Partial<Key> = {}): Key => ({
   upArrow: false, downArrow: false, leftArrow: false, rightArrow: false, pageDown: false, pageUp: false, home: false, end: false,
@@ -40,7 +40,7 @@ describe('touches', () => {
     expect(keyToCommand('x', K())).toEqual({ type: 'commands' })
     expect(KEY_HELP).toContainEqual(['x', 'commandes de la session (texte complet et sortie)'])
   })
-  it('liste des commandes : ↑↓ / k j déplacent, Entrée ouvre, Échap ferme, s ne fait rien', () => {
+  it('liste des commandes : ↑↓ / k j déplacent, Entrée ouvre, Échap ferme, s ouvre l’arrêt', () => {
     expect(commandsKeyToCommand('', K({ upArrow: true }))).toEqual({ type: 'cmd-move', dir: -1 })
     expect(commandsKeyToCommand('k', K())).toEqual({ type: 'cmd-move', dir: -1 })
     expect(commandsKeyToCommand('', K({ downArrow: true }))).toEqual({ type: 'cmd-move', dir: 1 })
@@ -49,7 +49,6 @@ describe('touches', () => {
     expect(commandsKeyToCommand('', K({ escape: true }))).toEqual({ type: 'back' })
     expect(commandsKeyToCommand('h', K())).toEqual({ type: 'back' })
     expect(commandsKeyToCommand('q', K())).toEqual({ type: 'quit' })
-    expect(commandsKeyToCommand('s', K())).toBeNull()
     expect(commandsKeyToCommand('x', K())).toBeNull()
   })
   it('u fait défiler l’unité', () => expect(keyToCommand('u', K())).toEqual({ type: 'unit' }))
@@ -71,4 +70,42 @@ describe('touches', () => {
     expect(configKeyToCommand('x', K())).toBeNull()
   })
   it('l’aide décrit la touche c', () => expect(KEY_HELP).toContainEqual(['c', 'configuration (réglages partagés avec le dashboard)']))
+})
+
+describe('touches de l’arrêt', () => {
+  it('s ouvre l’arrêt depuis la liste ; l’aide la décrit', () => {
+    expect(commandsKeyToCommand('s', K())).toEqual({ type: 'stop' })
+    expect(commandsKeyToCommand('s', K({ ctrl: true }))).toBeNull()
+    expect(keyToCommand('s', K())).toEqual({ type: 'stop' })
+    expect(KEY_HELP).toContainEqual(['s', 'arrêter une commande, un sous-agent ou l’agent (confirmation o)'])
+  })
+  it('confirmation : seule la touche o confirme', () => {
+    expect(stopKeyToCommand('o', {} as Key, 'confirm')).toEqual({ type: 'stop-confirm' })
+    for (const [i, k] of [['', { return: true }], ['O', {}], ['y', {}], [' ', {}], ['', { escape: true }], ['q', {}], ['\r', {}], ['oo', {}], ['o', { ctrl: true }], ['o', { return: true }]] as const) {
+      expect(stopKeyToCommand(i, K(k as Partial<Key>), 'confirm')).toEqual({ type: 'stop-cancel' })
+    }
+  })
+  it('o ne confirme jamais hors de l’étape de confirmation', () => {
+    for (const step of ['target', 'loading', 'candidates', 'report'] as const) expect(stopKeyToCommand('o', K(), step)).toBeNull()
+  })
+  it('cible et candidats : déplacer, lancer, cocher, tout voir, fermer', () => {
+    for (const step of ['target', 'candidates'] as const) {
+      expect(stopKeyToCommand('', K({ upArrow: true }), step)).toEqual({ type: 'stop-move', dir: -1 })
+      expect(stopKeyToCommand('j', K(), step)).toEqual({ type: 'stop-move', dir: 1 })
+      expect(stopKeyToCommand('', K({ return: true }), step)).toEqual({ type: 'stop-enter' })
+      expect(stopKeyToCommand('', K({ escape: true }), step)).toEqual({ type: 'stop-close' })
+      expect(stopKeyToCommand('q', K(), step)).toEqual({ type: 'quit' })
+    }
+    expect(stopKeyToCommand(' ', K(), 'candidates')).toEqual({ type: 'stop-toggle' })
+    expect(stopKeyToCommand('t', K(), 'candidates')).toEqual({ type: 'stop-all' })
+    expect(stopKeyToCommand(' ', K(), 'target')).toBeNull()
+    expect(stopKeyToCommand('t', K(), 'target')).toBeNull()
+  })
+  it('relevé et compte rendu : Échap ferme, rien d’autre n’agit', () => {
+    for (const step of ['loading', 'report'] as const) {
+      expect(stopKeyToCommand('', K({ escape: true }), step)).toEqual({ type: 'stop-close' })
+      expect(stopKeyToCommand('', K({ return: true }), step)).toBeNull()
+      expect(stopKeyToCommand(' ', K(), step)).toBeNull()
+    }
+  })
 })

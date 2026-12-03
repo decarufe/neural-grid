@@ -225,5 +225,27 @@ describe('navigation', () => {
       expect(gone).toMatchObject({ overlay: 'none', cmdId: null })
       expect(gone.screen.name).toBe('overview')
     })
+
+    it('l’arrêt s’ouvre depuis la liste ou la vue d’une commande, et Échap y revient', () => {
+      const list = navReduce(inDetail(), { type: 'commands' }, rows)
+      const fromList = navReduce(list, { type: 'stop-open' }, rows)
+      expect(fromList).toMatchObject({ overlay: 'stop', cmdId: null, scroll: 0 })
+      expect(navReduce(fromList, { type: 'stop-close' }, rows)).toMatchObject({ overlay: 'commands', cmdId: null })
+      expect(navReduce(fromList, { type: 'back' }, rows)).toMatchObject({ overlay: 'commands' })
+      const view = navReduce(list, { type: 'cmd-open', callId: 'c1' }, rows)
+      const fromView = navReduce(view, { type: 'stop-open' }, rows)
+      expect(fromView).toMatchObject({ overlay: 'stop', cmdId: 'c1' })
+      expect(navReduce(fromView, { type: 'stop-close' }, rows)).toMatchObject({ overlay: 'command', cmdId: 'c1' })
+    })
+
+    it('stop-open et stop-close ne font rien ailleurs ; une session disparue ferme l’arrêt', () => {
+      const d = inDetail()
+      expect(navReduce(d, { type: 'stop-open' }, rows)).toBe(d)
+      expect(navReduce(initialNav, { type: 'stop-open' }, rows)).toBe(initialNav)
+      expect(navReduce(d, { type: 'stop-close' }, rows)).toBe(d)
+      const s = navReduce(navReduce(inDetail(), { type: 'commands' }, rows), { type: 'stop-open' }, rows)
+      const gone = navReduce(s, { type: 'sync' }, [rows[1], rows[2]])
+      expect(gone).toMatchObject({ overlay: 'none', cmdId: null })
+    })
   })
 })

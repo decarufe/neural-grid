@@ -4,7 +4,7 @@ import { useInput, useStdout } from 'ink'
 import type { FeedSnapshot } from '../feed'
 import type { Settings } from '../../src/settings'
 import { clampLogScroll, initialNav, navReduce, type LogCtx, type NavAction, type NavState } from '../nav'
-import { commandsKeyToCommand, configKeyToCommand, keyToCommand } from '../keys'
+import { commandsKeyToCommand, configKeyToCommand, keyToCommand, stopKeyToCommand } from '../keys'
 import { detailVM, overviewVM, type SessionRow } from '../view-model'
 import { footerLine, logPageSize, logView, overviewLines } from './overview-lines'
 import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
@@ -14,8 +14,9 @@ import { LineView } from './line-view'
 import { C, type Line, type Seg } from './lines'
 import { UNITS } from '../../src/cost'
 import { commandList } from '../../src/derive'
-import { sourceOf, type CommandDetail } from '../../shared/types'
+import { sourceOf, type CandidatesResult, type CommandDetail, type StopReport, type StopTarget } from '../../shared/types'
 import { commandCursorLine, commandListFor, commandListLines, commandLoadingLines, commandViewLines } from './command-lines'
+import { moveStop, stopChosen, stopCursorLine, stopLines, stopTargetOptions, toggleStop, type StopStep } from './stop-lines'
 
 export interface FeedLike {
   snapshot(): FeedSnapshot
@@ -25,6 +26,10 @@ export interface FeedLike {
   updateSettings(mutate: (s: Settings) => void): void
   /** texte complet et sortie d'une commande, lus à la demande ; jamais gardés par le Feed */
   commandDetail(sessionId: string, callId: string): Promise<CommandDetail>
+  /** processus candidats à l'arrêt, relevés à la demande ; chaque candidat porte un jeton à usage unique */
+  processCandidates(sessionId: string, target: StopTarget, all?: boolean): Promise<CandidatesResult>
+  /** arrête les processus des jetons confirmés ; le Feed refait un relevé et n'arrête rien si un processus a changé */
+  stopProcesses(tokens: string[]): Promise<StopReport>
   readonly mode: 'live' | 'demo'
 }
 
@@ -61,6 +66,12 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   const [cmdDetail, setCmdDetail] = useState<CommandDetail | null>(null)
   const cmdReq = useRef(0)
   const cmdReread = useRef(false)
+  // Arrêt : l'état vit ici seulement (jamais dans le Feed) et est oublié à la fermeture ; `stopReq` écarte une réponse périmée.
+  const [stop, setStop] = useState<StopStep | null>(null)
+  const stopReq = useRef(0)
+  const stopCtx = useRef<{ sessionId: string; target: StopTarget } | null>(null)
+  const stopBack = useRef<StopStep | null>(null)
+  const stopBusy = useRef(false)
 
   useEffect(() => feed.onChange(refresh), [feed])
   useEffect(() => {
@@ -91,13 +102,18 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
 
   // Commandes de la session ouverte (liste ou vue d'une commande)
   const cmdSessionId = view.screen.name === 'detail' ? view.screen.id : null
-  const cmdSession = cmdSessionId && (view.overlay === 'commands' || view.overlay === 'command') ? snap.store.sessions.get(cmdSessionId) : undefined
+  const cmdSession = cmdSessionId && (view.overlay === 'commands' || view.overlay === 'command' || view.overlay === 'stop') ? snap.store.sessions.get(cmdSessionId) : undefined
   const cmdLastActivity = cmdSession ? cmdSession.info?.lastActivity ?? cmdSession.lastTs : 0
   const cmdList = cmdSession ? commandListFor(commandList(cmdSession), !!cmdSession.info?.dormant, cmdLastActivity) : { running: [], done: [] }
   const cmdFlat = [...cmdList.running, ...cmdList.done]
   const cmdCursor = Math.min(view.cmdCursor, Math.max(0, cmdFlat.length - 1))
-  const openId = view.overlay === 'command' ? view.cmdId : null
+  const openId = view.overlay === 'command' || view.overlay === 'stop' ? view.cmdId : null
   const openCall = cmdSessionId && openId ? cmdFlat.find((c) => c.callId === openId) : undefined
+
+  const agentName = (id: string | undefined) => (id ? cmdSession?.agents.get(id)?.name : undefined)
+  // l'arrêt n'est proposé que pour Copilot CLI et Claude Code en live
+  const source = cmdSessionId ? sourceOf(cmdSessionId) : null
+  const canStop = snap.settings.commands.stop && snap.mode === 'live' && !cmdSession?.info?.demo && (source === 'claude' || source === 'copilot')
 
   const readCommand = (sessionId: string, callId: string) => {
     const req = ++cmdReq.current
@@ -125,11 +141,84 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     readCommand(cmdSessionId, openId)
   })
 
+  useEffect(() => {
+    if (view.overlay === 'stop') return
+    stopReq.current++
+    stopBack.current = null
+    setStop(null)
+  }, [view.overlay])
+
+  const openStop = () => {
+    const call = view.overlay === 'command' ? openCall : view.overlay === 'commands' ? cmdFlat[cmdCursor] : undefined
+    if (!canStop || !cmdSessionId || !call) return
+    stopReq.current++
+    stopBack.current = null
+    stopCtx.current = { sessionId: cmdSessionId, target: { kind: 'command', callId: call.callId } }
+    setStop({ step: 'target', options: stopTargetOptions(call, agentName(call.agentId)), cursor: 0 })
+    dispatch({ type: 'stop-open' })
+  }
+  /** Relevé des processus de la cible choisie (`all` : tous ceux de l'agent). */
+  const fetchCandidates = (all: boolean) => {
+    const ctx = stopCtx.current
+    if (!ctx) return
+    const req = ++stopReq.current
+    setStop({ step: 'loading' })
+    const keep = (result: CandidatesResult) => {
+      if (stopReq.current !== req) return
+      const checked = new Set(result.ok ? result.candidates.filter((c) => c.preselected).map((c) => c.pid) : [])
+      setStop({ step: 'candidates', result, checked, cursor: 0 })
+    }
+    feed.processCandidates(ctx.sessionId, ctx.target, all).then(keep, () => keep({ ok: false, reason: 'agent introuvable ou non vérifiable' }))
+  }
+  /** Arrête les candidats confirmés, par jeton ; appelé seulement par la touche `o` de l'étape de confirmation. */
+  const confirmStop = (step: StopStep & { step: 'confirm' }) => {
+    if (!step.chosen.length) return
+    const req = ++stopReq.current
+    stopBusy.current = true
+    setStop({ step: 'loading' })
+    const done = (report: StopReport) => {
+      stopBusy.current = false
+      if (stopReq.current === req) setStop({ step: 'report', report })
+    }
+    feed.stopProcesses(step.chosen.map((c) => c.token)).then(done, () => done({ stopped: 0, changed: true, failures: [] }))
+  }
+
   useInput((input, key) => {
+    if (view.overlay === 'stop') {
+      const step = stop ?? ({ step: 'loading' } as StopStep)
+      let c = stopKeyToCommand(input, key, step.step)
+      if (!c) return
+      if (c.type === 'quit') return onQuit()
+      if (stopBusy.current) return // arrêt en cours : aucune touche n'agit avant le compte rendu
+      if (!canStop) c = { type: 'stop-close' } // réglage coupé entre-temps : plus rien ne part
+      if (c.type === 'stop-close') dispatch({ type: 'stop-close' })
+      else if (c.type === 'stop-move') setStop(moveStop(step, c.dir))
+      else if (c.type === 'stop-toggle') setStop(toggleStop(step))
+      else if (c.type === 'stop-all') fetchCandidates(true)
+      else if (c.type === 'stop-enter') {
+        if (step.step === 'target') {
+          const option = step.options[step.cursor]
+          if (option && stopCtx.current) {
+            stopCtx.current = { ...stopCtx.current, target: option.target }
+            fetchCandidates(false)
+          }
+        } else if (step.step === 'candidates' && stopCtx.current) {
+          const chosen = stopChosen(step)
+          if (!chosen.length) return
+          stopBack.current = step
+          setStop({ step: 'confirm', chosen, target: stopCtx.current.target.kind })
+        }
+      } else if (c.type === 'stop-cancel') {
+        if (stopBack.current) setStop(stopBack.current)
+        else dispatch({ type: 'stop-close' })
+      } else if (c.type === 'stop-confirm' && step.step === 'confirm') confirmStop(step)
+      return
+    }
     if (view.overlay === 'commands') {
       const c = commandsKeyToCommand(input, key)
       if (!c) return
       if (c.type === 'quit') onQuit()
+      else if (c.type === 'stop') openStop()
       else if (c.type === 'cmd-enter') {
         const rec = cmdFlat[cmdCursor]
         if (rec) dispatch({ type: 'cmd-open', callId: rec.callId })
@@ -153,7 +242,9 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     if (cmd.type === 'quit') onQuit()
     else if (cmd.type === 'ack') feed.ack()
     else if (cmd.type === 'demo') feed.setMode(feed.mode === 'demo' ? 'live' : 'demo')
-    else if (cmd.type === 'unit') feed.updateSettings((s) => { s.cost.unit = UNITS[(UNITS.indexOf(s.cost.unit) + 1) % UNITS.length] })
+    else if (cmd.type === 'stop') {
+      if (view.overlay === 'command') openStop()
+    } else if (cmd.type === 'unit') feed.updateSettings((s) => { s.cost.unit = UNITS[(UNITS.indexOf(s.cost.unit) + 1) % UNITS.length] })
     else dispatch(cmd)
   })
 
@@ -175,13 +266,10 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     scrolls = false
   }
   if (view.overlay !== 'none') {
-    const agentName = (id: string | undefined) => (id ? cmdSession?.agents.get(id)?.name : undefined)
-    // l'arrêt n'est proposé que pour Copilot CLI et Claude Code en live ; la touche `s` elle-même n'est pas encore câblée
-    const source = cmdSessionId ? sourceOf(cmdSessionId) : null
-    const canStop = snap.settings.commands.stop && snap.mode === 'live' && !cmdSession?.info?.demo && (source === 'claude' || source === 'copilot')
     body = view.overlay === 'help' ? helpLines()
       : view.overlay === 'config' ? configLines(snap.settings, snap.forced, view.configCursor, width, snap.configFile)
       : view.overlay === 'commands' ? commandListLines(cmdList, agentName, cmdCursor, now, width, canStop)
+      : view.overlay === 'stop' ? stopLines(stop ?? { step: 'loading' }, now, width)
       : view.overlay === 'command' ? (cmdDetail ? commandViewLines(cmdDetail, agentName(('agentId' in cmdDetail ? cmdDetail.agentId : undefined) ?? openCall?.agentId), now, width, cmdSession?.info?.dormant ? cmdLastActivity : undefined) : commandLoadingLines())
       : notificationLines(snap.notices, now)
     scrolls = true
@@ -196,6 +284,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     maxScrollRef.current = max
     const scroll = view.overlay === 'config' ? Math.min(max, Math.max(0, configItemLine(view.configCursor) - height + 1))
       : view.overlay === 'commands' ? Math.min(max, Math.max(0, commandCursorLine(cmdList, cmdCursor) - height + 1))
+      : view.overlay === 'stop' ? Math.min(max, Math.max(0, stopCursorLine(stop ?? { step: 'loading' }, now, width) - height + 1))
       : Math.min(view.scroll, max)
     shown = body.slice(scroll, scroll + height)
   } else maxScrollRef.current = 0

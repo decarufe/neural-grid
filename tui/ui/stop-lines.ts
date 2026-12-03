@@ -1,0 +1,172 @@
+// Arrêt depuis la TUI : cible, candidats, confirmation, compte rendu, en lignes stylées. Fonctions pures ; l'état vit dans `app.tsx`.
+// Rien ici ne lit ni ne garde de processus : tout vient de `Feed.processCandidates` / `Feed.stopProcesses`, jetons compris.
+import { fmtDur } from '../../shared/format'
+import type { CandidateView, CandidatesResult, StopReport, StopTarget } from '../../shared/types'
+import type { CommandRec } from '../../src/state'
+import { C, SELECTED_BG, clipLine, lineWidth, type Line, type Seg } from './lines'
+import { stripControls } from './line-view'
+
+export interface StopTargetOption {
+  label: string
+  target: StopTarget
+}
+
+export type StopStep =
+  | { step: 'target'; options: StopTargetOption[]; cursor: number }
+  | { step: 'loading' }
+  | { step: 'candidates'; result: CandidatesResult; checked: Set<number>; cursor: number }
+  | { step: 'confirm'; chosen: CandidateView[]; target: StopTarget['kind'] }
+  | { step: 'report'; report: StopReport }
+
+const AGENT_WARNING = 'la session sera fermée ; le tour en cours est perdu'
+const SHELL_WARNING = 'arrête toutes les commandes de ce shell'
+const SUBAGENT_WARNING = 'le sous-agent continue : ses commandes arrêtées lui reviennent en échec'
+const ALL_HINT = "[t] voir tous les processus de l'agent"
+const NAME_MAX = 40
+const CMD_MAX = 1000
+
+/** Texte d'une seule ligne : caractères de contrôle retirés, espaces (retours à la ligne, tabulations) ramenés à un. */
+const oneLine = (s: string): string => stripControls(String(s)).replace(/\s+/g, ' ').trim()
+
+const clipText = (s: string, max: number): string => {
+  const chars = [...s]
+  return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : s
+}
+
+/** Texte replié par morceaux de `width` caractères. */
+function wrap(text: string, width: number): string[] {
+  const chars = [...text]
+  const out: string[] = []
+  for (let i = 0; i < chars.length; i += width) out.push(chars.slice(i, i + width).join(''))
+  return out.length ? out : ['']
+}
+
+/** Les cibles proposées pour la commande choisie : elle seule, les commandes de son sous-agent (s'il en a un), l'agent entier. */
+export function stopTargetOptions(call: CommandRec, agentName: string | undefined): StopTargetOption[] {
+  const out: StopTargetOption[] = [{ label: 'cette commande', target: { kind: 'command', callId: call.callId } }]
+  if (call.agentId) {
+    const name = clipText(oneLine(agentName ?? call.agentId), NAME_MAX)
+    out.push({ label: `les commandes du sous-agent ${name}`, target: { kind: 'subagent', agentId: call.agentId } })
+  }
+  out.push({ label: `l'agent entier (${AGENT_WARNING})`, target: { kind: 'agent' } })
+  return out
+}
+
+const candidatesOf = (s: StopStep): CandidateView[] => (s.step === 'candidates' && s.result.ok ? s.result.candidates : [])
+
+/** Déplace le curseur de l'étape cible ou candidats, borné à ses lignes ; les autres étapes sont rendues telles quelles. */
+export function moveStop(s: StopStep, dir: 1 | -1): StopStep {
+  const count = s.step === 'target' ? s.options.length : candidatesOf(s).length
+  if ((s.step !== 'target' && s.step !== 'candidates') || count === 0) return s
+  const cursor = Math.max(0, Math.min(count - 1, s.cursor + dir))
+  return cursor === s.cursor ? s : { ...s, cursor }
+}
+
+/** Coche ou décoche le candidat sous le curseur (le Set d'origine n'est pas modifié). */
+export function toggleStop(s: StopStep): StopStep {
+  const c = candidatesOf(s)[s.step === 'candidates' ? s.cursor : 0]
+  if (s.step !== 'candidates' || !c) return s
+  const checked = new Set(s.checked)
+  if (!checked.delete(c.pid)) checked.add(c.pid)
+  return { ...s, checked }
+}
+
+/** Candidats cochés, dans l'ordre de la liste. */
+export function stopChosen(s: StopStep): CandidateView[] {
+  return s.step === 'candidates' ? candidatesOf(s).filter((c) => s.checked.has(c.pid)) : []
+}
+
+const fmtDesc = (n: number, plus: boolean): string => (n <= 0 ? '' : `${plus ? '+' : 'et '}${n} ${n === 1 ? 'descendant' : 'descendants'}`)
+
+function header(title: string, keys: string, width: number): Line {
+  return clipLine([{ text: title, color: C.title, bold: true }, { text: keys ? '  ' + keys : '', color: C.label }], width)
+}
+
+interface Built {
+  lines: Line[]
+  cursorLine: number
+}
+
+function build(s: StopStep, now: number, width: number): Built {
+  const w = Math.max(1, width)
+  const text = (t: string, color: string = C.text, bold = false): Line[] => wrap(t, w).map((part) => [{ text: part, color, bold }])
+  switch (s.step) {
+    case 'target': {
+      const lines: Line[] = [header('ARRÊTER', '[↑↓] choisir  [Entrée] relever les processus  [Échap] fermer', w), []]
+      s.options.forEach((o, i) => {
+        const bg = i === s.cursor ? SELECTED_BG : undefined
+        const segs: Seg[] = [{ text: i === s.cursor ? ' ▸ ' : '   ', color: C.title }, { text: o.label, color: C.text, bold: i === s.cursor }].map((x) => (bg ? { ...x, bg } : x))
+        if (bg) segs.push({ text: ' '.repeat(Math.max(0, w - lineWidth(segs))), bg })
+        lines.push(clipLine(segs, w))
+      })
+      return { lines, cursorLine: 2 + s.cursor }
+    }
+    case 'loading':
+      return { lines: [header('ARRÊT', '[Échap] fermer', w), [], [{ text: 'relevé des processus…', color: C.label }]], cursorLine: 0 }
+    case 'candidates': {
+      if (!s.result.ok) return { lines: [header('ARRÊT', '[Échap] fermer', w), [], ...text(`arrêt impossible : ${oneLine(s.result.reason)}`, C.alert)], cursorLine: 0 }
+      const lines: Line[] = [header('ARRÊT', '[↑↓] choisir  [Espace] cocher  [Entrée] continuer  [Échap] fermer', w), []]
+      const cands = s.result.candidates
+      if (!cands.length) {
+        lines.push(...text('aucun processus correspondant', C.waiting), [], [{ text: ALL_HINT, color: C.label }])
+        return { lines, cursorLine: 0 }
+      }
+      let cursorLine = 2
+      cands.forEach((c, i) => {
+        const sel = i === s.cursor
+        if (sel) cursorLine = lines.length
+        const bg = sel ? SELECTED_BG : undefined
+        const desc = fmtDesc(c.descendants, true)
+        const segs: Seg[] = [
+          { text: sel ? ' ▸ ' : '   ', color: C.title },
+          { text: `[${s.checked.has(c.pid) ? 'x' : ' '}] ${c.pid} `, color: C.text, bold: sel },
+          { text: oneLine(c.name), color: C.text, bold: sel },
+          { text: `  lancé il y a ${fmtDur(c.ageMs)}`, color: C.label },
+          ...(desc ? [{ text: '  ' + desc, color: C.label }] : [])
+        ].map((x) => (bg ? { ...x, bg } : x))
+        if (bg) segs.push({ text: ' '.repeat(Math.max(0, w - lineWidth(segs))), bg })
+        lines.push(clipLine(segs, w))
+        lines.push(clipLine([{ text: '     ' + oneLine(c.cmd), color: C.label }], w))
+        if (c.warning) lines.push(clipLine([{ text: '     ⚠ ' + (c.warning === 'shell' ? SHELL_WARNING : AGENT_WARNING), color: C.waiting }], w))
+      })
+      lines.push([], [{ text: ALL_HINT, color: C.label }])
+      return { lines, cursorLine }
+    }
+    case 'confirm': {
+      const lines: Line[] = [header('ARRÊT', 'confirmation', w), []]
+      const notes = new Set<string>()
+      for (const c of s.chosen) {
+        const desc = fmtDesc(c.descendants, false)
+        const q = `Arrêter ${c.pid} ${oneLine(c.name)} « ${clipText(oneLine(c.cmd), CMD_MAX)} » — lancé il y a ${fmtDur(c.ageMs)}${desc ? ` — ${desc}` : ''} ?`
+        lines.push(...text(q, C.text, true))
+        if (c.warning === 'shell') notes.add(SHELL_WARNING)
+        if (c.warning === 'agent') notes.add(AGENT_WARNING)
+      }
+      if (s.target === 'subagent') notes.add(SUBAGENT_WARNING)
+      if (s.target === 'agent') notes.add(AGENT_WARNING)
+      lines.push([])
+      for (const n of notes) lines.push(...text(n, C.waiting))
+      lines.push([{ text: 'o / N', color: C.title, bold: true }])
+      return { lines, cursorLine: 0 }
+    }
+    case 'report': {
+      const r = s.report
+      const lines: Line[] = [header('ARRÊT', '[Échap] fermer', w), []]
+      if (r.changed) lines.push(...text("le processus a changé depuis la confirmation : rien n'a été arrêté", C.waiting))
+      else if (r.stopped > 0) lines.push(...text(`${r.stopped} ${r.stopped === 1 ? 'processus arrêté' : 'processus arrêtés'}`, C.done))
+      else if (!r.failures.length) lines.push(...text('aucun processus arrêté', C.label))
+      for (const f of r.failures) lines.push(...text(`${f.pid} : ${oneLine(f.reason)}`, C.alert))
+      return { lines, cursorLine: 0 }
+    }
+  }
+}
+
+/** Lignes de l'étape courante de l'arrêt ; aucune n'est plus large que `width`. */
+export function stopLines(s: StopStep, now: number, width: number): Line[] {
+  return build(s, now, width).lines
+}
+
+/** Indice (dans `stopLines`) de la ligne du curseur, pour la garder visible. */
+export function stopCursorLine(s: StopStep, now: number, width: number): number {
+  return build(s, now, width).cursorLine
+}
