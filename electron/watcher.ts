@@ -20,6 +20,7 @@ import {
   indexEvents,
 } from "./commandIndex";
 import { readCommandDetail } from "./commandDetail";
+import type { AgentSession } from "./processControl";
 import {
   createContext,
   normalize,
@@ -493,6 +494,41 @@ export class SessionManager {
   /** Commandes de la session dont la fin n'a pas encore été vue, de la plus ancienne à la plus récente. */
   runningCommands(sessionId: string): CommandRef[] {
     return this.tracked.get(sessionId)?.commands.running() ?? [];
+  }
+
+  /**
+   * Ce que l'arrêt des processus doit savoir d'une session : source, dossier, identifiant sans préfixe et commandes en
+   * cours (métadonnées seulement). Session inconnue → null. La démo n'est jamais suivie ici.
+   */
+  agentSession(sessionId: string): AgentSession | null {
+    const t = this.tracked.get(sessionId);
+    if (!t) return null;
+    return {
+      source: t.cc ? "claude" : t.vsc ? "vscode" : "copilot",
+      dir: t.dir,
+      uuid: t.cc ? sessionId.replace(/^cc:/, "") : sessionId,
+      running: this.runningCommands(sessionId).map((r) => ({
+        callId: r.callId,
+        ...(r.agentId ? { agentId: r.agentId } : {}),
+        since: r.since,
+        label: r.label ?? "",
+      })),
+    };
+  }
+
+  /**
+   * Texte complet d'une commande, pour la correspondance avec ses processus seulement : la seule ligne de début est
+   * relue, et seulement si `commands.details` est activé (`enabled`). Rien n'est gardé ni journalisé.
+   */
+  async commandText(sessionId: string, callId: string, enabled: boolean): Promise<string | null> {
+    if (!enabled) return null;
+    const t = this.tracked.get(sessionId);
+    const ref = t?.commands.get(callId);
+    if (!t || !ref?.start) return null;
+    // Sans fin ni sortie : readCommandDetail ne lit que la ligne de début
+    const startOnly: CommandRef = { callId: ref.callId, source: ref.source, since: ref.since, start: ref.start };
+    const r = await readCommandDetail(startOnly, { cwd: t.info.cwd, now: Date.now(), maxLines: 20, enabled: true });
+    return "command" in r ? r.command : null;
   }
 
   hasActive(): boolean {

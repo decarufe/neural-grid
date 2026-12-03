@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, globalShortcut, shell } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import type { AppConfig, ClaudeUsageView, CommandDetail, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import type { AppConfig, CandidatesResult, ClaudeUsageView, CommandDetail, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo, StopReport } from '../shared/types'
 import { vscodeUserDirs } from './vscodeChat'
 import { claudeRoot } from './claudeCode'
 import { SessionManager, type WatcherSink } from './watcher'
@@ -12,6 +12,7 @@ import { ClaudeUsageClient, claudeConfig, usageOptions, type ClaudeConfig } from
 import { migrateConfig, patchConfig, readConfig, watchConfig } from './config'
 import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../shared/pricing'
 import { vscodeUrl } from '../shared/links'
+import { parseCandidatesArgs, parseStopArgs, ProcessControl, systemDeps } from './processControl'
 
 const sys = new SysMonitor()
 let win: BrowserWindow | null = null
@@ -62,6 +63,17 @@ function flush() {
 const live = new SessionManager(makeSink('live'), undefined, undefined, vscodeUserDirs(), claudeRoot())
 
 const demo = new DemoEngine(makeSink('demo'))
+
+// Arrêt des processus : réglages `commands` relus dans config.json à chaque demande (voir les handlers IPC)
+let stopOn = false
+let detailsOn = false
+const processes = new ProcessControl({
+  ...systemDeps(),
+  session: (id) => live.agentSession(id),
+  commandText: (sessionId, callId) => live.commandText(sessionId, callId, detailsOn),
+  claudeDir: claudeRoot(),
+  stopEnabled: () => stopOn
+})
 
 // Jauge d'utilisation Claude : le client lit le jeton lui-même et ne renvoie qu'une vue nettoyée ; il limite les appels
 // en ligne à un par minute pour toute la machine (fichier d'état partagé avec la TUI).
@@ -301,6 +313,33 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
       } catch (err) {
         console.error('[neural] commande non lue', err instanceof Error ? err.name : typeof err)
         return { unavailable: 'format inconnu' }
+      }
+    })
+    // Arrêt des processus : le renderer n'envoie que des identifiants, puis les jetons reçus (jamais un PID ni un
+    // chemin). Entrées validées ; rien de leur contenu n'est journalisé.
+    ipcMain.handle('neural:process-candidates', async (_e, args: unknown): Promise<CandidatesResult> => {
+      const a = parseCandidatesArgs(args)
+      if (!a) return { ok: false, reason: 'agent introuvable ou non vérifiable' }
+      if (current === 'demo') return { ok: false, reason: 'non pris en charge' }
+      try {
+        const { commands } = (await readConfig()).settings
+        stopOn = commands.stop
+        detailsOn = commands.details
+        return await processes.candidates(a.sessionId, a.target, a.all)
+      } catch (err) {
+        console.error('[neural] relevé des processus impossible', err instanceof Error ? err.name : typeof err)
+        return { ok: false, reason: 'agent introuvable ou non vérifiable' }
+      }
+    })
+    ipcMain.handle('neural:process-stop', async (_e, args: unknown): Promise<StopReport> => {
+      const tokens = parseStopArgs(args)
+      if (!tokens) return { stopped: 0, changed: true, failures: [] }
+      try {
+        stopOn = (await readConfig()).settings.commands.stop
+        return await processes.stop(tokens)
+      } catch (err) {
+        console.error('[neural] arrêt des processus impossible', err instanceof Error ? err.name : typeof err)
+        return { stopped: 0, changed: true, failures: [] }
       }
     })
     ipcMain.on('neural:fullscreen', () => win?.setFullScreen(!win.isFullScreen()))

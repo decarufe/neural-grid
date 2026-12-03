@@ -29,6 +29,9 @@ const api: NeuralApi = {
   attention: (on) => ipcRenderer.send('neural:attention', on),
   openFile: (path, line) => ipcRenderer.send('neural:open-file', path, line),
   commandDetail: (sessionId, callId) => ipcRenderer.invoke('neural:command-detail', sessionId, callId),
+  processCandidates: (sessionId, target, all) =>
+    ipcRenderer.invoke('neural:process-candidates', { sessionId, target, all: all === true }),
+  stopProcesses: (tokens) => ipcRenderer.invoke('neural:process-stop', { tokens }),
   ready: () => ipcRenderer.send('neural:ready'),
   toggleFullscreen: () => ipcRenderer.send('neural:fullscreen'),
   minimize: () => ipcRenderer.send('neural:minimize'),

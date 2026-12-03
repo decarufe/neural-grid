@@ -2,7 +2,16 @@
 // Reprend le câblage de electron/main.ts (sources étiquetées) et de src/main.ts (ingestion), sans DOM ni Electron.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { sourceOf, type AppConfig, type ClaudeUsageView, type CommandDetail, type NeuralEvent } from "../shared/types";
+import {
+  sourceOf,
+  type AppConfig,
+  type CandidatesResult,
+  type ClaudeUsageView,
+  type CommandDetail,
+  type NeuralEvent,
+  type StopReport,
+  type StopTarget,
+} from "../shared/types";
 import {
   copilotHome,
   SessionManager,
@@ -24,6 +33,7 @@ import { loadPricing, neuralHome, watchPricing } from "../electron/pricing";
 import { ClaudeUsageClient } from "../electron/claudeUsage";
 import { CONFIG_FILE, watchConfig, writeConfig } from "../electron/config";
 import { applyOverrides, type Override, type OverridePath } from "./args";
+import { ProcessControl, systemDeps, type AgentSession, type ProcessDeps } from "../electron/processControl";
 
 export interface FeedOptions {
   mode: "live" | "demo";
@@ -55,6 +65,10 @@ export interface Source {
   setConfig?(c: AppConfig): void;
   /** texte complet et sortie d'une commande, lus à la demande pour l'affichage seulement (la démo n'en a pas) */
   commandDetail?(sessionId: string, callId: string, opts: { maxLines: number; enabled: boolean }): Promise<CommandDetail>;
+  /** ce que l'arrêt des processus doit savoir d'une session (métadonnées) ; null si inconnue */
+  agentSession?(sessionId: string): AgentSession | null;
+  /** texte d'une commande pour la correspondance avec ses processus ; lu seulement si `enabled` (`commands.details`) */
+  commandText?(sessionId: string, callId: string, enabled: boolean): Promise<string | null>;
 }
 
 export interface FeedDeps {
@@ -67,6 +81,8 @@ export interface FeedDeps {
   pricing?: { dir?: string; claudeJson?: string; intervalMs?: number };
   /** emplacement de config.json (défaut : neuralHome()) et période de surveillance ; les tests y passent un dossier temporaire */
   config?: { dir?: string; intervalMs?: number };
+  /** dépendances de l'arrêt des processus (relevé, kill…) : les tests les remplacent toutes, jamais de vrai relevé ni arrêt */
+  processDeps?: Partial<ProcessDeps>;
 }
 
 export interface EventLine {
@@ -150,6 +166,7 @@ export class Feed {
   private stopConfig: (() => void) | null = null;
   private usageOn = false;
   private readonly throttleMs: number;
+  private processControl: ProcessControl | null = null;
 
   constructor(
     private opts: FeedOptions,
@@ -401,6 +418,43 @@ export class Feed {
     } catch {
       return { unavailable: "introuvable" };
     }
+  }
+
+  /**
+   * Processus candidats à l'arrêt, relevés à la demande (source live seulement ; la démo n'a pas de processus).
+   * Chaque candidat porte un jeton à usage unique ; `commands.stop` et `commands.details` effectifs s'appliquent.
+   */
+  async processCandidates(sessionId: string, target: StopTarget, all = false): Promise<CandidatesResult> {
+    if (this.current === "demo") return { ok: false, reason: "non pris en charge" };
+    try {
+      return await this.processes().candidates(sessionId, target, all);
+    } catch {
+      // rien n'est journalisé : l'erreur pourrait citer une ligne de commande
+      return { ok: false, reason: "agent introuvable ou non vérifiable" };
+    }
+  }
+
+  /** Arrête les processus des jetons confirmés ; rien en démo. */
+  async stopProcesses(tokens: string[]): Promise<StopReport> {
+    if (this.current === "demo") return { stopped: 0, changed: true, failures: [] };
+    try {
+      return await this.processes().stop(tokens);
+    } catch {
+      return { stopped: 0, changed: true, failures: [] };
+    }
+  }
+
+  private processes(): ProcessControl {
+    this.processControl ??= new ProcessControl({
+      ...systemDeps(),
+      session: (id) => this.live?.agentSession?.(id) ?? null,
+      commandText: async (sessionId, callId) =>
+        (await this.live?.commandText?.(sessionId, callId, this.effective.commands.details)) ?? null,
+      claudeDir: this.claudeDir,
+      stopEnabled: () => this.effective.commands.stop,
+      ...this.deps.processDeps,
+    });
+    return this.processControl;
   }
 
   ack(): void {

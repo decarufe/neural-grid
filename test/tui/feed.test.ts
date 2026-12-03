@@ -47,6 +47,8 @@ class FakeSource implements Source {
   claudeDir?: string | null;
   setConfig = vi.fn();
   commandDetail?: Source["commandDetail"];
+  agentSession?: Source["agentSession"];
+  commandText?: Source["commandText"];
   started = 0;
   stopped = 0;
   resent = 0;
@@ -563,5 +565,75 @@ describe("Feed : réglages de config.json", () => {
     await writeConfig([{ op: "set", path: "sessions.retentionMin", value: 480 }], dir);
     await new Promise((r) => setTimeout(r, 120));
     expect(live.setConfig.mock.calls.length).toBe(calls);
+  });
+});
+
+describe("Feed : arrêt des processus", () => {
+  /** Session Copilot factice : verrou `inuse.<pid>.lock` dans un dossier temporaire ; relevé et kill injectés. */
+  function stopSetup(settings?: Partial<FeedOptions>) {
+    const sdir = join(dir, "session");
+    mkdirSync(sdir);
+    writeFileSync(join(sdir, "inuse.121724.lock"), "");
+    const now = Date.now();
+    const procs = [
+      { pid: process.pid, ppid: 1, name: "node.exe", cmd: "tui", created: now - 120_000 },
+      { pid: 121724, ppid: 9, name: "copilot.exe", cmd: "copilot", created: now - 60_000 },
+      { pid: 200, ppid: 121724, name: "pwsh.exe", cmd: "pwsh -c pnpm exec vitest run", created: now - 30_000 },
+    ];
+    const list = vi.fn(async () => procs);
+    const kill = vi.fn();
+    const live = new FakeSource();
+    live.agentSession = vi.fn(() => ({ source: "copilot" as const, dir: sdir, uuid: "s1", running: [{ callId: "c1", since: now - 31_000, label: "pnpm…" }] }));
+    live.commandText = vi.fn(async () => "pnpm exec vitest run");
+    const feed = new Feed(
+      { ...OPTS, ...settings },
+      {
+        createLive: () => live,
+        createDemo: () => new FakeSource(),
+        createClaudeUsage: () => new FakeUsage(),
+        pricing: NO_PRICING,
+        config: { dir, intervalMs: 20 },
+        processDeps: { list, kill, platform: "win32", sleep: async () => {}, local: "win32:h", claudeDir: null },
+      },
+    );
+    feed.start();
+    return { feed, live, list, kill };
+  }
+
+  it("délègue au ProcessControl de la source live : candidats avec jeton, puis arrêt par jeton", async () => {
+    const { feed, live, kill } = stopSetup();
+    const r = await feed.processCandidates("s1", { kind: "command", callId: "c1" });
+    expect(r).toMatchObject({ ok: true, candidates: [{ pid: 200, preselected: true }] });
+    expect(live.agentSession).toHaveBeenCalledWith("s1");
+    // commands.details effectif transmis à la lecture du texte
+    expect(live.commandText).toHaveBeenCalledWith("s1", "c1", true);
+    const tok = r.ok ? r.candidates[0].token : "";
+    expect(await feed.stopProcesses([tok])).toEqual({ stopped: 1, changed: false, failures: [] });
+    expect(kill).toHaveBeenCalledTimes(1);
+    expect(kill).toHaveBeenCalledWith(200);
+    feed.stop();
+  });
+
+  it("commands.stop faux → désactivé ; commands.details faux → texte non lu", async () => {
+    const { feed, live, list } = stopSetup({ settings: sanitizeSettings({ commands: { stop: false } }) });
+    expect(await feed.processCandidates("s1", { kind: "agent" })).toEqual({ ok: false, reason: "désactivé" });
+    expect(list).not.toHaveBeenCalled();
+    feed.updateSettings((s) => { s.commands.stop = true; s.commands.details = false; });
+    expect((await feed.processCandidates("s1", { kind: "command", callId: "c1" })).ok).toBe(true);
+    expect(live.commandText).toHaveBeenLastCalledWith("s1", "c1", false);
+    feed.stop();
+  });
+
+  it("démo : non pris en charge, rien n’est relevé ni arrêté", async () => {
+    const { feed, list, kill } = stopSetup();
+    const r = await feed.processCandidates("s1", { kind: "agent" });
+    const tok = r.ok ? r.candidates[0].token : "";
+    list.mockClear();
+    feed.setMode("demo");
+    expect(await feed.processCandidates("s1", { kind: "agent" })).toEqual({ ok: false, reason: "non pris en charge" });
+    expect(await feed.stopProcesses([tok])).toEqual({ stopped: 0, changed: true, failures: [] });
+    expect(list).not.toHaveBeenCalled();
+    expect(kill).not.toHaveBeenCalled();
+    feed.stop();
   });
 });

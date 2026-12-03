@@ -152,6 +152,44 @@ export interface CommandView {
 
 export type CommandDetail = CommandView | { unavailable: CommandUnavailable }
 
+/** Ce que l'utilisateur veut arrêter : identifiants seulement (jamais un PID). */
+export type StopTarget = { kind: 'command'; callId: string } | { kind: 'subagent'; agentId: string } | { kind: 'agent' }
+
+/**
+ * Un processus proposé à l'arrêt. `token` : jeton opaque à usage unique émis par le principal (ou le module de la TUI),
+ * valable 60 s ; c'est lui, jamais le PID, qui revient pour arrêter. `descendants` : nombre de processus qui partiront
+ * avec lui (hors exclusions).
+ */
+export interface CandidateView {
+  token: string
+  pid: number
+  name: string
+  cmd: string
+  ageMs: number
+  descendants: number
+  preselected: boolean
+  warning?: 'shell' | 'agent'
+}
+
+export type CandidatesResult =
+  | { ok: true; candidates: CandidateView[]; empty?: boolean }
+  | {
+      ok: false
+      reason:
+        | 'désactivé'
+        | 'non pris en charge'
+        | 'agent introuvable ou non vérifiable'
+        | 'commande terminée'
+        | 'neural-grid dépend de cet agent'
+    }
+
+/** Compte rendu d'un arrêt ; `changed` : rien n'a été arrêté car un processus a changé depuis la confirmation. */
+export interface StopReport {
+  stopped: number
+  changed: boolean
+  failures: { pid: number; reason: 'accès refusé' | 'déjà terminé' }[]
+}
+
 /** Échantillon de charge de l'ordinateur local (1 Hz), calculé dans le processus principal. */
 export interface SysMetrics {
   ts: number
@@ -325,6 +363,17 @@ export interface NeuralApi {
    * `commands.maxLines`) viennent du fichier de configuration. Réponse à valider (`isCommandDetail`) avant affichage.
    */
   commandDetail(sessionId: string, callId: string): Promise<unknown>
+  /**
+   * Processus candidats à l'arrêt (canal `neural:process-candidates`), relevés à la demande par le principal. Le
+   * renderer n'envoie que des identifiants ; chaque candidat porte un jeton à usage unique. `commands.stop` est lu dans
+   * le fichier de configuration. Réponse à valider avant affichage (`CandidatesResult`).
+   */
+  processCandidates(sessionId: string, target: StopTarget, all?: boolean): Promise<unknown>
+  /**
+   * Arrête les processus confirmés (canal `neural:process-stop`) : seulement des jetons reçus de `processCandidates`
+   * (au plus 50) ; le principal refait un relevé et n'arrête rien si un processus a changé. Réponse : `StopReport`.
+   */
+  stopProcesses(tokens: string[]): Promise<unknown>
   ready(): void
   toggleFullscreen(): void
   minimize(): void
