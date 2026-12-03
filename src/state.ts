@@ -70,6 +70,44 @@ export interface TokenBucket {
   reasoning: number;
 }
 
+/** Tokens d'un modèle par tarif : `input` est l'entrée hors cache. */
+export interface TokenBreakdown {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+}
+
+/** Cumul des coûts d'une session : AIU (nano) et requêtes premium déclarés, tokens ventilés par modèle. */
+export interface CostAcc {
+  nano: number;
+  premium: number;
+  byModel: Map<string, TokenBreakdown>;
+}
+
+export function addUsage(
+  acc: CostAcc,
+  e: Extract<NeuralEvent, { kind: "usage" }>,
+): void {
+  acc.nano += e.nanoAiu;
+  acc.premium += e.premium;
+  const b = acc.byModel.get(e.model) ?? {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite5m: 0,
+    cacheWrite1h: 0,
+  };
+  const w1h = Math.min(e.cacheWrite, e.cacheWrite1h ?? 0);
+  b.input += Math.max(0, e.input - e.cacheRead - e.cacheWrite);
+  b.output += e.output;
+  b.cacheRead += e.cacheRead;
+  b.cacheWrite5m += Math.max(0, e.cacheWrite - w1h);
+  b.cacheWrite1h += w1h;
+  acc.byModel.set(e.model, b);
+}
+
 /** Usage d'un skill dans une session : explicite (`/nom`), implicite (choisi par l'agent), lecture directe du SKILL.md. */
 export interface SkillStat {
   name: string;
@@ -106,6 +144,7 @@ export class SessionState {
   tools = new Map<string, ToolStat>();
   skills = new Map<string, SkillStat>();
   models = new Map<string, { nano: number; calls: number; tokens: number }>();
+  cost: CostAcc = { nano: 0, premium: 0, byModel: new Map() };
   /** Courbe cumulée des crédits (t, nano) */
   credit: { t: number; v: number }[] = [];
   buckets: TokenBucket[] = [];
@@ -207,6 +246,7 @@ export class SessionState {
         m.calls++;
         m.tokens += e.input + e.output;
         this.models.set(e.model, m);
+        addUsage(this.cost, e);
         const b = this.bucket(e.ts);
         b.input += Math.max(0, e.input - e.cacheRead);
         b.cache += e.cacheRead;
