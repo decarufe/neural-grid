@@ -180,7 +180,17 @@ export interface Settings {
     /** unité de consommation affichée : tokens, AIU ou $ */
     unit: Unit
   }
+  display: {
+    /** hauteur des graphiques de la TUI : « auto » (selon le terminal) ou nombre de lignes (2..16) */
+    chartRows: ChartRows
+    /** liens vscode:// cliquables dans la TUI */
+    links: boolean
+    /** nombre maximal de lignes de journal conservées par la TUI (100..2000, par centaines) */
+    logKeep: number
+  }
 }
+
+export type ChartRows = 'auto' | number
 
 export const CLAUDE_MODES = ['auto', 'api', 'subscription'] as const
 export type ClaudeMode = (typeof CLAUDE_MODES)[number]
@@ -223,7 +233,8 @@ export function defaultSettings(): Settings {
     sessions: { maxSessions: 5, retentionMin: 60, autoDiscover: true, pinned: [], hidden: [] },
     ai: { estimate: true },
     claude: { enabled: true, mode: 'auto', online: true },
-    cost: { unit: 'aiu' }
+    cost: { unit: 'aiu' },
+    display: { chartRows: 'auto', links: true, logKeep: 500 }
   }
 }
 
@@ -338,6 +349,11 @@ export function sanitizeSettings(raw: unknown): Settings {
 
   const co = obj(r.cost)
   s.cost.unit = (UNITS as string[]).includes(co.unit) ? (co.unit as Unit) : s.cost.unit
+
+  const dp = obj(r.display)
+  s.display.chartRows = typeof dp.chartRows === 'number' && Number.isFinite(dp.chartRows) ? Math.round(clamp(dp.chartRows, 2, 16)) : 'auto'
+  s.display.links = bool(dp.links, s.display.links)
+  s.display.logKeep = typeof dp.logKeep === 'number' && Number.isFinite(dp.logKeep) ? clamp(Math.round(dp.logKeep / 100) * 100, 100, 2000) : s.display.logKeep
   return s
 }
 

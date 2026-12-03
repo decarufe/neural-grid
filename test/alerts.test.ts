@@ -59,6 +59,14 @@ describe('réglages', () => {
     expect(sanitizeSettings({ content: { toolsTab: 'modèles' } }).content.toolsTab).toBe('tools')
     expect(sanitizeSettings({ content: { toolsTab: 3 } }).content.toolsTab).toBe('tools')
   })
+  it('display : chartRows auto ou 2..16, liens activés par défaut, logKeep 100..2000', () => {
+    expect(defaultSettings().display).toEqual({ chartRows: 'auto', links: true, logKeep: 500 })
+    expect(sanitizeSettings({ display: { chartRows: 40, links: 'x', logKeep: 5000 } }).display).toEqual({ chartRows: 16, links: true, logKeep: 2000 })
+    expect(sanitizeSettings({ display: { chartRows: 1.6, links: false, logKeep: 30 } }).display).toEqual({ chartRows: 2, links: false, logKeep: 100 })
+    expect(sanitizeSettings({ display: { logKeep: 740 } }).display.logKeep).toBe(700)
+    expect(sanitizeSettings({ display: { logKeep: 'beaucoup' } }).display.logKeep).toBe(500)
+    expect(sanitizeSettings({ display: { chartRows: 'grand' } }).display.chartRows).toBe('auto')
+  })
   it('SettingsStore : persistance, notification, réinitialisation, stockage illisible', () => {
     const storage = new MemoryStorage()
     const a = new SettingsStore(storage)
