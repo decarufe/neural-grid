@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stripVTControlCharacters } from 'node:util'
 import { Box } from 'ink'
 import { render, cleanup } from 'ink-testing-library'
-import type { NeuralEvent, SessionInfo } from '../../shared/types'
+import type { CommandDetail, NeuralEvent, SessionInfo } from '../../shared/types'
 import { sourceOf } from '../../shared/types'
 import { Store } from '../../src/state'
 import { defaultSettings } from '../../src/settings'
@@ -13,7 +13,11 @@ import { LineView, stripControls } from '../../tui/ui/line-view'
 
 const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false, source: sourceOf(id) })
 
-function fakeFeed(over: Partial<FeedSnapshot> = {}): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn>; updateSettings: ReturnType<typeof vi.fn> } {
+const DETAIL: CommandDetail = { command: 'pnpm test --run', commandHidden: 0, cwd: '/w/s1', since: Date.now() - 90_000, durationMs: 90_000, state: 'failed', exitCode: 1, lines: ['FAIL a', 'boom'], hiddenBefore: 0 }
+
+type FakeFeed = FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn>; updateSettings: ReturnType<typeof vi.fn>; commandDetail: ReturnType<typeof vi.fn> }
+
+function fakeFeed(over: Partial<FeedSnapshot> = {}): FakeFeed {
   const store = new Store()
   const now = Date.now()
   store.setInfos([info('alpha-svc', now), info('beta-app', now - 60_000)])
@@ -24,7 +28,19 @@ function fakeFeed(over: Partial<FeedSnapshot> = {}): FeedLike & { ack: ReturnTyp
     events: () => [],
     ...over
   }
-  return { mode: 'live', snapshot: () => snap, onChange: () => () => {}, ack: vi.fn(), setMode: vi.fn(), updateSettings: vi.fn() }
+  return { mode: 'live', snapshot: () => snap, onChange: () => () => {}, ack: vi.fn(), setMode: vi.fn(), updateSettings: vi.fn(), commandDetail: vi.fn(async () => DETAIL) }
+}
+
+/** Une session `id` avec une commande terminée en échec (c1) et, sur demande, une commande en cours (c2). */
+function withCommand(id = 's1', opts: { dormant?: boolean; running?: boolean; agent?: boolean } = {}): Partial<FeedSnapshot> {
+  const store = new Store()
+  const now = Date.now()
+  store.setInfos([{ ...info(id, now), dormant: !!opts.dormant }])
+  const st = store.sessions.get(id)!
+  st.commandLog.push({ callId: 'c1', label: 'pnpm test', since: now - 300_000, end: now - 210_000, success: false })
+  if (opts.running) st.commandLog.push({ callId: 'c2', label: 'pnpm build', since: now - 60_000, end: null, success: null, ...(opts.agent ? { agentId: 'ag1' } : {}) })
+  if (opts.agent) st.agents.set('ag1', { id: 'ag1', name: 'explore', model: '', start: now - 100_000, end: null, tokens: 0, calls: 0, last: now })
+  return { store }
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 60))
@@ -67,6 +83,113 @@ describe('App', () => {
     await tick()
     expect(lastFrame()).not.toContain('RÉSUMÉ')
     expect(lastFrame()).toContain('alpha-svc')
+  })
+
+  it('x ouvre la liste, Entrée la vue (lecture), Échap oublie le contenu', async () => {
+    const feed = fakeFeed(withCommand())
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    stdin.write('\r'); await tick() // détail de la session
+    stdin.write('x'); await tick(); expect(lastFrame()).toContain('COMMANDES')
+    expect(feed.commandDetail).not.toHaveBeenCalled() // aucune lecture tant qu'aucune commande n'est ouverte
+    stdin.write('\r'); await tick(); await tick()
+    expect(feed.commandDetail).toHaveBeenCalledWith('s1', 'c1'); expect(lastFrame()).toContain('FAIL a')
+    stdin.write('\u001B'); await tick(); expect(lastFrame()).not.toContain('FAIL a'); expect(lastFrame()).toContain('COMMANDES')
+    stdin.write('\r'); await tick(); await tick(); expect(feed.commandDetail).toHaveBeenCalledTimes(2) // relu à chaque ouverture
+    stdin.write('\u001B'); await tick(); stdin.write('\u001B'); await tick()
+    expect(lastFrame()).not.toContain('COMMANDES'); expect(lastFrame()).toContain('RÉSUMÉ')
+  })
+
+  it('relevé… pendant la lecture, puis le contenu ; une réponse tardive après la fermeture est ignorée', async () => {
+    const feed = fakeFeed(withCommand())
+    let resolve!: (d: CommandDetail) => void
+    feed.commandDetail.mockImplementation(() => new Promise<CommandDetail>((r) => (resolve = r)))
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    stdin.write('\r'); await tick(); stdin.write('x'); await tick(); stdin.write('\r'); await tick()
+    expect(lastFrame()).toContain('relevé…')
+    resolve(DETAIL); await tick(); expect(lastFrame()).toContain('FAIL a'); expect(lastFrame()).not.toContain('relevé…')
+    stdin.write('\u001B'); await tick() // liste
+    stdin.write('\r'); await tick() // rouvre : nouvelle lecture en attente
+    stdin.write('\u001B'); await tick() // referme avant la réponse
+    resolve(DETAIL); await tick()
+    expect(lastFrame()).not.toContain('FAIL a'); expect(lastFrame()).toContain('COMMANDES')
+  })
+
+  it('une lecture en échec ou indisponible s’affiche sans casser la vue', async () => {
+    const feed = fakeFeed(withCommand())
+    feed.commandDetail.mockRejectedValue(new Error('boom'))
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    stdin.write('\r'); await tick(); stdin.write('x'); await tick(); stdin.write('\r'); await tick(); await tick()
+    expect(lastFrame()).toContain('sortie indisponible : introuvable dans le transcript')
+    feed.commandDetail.mockResolvedValue({ unavailable: 'désactivé' })
+    stdin.write('\u001B'); await tick(); stdin.write('\r'); await tick(); await tick()
+    expect(lastFrame()).toContain('sortie indisponible : désactivée dans la configuration')
+  })
+
+  it('une commande ouverte en cours est relue une seule fois quand elle se termine', async () => {
+    const base = fakeFeed(withCommand('s1', { running: true }))
+    const cbs = new Set<() => void>()
+    const feed = Object.assign(base, { onChange: (cb: () => void) => (cbs.add(cb), () => cbs.delete(cb)) })
+    feed.commandDetail.mockResolvedValue({ ...DETAIL, state: 'running', lines: [], exitCode: undefined })
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    stdin.write('\r'); await tick(); stdin.write('x'); await tick()
+    expect(lastFrame()!.indexOf('pnpm build')).toBeGreaterThan(-1)
+    stdin.write('\r'); await tick(); await tick() // la commande en cours est la première ligne
+    expect(feed.commandDetail).toHaveBeenLastCalledWith('s1', 'c2')
+    expect(lastFrame()).toContain('sortie disponible à la fin de la commande')
+    expect(feed.commandDetail).toHaveBeenCalledTimes(1)
+    feed.commandDetail.mockResolvedValue({ ...DETAIL, state: 'ok', exitCode: 0, lines: ['compilé'] })
+    const rec = base.snapshot().store.sessions.get('s1')!.commandLog.find((c) => c.callId === 'c2')!
+    rec.end = Date.now(); rec.success = true
+    cbs.forEach((cb) => cb()); await tick(); await tick()
+    expect(feed.commandDetail).toHaveBeenCalledTimes(2)
+    expect(lastFrame()).toContain('compilé')
+    cbs.forEach((cb) => cb()); await tick(); await tick()
+    expect(feed.commandDetail).toHaveBeenCalledTimes(2)
+  })
+
+  it('liste : sous-agent, session dormante (terminées, ?), arrêt proposé selon la source et les réglages', async () => {
+    const open = async (over: Partial<FeedSnapshot>) => {
+      const r = render(<App feed={fakeFeed(over)} onQuit={() => {}} />)
+      r.stdin.write('\r'); await tick(); r.stdin.write('x'); await tick()
+      return r
+    }
+    const live = await open(withCommand('s1', { running: true, agent: true }))
+    expect(live.lastFrame()).toMatch(/EN COURS[\s\S]*❯ pnpm build[\s\S]*explore[\s\S]*TERMINÉES[\s\S]*✗ pnpm test/)
+    expect(live.lastFrame()).toContain('[s] arrêter')
+    cleanup()
+    const claude = await open(withCommand('cc:abc'))
+    expect(claude.lastFrame()).toContain('[s] arrêter')
+    cleanup()
+    const vsc = await open(withCommand('vsc:abc'))
+    expect(vsc.lastFrame()).toContain('COMMANDES'); expect(vsc.lastFrame()).not.toContain('[s] arrêter')
+    cleanup()
+    const demo = await open({ ...withCommand(), mode: 'demo' })
+    expect(demo.lastFrame()).not.toContain('[s] arrêter')
+    cleanup()
+    const noStop = defaultSettings(); noStop.commands.stop = false
+    const off = await open({ ...withCommand(), settings: noStop })
+    expect(off.lastFrame()).not.toContain('[s] arrêter')
+    cleanup()
+    const dormant = await open(withCommand('s1', { running: true, dormant: true }))
+    expect(dormant.lastFrame()).not.toContain('EN COURS')
+    expect(dormant.lastFrame()).toMatch(/TERMINÉES[\s\S]*\? pnpm build/)
+  })
+
+  it('le pied du détail rappelle x, et l’aide la décrit', async () => {
+    const { lastFrame, stdin } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
+    stdin.write('\r'); await tick()
+    expect(lastFrame()).toContain('[x] commandes')
+    stdin.write('?'); await tick()
+    expect(lastFrame()).toContain('commandes de la session')
+  })
+
+  it('x ne fait rien dans la vue globale ; aucune ligne plus large que le terminal', async () => {
+    const feed = fakeFeed(withCommand())
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    stdin.write('x'); await tick(); expect(lastFrame()).not.toContain('COMMANDES')
+    feed.commandDetail.mockResolvedValue({ ...DETAIL, lines: ['y'.repeat(500)] })
+    stdin.write('\r'); await tick(); stdin.write('x'); await tick(); stdin.write('\r'); await tick(); await tick()
+    for (const l of lastFrame()!.split('\n')) expect([...l].length).toBeLessThanOrEqual(100)
   })
 
   it('u écrit l’unité suivante dans les réglages', () => {
@@ -115,7 +238,7 @@ describe('App', () => {
       }
     }
     const wide = text(3, 200)
-    for (const k of ['[Tab] onglet', '[↑↓] défiler', '[Échap] retour', '[n] notifications (3)', '[c] config', '[?] aide', '[q] quitter']) expect(wide).toContain(k)
+    for (const k of ['[Tab] onglet', '[↑↓] défiler', '[Échap] retour', '[x] commandes', '[n] notifications (3)', '[c] config', '[?] aide', '[q] quitter']) expect(wide).toContain(k)
   })
 
   it('c ferme aussi la configuration ; le pied du détail rappelle c', async () => {
@@ -282,7 +405,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     store.setInfos(both)
     const cbs = new Set<() => void>()
     const snap: FeedSnapshot = { mode: 'live', settings: defaultSettings(), forced: {}, configFile: '/c/config.json', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null, source: { home: '/h', retentionMin: 60, claudeRoot: null }, eventSeq: 0, events: () => [] }
-    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {} }
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {}, commandDetail: async () => ({ unavailable: 'introuvable' }) }
     const changed = () => cbs.forEach((cb) => cb())
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
     await tick()
@@ -310,7 +433,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
       eventSeq: lines.length,
       events: (id, limit) => (limit != null ? lines.slice(-limit) : lines).filter((l) => !id || l.sessionId === id)
     }
-    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {} }
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {}, commandDetail: async () => ({ unavailable: 'introuvable' }) }
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
     await tick()
     expect(lastFrame()).toContain('JOURNAL · toutes les sessions  Tab journal')

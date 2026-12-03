@@ -4,7 +4,7 @@ import { useInput, useStdout } from 'ink'
 import type { FeedSnapshot } from '../feed'
 import type { Settings } from '../../src/settings'
 import { clampLogScroll, initialNav, navReduce, type LogCtx, type NavAction, type NavState } from '../nav'
-import { configKeyToCommand, keyToCommand } from '../keys'
+import { commandsKeyToCommand, configKeyToCommand, keyToCommand } from '../keys'
 import { detailVM, overviewVM, type SessionRow } from '../view-model'
 import { footerLine, logPageSize, logView, overviewLines } from './overview-lines'
 import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
@@ -13,6 +13,9 @@ import { CONFIG_ITEMS, configItemLine, configLines } from './config-lines'
 import { LineView } from './line-view'
 import { C, type Line, type Seg } from './lines'
 import { UNITS } from '../../src/cost'
+import { commandList } from '../../src/derive'
+import { sourceOf, type CommandDetail } from '../../shared/types'
+import { commandCursorLine, commandListFor, commandListLines, commandLoadingLines, commandViewLines } from './command-lines'
 
 export interface FeedLike {
   snapshot(): FeedSnapshot
@@ -20,6 +23,8 @@ export interface FeedLike {
   ack(): void
   setMode(m: 'live' | 'demo'): void
   updateSettings(mutate: (s: Settings) => void): void
+  /** texte complet et sortie d'une commande, lus à la demande ; jamais gardés par le Feed */
+  commandDetail(sessionId: string, callId: string): Promise<CommandDetail>
   readonly mode: 'live' | 'demo'
 }
 
@@ -30,10 +35,10 @@ export interface FeedLike {
 const CHROME_ROWS = 5
 
 /** Touches retirées du pied du détail, dans cet ordre, quand la largeur manque ; [?] aide et [q] quitter restent toujours. */
-const DETAIL_FOOTER_DROP = ['n', 'c', 'Tab', 'Échap', '↑↓']
+const DETAIL_FOOTER_DROP = ['n', 'x', 'c', 'Tab', 'Échap', '↑↓']
 
 export function detailFooter(unacked: number, width = Infinity): Line {
-  let keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
+  let keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['x', 'commandes'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
   const build = (): Line => keys.flatMap(([k, label], i): Seg[] => [{ text: (i ? ' ' : '') + `[${k}]`, color: C.title }, { text: ' ' + label, color: C.label }])
   const wide = (l: Line) => l.reduce((n, s) => n + [...s.text].length, 0)
   for (const drop of DETAIL_FOOTER_DROP) {
@@ -52,6 +57,10 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   const rowsRef = useRef<SessionRow[]>([])
   const maxScrollRef = useRef(0)
   const logRef = useRef<{ ctx: LogCtx; len: number }>({ ctx: { logSeq: 0, logPage: 1 }, len: 0 })
+  // Vue d'une commande : le contenu vit ici seulement, demandé à l'ouverture et oublié à la fermeture.
+  const [cmdDetail, setCmdDetail] = useState<CommandDetail | null>(null)
+  const cmdReq = useRef(0)
+  const cmdReread = useRef(false)
 
   useEffect(() => feed.onChange(refresh), [feed])
   useEffect(() => {
@@ -80,7 +89,52 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
       return next.scroll > maxScrollRef.current ? { ...next, scroll: maxScrollRef.current } : next
     })
 
+  // Commandes de la session ouverte (liste ou vue d'une commande)
+  const cmdSessionId = view.screen.name === 'detail' ? view.screen.id : null
+  const cmdSession = cmdSessionId && (view.overlay === 'commands' || view.overlay === 'command') ? snap.store.sessions.get(cmdSessionId) : undefined
+  const cmdList = cmdSession ? commandListFor(commandList(cmdSession), !!cmdSession.info?.dormant, cmdSession.info?.lastActivity ?? cmdSession.lastTs) : { running: [], done: [] }
+  const cmdFlat = [...cmdList.running, ...cmdList.done]
+  const cmdCursor = Math.min(view.cmdCursor, Math.max(0, cmdFlat.length - 1))
+  const openId = view.overlay === 'command' ? view.cmdId : null
+  const openCall = cmdSessionId && openId ? cmdFlat.find((c) => c.callId === openId) : undefined
+
+  const readCommand = (sessionId: string, callId: string) => {
+    const req = ++cmdReq.current
+    const keep = (d: CommandDetail) => {
+      if (cmdReq.current === req) setCmdDetail(d)
+    }
+    feed.commandDetail(sessionId, callId).then(keep, () => keep({ unavailable: 'introuvable' }))
+  }
+  useEffect(() => {
+    if (!cmdSessionId || !openId) return
+    cmdReread.current = false
+    readCommand(cmdSessionId, openId)
+    return () => {
+      cmdReq.current++
+      setCmdDetail(null)
+    }
+  }, [feed, cmdSessionId, openId])
+  // Une commande ouverte pendant qu'elle tournait est relue une seule fois quand elle se termine.
+  // (la fin vient de la commande enregistrée, pas de la liste affichée : une session dormante y met des fins fictives)
+  const ended = !!cmdSession?.commandLog.some((c) => c.callId === openId && c.end !== null)
+  const shownRunning = !!cmdDetail && 'state' in cmdDetail && cmdDetail.state === 'running'
+  useEffect(() => {
+    if (!cmdSessionId || !openId || !ended || !shownRunning || cmdReread.current) return
+    cmdReread.current = true
+    readCommand(cmdSessionId, openId)
+  })
+
   useInput((input, key) => {
+    if (view.overlay === 'commands') {
+      const c = commandsKeyToCommand(input, key)
+      if (!c) return
+      if (c.type === 'quit') onQuit()
+      else if (c.type === 'cmd-enter') {
+        const rec = cmdFlat[cmdCursor]
+        if (rec) dispatch({ type: 'cmd-open', callId: rec.callId })
+      } else dispatch(c)
+      return
+    }
     if (view.overlay === 'config') {
       const cfg = configKeyToCommand(input, key)
       if (!cfg) return
@@ -120,18 +174,28 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     scrolls = false
   }
   if (view.overlay !== 'none') {
-    body = view.overlay === 'help' ? helpLines() : view.overlay === 'config' ? configLines(snap.settings, snap.forced, view.configCursor, width, snap.configFile) : notificationLines(snap.notices, now)
+    const agentName = (id: string | undefined) => (id ? cmdSession?.agents.get(id)?.name : undefined)
+    // l'arrêt n'est proposé que pour Copilot CLI et Claude Code en live ; la touche `s` elle-même n'est pas encore câblée
+    const source = cmdSessionId ? sourceOf(cmdSessionId) : null
+    const canStop = snap.settings.commands.stop && snap.mode === 'live' && !cmdSession?.info?.demo && (source === 'claude' || source === 'copilot')
+    body = view.overlay === 'help' ? helpLines()
+      : view.overlay === 'config' ? configLines(snap.settings, snap.forced, view.configCursor, width, snap.configFile)
+      : view.overlay === 'commands' ? commandListLines(cmdList, agentName, cmdCursor, now, width, canStop)
+      : view.overlay === 'command' ? (cmdDetail ? commandViewLines(cmdDetail, agentName(('agentId' in cmdDetail ? cmdDetail.agentId : undefined) ?? openCall?.agentId), now, width) : commandLoadingLines())
+      : notificationLines(snap.notices, now)
     scrolls = true
   }
 
   // Une page vaut la hauteur visible : le corps défilant (détail, surcouche) ou le journal de la vue globale.
-  logRef.current = { ctx: { logSeq: vm.logSeq, logPage: scrolls ? height : logPageSize(vm, width, termRows - 1) }, len: vm.log.length }
+  logRef.current = { ctx: { logSeq: vm.logSeq, logPage: scrolls ? height : logPageSize(vm, width, termRows - 1), cmdCount: cmdFlat.length }, len: vm.log.length }
 
   let shown = body
   if (scrolls) {
     const max = Math.max(0, body.length - height)
     maxScrollRef.current = max
-    const scroll = view.overlay === 'config' ? Math.min(max, Math.max(0, configItemLine(view.configCursor) - height + 1)) : Math.min(view.scroll, max)
+    const scroll = view.overlay === 'config' ? Math.min(max, Math.max(0, configItemLine(view.configCursor) - height + 1))
+      : view.overlay === 'commands' ? Math.min(max, Math.max(0, commandCursorLine(cmdList, cmdCursor) - height + 1))
+      : Math.min(view.scroll, max)
     shown = body.slice(scroll, scroll + height)
   } else maxScrollRef.current = 0
   return <LineView lines={[...top, ...shown, footer]} links={snap.settings.display.links} />

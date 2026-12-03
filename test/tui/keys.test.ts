@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Key } from 'ink'
-import { KEY_HELP, configKeyToCommand, keyToCommand } from '../../tui/keys'
+import { KEY_HELP, commandsKeyToCommand, configKeyToCommand, keyToCommand } from '../../tui/keys'
 
 const K = (over: Partial<Key> = {}): Key => ({
   upArrow: false, downArrow: false, leftArrow: false, rightArrow: false, pageDown: false, pageUp: false, home: false, end: false,
@@ -29,12 +29,28 @@ describe('touches', () => {
     expect(keyToCommand('a', K())).toEqual({ type: 'ack' })
     expect(keyToCommand('d', K())).toEqual({ type: 'demo' })
     expect(keyToCommand('q', K())).toEqual({ type: 'quit' })
-    expect(keyToCommand('x', K())).toBeNull()
+    expect(keyToCommand('z', K())).toBeNull()
   })
   it('PgPréc, PgSuiv et Début', () => {
     expect(keyToCommand('', K({ pageUp: true }))).toEqual({ type: 'page', dir: -1 })
     expect(keyToCommand('', K({ pageDown: true }))).toEqual({ type: 'page', dir: 1 })
     expect(keyToCommand('', K({ home: true }))).toEqual({ type: 'home' })
+  })
+  it('x ouvre les commandes de la session ; l’aide la décrit', () => {
+    expect(keyToCommand('x', K())).toEqual({ type: 'commands' })
+    expect(KEY_HELP).toContainEqual(['x', 'commandes de la session (texte complet et sortie)'])
+  })
+  it('liste des commandes : ↑↓ / k j déplacent, Entrée ouvre, Échap ferme, s ne fait rien', () => {
+    expect(commandsKeyToCommand('', K({ upArrow: true }))).toEqual({ type: 'cmd-move', dir: -1 })
+    expect(commandsKeyToCommand('k', K())).toEqual({ type: 'cmd-move', dir: -1 })
+    expect(commandsKeyToCommand('', K({ downArrow: true }))).toEqual({ type: 'cmd-move', dir: 1 })
+    expect(commandsKeyToCommand('j', K())).toEqual({ type: 'cmd-move', dir: 1 })
+    expect(commandsKeyToCommand('', K({ return: true }))).toEqual({ type: 'cmd-enter' })
+    expect(commandsKeyToCommand('', K({ escape: true }))).toEqual({ type: 'back' })
+    expect(commandsKeyToCommand('h', K())).toEqual({ type: 'back' })
+    expect(commandsKeyToCommand('q', K())).toEqual({ type: 'quit' })
+    expect(commandsKeyToCommand('s', K())).toBeNull()
+    expect(commandsKeyToCommand('x', K())).toBeNull()
   })
   it('u fait défiler l’unité', () => expect(keyToCommand('u', K())).toEqual({ type: 'unit' }))
   it('l’aide décrit la touche u', () => expect(KEY_HELP).toContainEqual(['u', 'unité : tokens → AIU → $']))

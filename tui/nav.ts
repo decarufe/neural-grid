@@ -8,10 +8,14 @@ export type Screen = { name: 'overview' } | { name: 'detail'; id: string; tab: D
 export interface NavState {
   screen: Screen
   selectedId: string | null
-  overlay: 'none' | 'help' | 'notifications' | 'config'
+  overlay: 'none' | 'help' | 'notifications' | 'config' | 'commands' | 'command'
   scroll: number
   /** page de configuration : réglage sélectionné */
   configCursor: number
+  /** liste des commandes : ligne sélectionnée (en cours puis terminées) */
+  cmdCursor: number
+  /** vue d'une commande : identifiant d'appel de la commande ouverte ; null sinon */
+  cmdId: string | null
   /** vue globale : ce qui reçoit ↑↓ et PgPréc/PgSuiv */
   focus: 'sessions' | 'log'
   /** lignes du journal combiné au-dessus de la plus récente */
@@ -24,6 +28,8 @@ export interface NavState {
 export interface LogCtx {
   logSeq: number
   logPage: number
+  /** liste des commandes : nombre de lignes sélectionnables (en cours + terminées) */
+  cmdCount?: number
 }
 
 export type NavAction =
@@ -35,6 +41,9 @@ export type NavAction =
   | { type: 'tab'; dir: 1 | -1 }
   | { type: 'overlay'; which: 'help' | 'notifications' | 'config' }
   | { type: 'cfg-move'; dir: 1 | -1 }
+  | { type: 'commands' }
+  | { type: 'cmd-move'; dir: 1 | -1 }
+  | { type: 'cmd-open'; callId: string }
   | { type: 'page'; dir: 1 | -1 }
   | { type: 'home' }
   | { type: 'sync' }
@@ -42,7 +51,7 @@ export type NavAction =
 export const TABS: DetailTab[] = ['summary', 'tools', 'log']
 
 export const initialNav: NavState = {
-  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, configCursor: 0, focus: 'sessions', logScroll: 0, logSeq: 0
+  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, configCursor: 0, cmdCursor: 0, cmdId: null, focus: 'sessions', logScroll: 0, logSeq: 0
 }
 
 /** sans contexte (tests, appels anciens) : une page de 10 lignes */
@@ -87,6 +96,8 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
         const id = s.screen.id
         if (!rows.some((r) => r.id === id)) s = { ...s, screen: { name: 'overview' }, scroll: 0 }
       }
+      // les commandes sont celles d'une session : sans détail ouvert, plus de liste ni de vue
+      if (s.screen.name !== 'detail' && (s.overlay === 'commands' || s.overlay === 'command')) s = { ...s, overlay: 'none', scroll: 0, cmdCursor: 0, cmdId: null }
       return s
     }
     case 'up':
@@ -106,14 +117,15 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
       if (!rows.some((r) => r.id === state.selectedId)) return state
       return { ...state, screen: detail(state.selectedId), scroll: 0 }
     case 'back':
-      if (state.overlay !== 'none') return { ...state, overlay: 'none', scroll: 0 }
+      if (state.overlay === 'command') return { ...state, overlay: 'commands', scroll: 0, cmdId: null }
+      if (state.overlay !== 'none') return { ...state, overlay: 'none', scroll: 0, cmdCursor: 0 }
       if (state.screen.name === 'detail') return { ...state, screen: { name: 'overview' }, selectedId: state.screen.id, scroll: 0 }
       if (state.focus === 'log') return blurLog(state)
       return state
     case 'jump': {
       const r = rows[action.index - 1]
       if (!r) return state
-      return { ...state, screen: detail(r.id), selectedId: r.id, overlay: 'none', scroll: 0 }
+      return { ...state, screen: detail(r.id), selectedId: r.id, overlay: 'none', scroll: 0, cmdCursor: 0, cmdId: null }
     }
     case 'tab': {
       if (state.overlay !== 'none') return state
@@ -131,11 +143,21 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
       if (logOn) return moveLog(state, 0, ctx)
       return scrolling && state.scroll !== 0 ? { ...state, scroll: 0 } : state
     case 'overlay':
-      return { ...state, overlay: state.overlay === action.which ? 'none' : action.which, scroll: 0, configCursor: 0 }
+      return { ...state, overlay: state.overlay === action.which ? 'none' : action.which, scroll: 0, configCursor: 0, cmdCursor: 0, cmdId: null }
     case 'cfg-move': {
       if (state.overlay !== 'config') return state
       const configCursor = Math.max(0, Math.min(CONFIG_ITEMS.length - 1, state.configCursor + action.dir))
       return configCursor === state.configCursor ? state : { ...state, configCursor }
     }
+    case 'commands':
+      if (state.overlay !== 'none' || state.screen.name !== 'detail') return state
+      return { ...state, overlay: 'commands', scroll: 0, cmdCursor: 0, cmdId: null }
+    case 'cmd-move': {
+      if (state.overlay !== 'commands') return state
+      const cmdCursor = Math.max(0, Math.min((ctx.cmdCount ?? 0) - 1, state.cmdCursor + action.dir))
+      return cmdCursor === state.cmdCursor ? state : { ...state, cmdCursor }
+    }
+    case 'cmd-open':
+      return state.overlay === 'commands' ? { ...state, overlay: 'command', scroll: 0, cmdId: action.callId } : state
   }
 }

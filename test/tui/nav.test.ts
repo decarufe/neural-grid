@@ -170,4 +170,60 @@ describe('navigation', () => {
   it('cfg-move hors de la configuration ne fait rien', () => {
     expect(navReduce(initialNav, { type: 'cfg-move', dir: 1 }, [])).toBe(initialNav)
   })
+  describe('commandes de la session', () => {
+    const inDetail = () => run([{ type: 'sync' }, { type: 'open' }])
+    const cctx = { logSeq: 0, logPage: 10, cmdCount: 3 }
+
+    it('x n’ouvre la liste que depuis le détail', () => {
+      expect(navReduce(initialNav, { type: 'commands' }, rows).overlay).toBe('none')
+      const s = navReduce(inDetail(), { type: 'commands' }, rows)
+      expect(s).toMatchObject({ overlay: 'commands', cmdCursor: 0, cmdId: null })
+      expect(s.screen.name).toBe('detail')
+      expect(navReduce(navReduce(inDetail(), { type: 'overlay', which: 'help' }, rows), { type: 'commands' }, rows).overlay).toBe('help')
+    })
+
+    it('commands → command → commands → none', () => {
+      let s = navReduce(inDetail(), { type: 'commands' }, rows)
+      s = navReduce(s, { type: 'cmd-move', dir: 1 }, rows, cctx)
+      s = navReduce(s, { type: 'cmd-open', callId: 'c7' }, rows, cctx)
+      expect(s).toMatchObject({ overlay: 'command', cmdId: 'c7', cmdCursor: 1, scroll: 0 })
+      s = navReduce(s, { type: 'back' }, rows)
+      expect(s).toMatchObject({ overlay: 'commands', cmdId: null, cmdCursor: 1 })
+      s = navReduce(s, { type: 'back' }, rows)
+      expect(s).toMatchObject({ overlay: 'none', cmdCursor: 0, cmdId: null })
+      expect(s.screen.name).toBe('detail')
+    })
+
+    it('cmd-move est borné par le nombre de lignes du contexte', () => {
+      let s = navReduce(inDetail(), { type: 'commands' }, rows)
+      s = navReduce(s, { type: 'cmd-move', dir: -1 }, rows, cctx)
+      expect(s.cmdCursor).toBe(0)
+      for (let i = 0; i < 5; i++) s = navReduce(s, { type: 'cmd-move', dir: 1 }, rows, cctx)
+      expect(s.cmdCursor).toBe(2)
+      expect(navReduce(s, { type: 'cmd-move', dir: 1 }, rows, cctx)).toBe(s)
+      expect(navReduce(s, { type: 'cmd-move', dir: 1 }, rows, { logSeq: 0, logPage: 10, cmdCount: 0 }).cmdCursor).toBe(0)
+    })
+
+    it('cmd-move et cmd-open ne font rien hors de la liste', () => {
+      const d = inDetail()
+      expect(navReduce(d, { type: 'cmd-move', dir: 1 }, rows, cctx)).toBe(d)
+      expect(navReduce(d, { type: 'cmd-open', callId: 'c1' }, rows)).toBe(d)
+    })
+
+    it('dans la vue d’une commande, ↑↓ font défiler', () => {
+      let s = navReduce(navReduce(inDetail(), { type: 'commands' }, rows), { type: 'cmd-open', callId: 'c1' }, rows)
+      s = navReduce(s, { type: 'down' }, rows)
+      expect(s.scroll).toBe(1)
+      expect(navReduce(s, { type: 'home' }, rows).scroll).toBe(0)
+    })
+
+    it('une autre surcouche ou un saut referme la vue et oublie la commande ; la session disparue ferme tout', () => {
+      const s = navReduce(navReduce(inDetail(), { type: 'commands' }, rows), { type: 'cmd-open', callId: 'c1' }, rows)
+      expect(navReduce(s, { type: 'overlay', which: 'help' }, rows)).toMatchObject({ overlay: 'help', cmdId: null })
+      expect(navReduce(s, { type: 'jump', index: 2 }, rows)).toMatchObject({ overlay: 'none', cmdId: null, cmdCursor: 0 })
+      const gone = navReduce(s, { type: 'sync' }, [rows[1], rows[2]])
+      expect(gone).toMatchObject({ overlay: 'none', cmdId: null })
+      expect(gone.screen.name).toBe('overview')
+    })
+  })
 })

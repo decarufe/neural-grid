@@ -2,7 +2,7 @@
 // Reprend le câblage de electron/main.ts (sources étiquetées) et de src/main.ts (ingestion), sans DOM ni Electron.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { sourceOf, type AppConfig, type ClaudeUsageView, type NeuralEvent } from "../shared/types";
+import { sourceOf, type AppConfig, type ClaudeUsageView, type CommandDetail, type NeuralEvent } from "../shared/types";
 import {
   copilotHome,
   SessionManager,
@@ -53,6 +53,8 @@ export interface Source {
   resend?(): void;
   /** réglages effectifs (suivi des sessions, rétention, Claude Code) : appliqués à chaud */
   setConfig?(c: AppConfig): void;
+  /** texte complet et sortie d'une commande, lus à la demande pour l'affichage seulement (la démo n'en a pas) */
+  commandDetail?(sessionId: string, callId: string, opts: { maxLines: number; enabled: boolean }): Promise<CommandDetail>;
 }
 
 export interface FeedDeps {
@@ -383,6 +385,22 @@ export class Feed {
   onBell(cb: () => void): () => void {
     this.bellCbs.add(cb);
     return () => this.bellCbs.delete(cb);
+  }
+
+  /**
+   * Texte complet et sortie d'une commande de la session, relus à chaque appel et rendus à l'appelant seul : ils ne
+   * sont ni gardés, ni mis dans le store, le journal ou une notification. Les réglages `commands` effectifs s'appliquent.
+   * Source sans la méthode (démo) ou en échec → `introuvable` (l'erreur n'est pas journalisée : elle pourrait citer du contenu).
+   */
+  async commandDetail(sessionId: string, callId: string): Promise<CommandDetail> {
+    const source = this.current === "demo" ? this.demo : this.live;
+    if (!source?.commandDetail) return { unavailable: "introuvable" };
+    const { maxLines, details } = this.effective.commands;
+    try {
+      return await source.commandDetail(sessionId, callId, { maxLines, enabled: details });
+    } catch {
+      return { unavailable: "introuvable" };
+    }
   }
 
   ack(): void {

@@ -37,6 +37,8 @@ Seules les sessions actives pendant la **durée de rétention** (1 h par défaut
 | `+` / `-` | vitesse de la simulation |
 | `F11` | plein écran |
 
+**Commandes de la session** (`x`, depuis le détail). La liste montre les commandes de la session : `EN COURS` (`❯`) puis `TERMINÉES` (`✓` réussie, `✗` échec), avec leur durée et le nom du sous-agent qui les a lancées ; une session dormante garde ses commandes sans fin vue dans `TERMINÉES`, marquées `?`. `↑` `↓` (ou `k` `j`) choisissent, `Entrée` ouvre la vue de la commande, `Échap` revient (vue de la commande, puis liste, puis détail). La vue montre le texte complet de la commande (replié sur la largeur), le dossier, l'heure de début, la durée, l'état (`en cours`, `terminée (code 0)`, `échec (code n)`, `interrompue`) et les dernières lignes de sa sortie (`… n lignes masquées au début` quand la sortie est plus longue que `commands.maxLines`, 200 par défaut) ; `↑` `↓`, `PgPréc`, `PgSuiv` et `Début` la font défiler. Une commande en cours affiche `sortie disponible à la fin de la commande` et est relue une fois à sa fin. **Lecture à la demande seulement** : le texte complet et la sortie sont lus dans le transcript local à l'ouverture d'une commande, pour l'affichage, nettoyés des séquences de terminal et bornés ; ils ne sont ni gardés, ni écrits sur disque, ni journalisés, et sont oubliés à la fermeture (`relevé…` s'affiche pendant la lecture). Le réglage `commands.details` (page de configuration, groupe COMMANDES : « Vue des commandes ») désactive toute lecture (`sortie indisponible : désactivée dans la configuration`) ; `commands.maxLines` (« Lignes de sortie ») borne la sortie. La liste propose `[s] arrêter` pour les sessions Copilot CLI et Claude Code quand `commands.stop` est actif (la touche n'agit pas encore). Les sessions VS Code et la démo n'ont que la lecture.
+
 **Liens vers les fichiers.** Dans le flux d'événements et le Node Inspector (activité récente d'un outil, titre d'un fichier édité), un nom de fichier souligné au survol s'ouvre dans VS Code au clic, à la ligne quand l'outil la donne. Le dashboard n'envoie qu'un chemin : le processus principal refuse un chemin non absolu et construit lui-même le lien `vscode://file/…` ; aucune autre adresse n'est jamais ouverte. Seul VS Code est pris en charge.
 
 ## Alertes, sons et réglages
@@ -160,6 +162,7 @@ Les options de réglage ci-dessous sont **prioritaires sur `config.json` pour ce
 | `Début` | revenir à la ligne la plus récente du journal (en haut dans le détail ou une surcouche) |
 | `?` | aide |
 | `n` | notifications |
+| `x` | depuis le détail d'une session : commandes de la session, puis texte complet et sortie de la commande choisie (voir « Commandes de la session ») |
 | `a` | acquitter les alertes et les notifications |
 | `d` | basculer entre le live et la démo |
 | `u` | unité de consommation : tokens → AIU → $ (écrite dans `config.json` : le dashboard la suit) |

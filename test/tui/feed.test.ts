@@ -46,6 +46,7 @@ class FakeSource implements Source {
   sink!: WatcherSink;
   claudeDir?: string | null;
   setConfig = vi.fn();
+  commandDetail?: Source["commandDetail"];
   started = 0;
   stopped = 0;
   resent = 0;
@@ -329,6 +330,36 @@ describe("Feed", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(feed.snapshot().claude).toEqual(never);
     expect(feed.snapshot().claudeMode).toBe("unknown");
+    feed.stop();
+  });
+
+  it("commandDetail passe les réglages effectifs à la source", async () => {
+    const { feed, live } = setup({ settings: sanitizeSettings({ commands: { maxLines: 40, details: false } }) });
+    live.commandDetail = vi.fn(async () => ({ unavailable: "désactivé" as const }));
+    await expect(feed.commandDetail("s1", "c1")).resolves.toEqual({ unavailable: "désactivé" });
+    expect(live.commandDetail).toHaveBeenCalledWith("s1", "c1", { maxLines: 40, enabled: false });
+    feed.stop();
+  });
+
+  it("commandDetail : source sans la méthode (démo) ou en échec → introuvable, sans rien journaliser", async () => {
+    const { feed, live, demo } = setup();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await expect(feed.commandDetail("s1", "c1")).resolves.toEqual({ unavailable: "introuvable" });
+    live.commandDetail = vi.fn(async () => {
+      throw new Error("SECRET-CONTENU");
+    });
+    await expect(feed.commandDetail("s1", "c1")).resolves.toEqual({ unavailable: "introuvable" });
+    expect(log).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    // en démo, la source live n'est pas interrogée même si elle sait répondre
+    live.commandDetail = vi.fn(async () => ({ unavailable: "format inconnu" as const }));
+    feed.setMode("demo");
+    expect(demo.commandDetail).toBeUndefined();
+    await expect(feed.commandDetail("s1", "c1")).resolves.toEqual({ unavailable: "introuvable" });
+    expect(live.commandDetail).not.toHaveBeenCalled();
+    log.mockRestore();
+    warn.mockRestore();
     feed.stop();
   });
 

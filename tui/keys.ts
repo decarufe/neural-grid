@@ -21,6 +21,7 @@ export function keyToCommand(input: string, key: Key): Command | null {
     case 'a': return { type: 'ack' }
     case 'd': return { type: 'demo' }
     case 'c': return { type: 'overlay', which: 'config' }
+    case 'x': return { type: 'commands' }
     case 'u': return { type: 'unit' }
     case 'q': return { type: 'quit' }
   }
@@ -45,6 +46,23 @@ export function configKeyToCommand(input: string, key: Key): ConfigCommand | nul
   return null
 }
 
+export type CommandsCommand =
+  | { type: 'cmd-move'; dir: 1 | -1 }
+  | { type: 'cmd-enter' }
+  | { type: 'back' }
+  | { type: 'quit' }
+
+/** Touches de la liste des commandes (elles remplacent celles de `keyToCommand` tant qu'elle est ouverte) ; `s` (arrêt) n'est pas encore câblée. */
+export function commandsKeyToCommand(input: string, key: Key): CommandsCommand | null {
+  if (key.upArrow || input === 'k') return { type: 'cmd-move', dir: -1 }
+  if (key.downArrow || input === 'j') return { type: 'cmd-move', dir: 1 }
+  if (key.return || key.rightArrow || input === 'l') return { type: 'cmd-enter' }
+  if (key.escape || key.leftArrow || key.backspace || key.delete || input === 'h') return { type: 'back' }
+  if (key.ctrl || key.meta) return null
+  if (input === 'q') return { type: 'quit' }
+  return null
+}
+
 /** Tableau des touches, pour l'aide et le README. */
 export const KEY_HELP: [string, string][] = [
   ['↑ / k', 'monter (vue globale : session précédente ; détail : défiler)'],
@@ -57,6 +75,7 @@ export const KEY_HELP: [string, string][] = [
   ['PgPréc / PgSuiv / Début', 'défiler par page / revenir au plus récent'],
   ['?', 'aide'],
   ['n', 'notifications'],
+  ['x', 'commandes de la session (texte complet et sortie)'],
   ['a', 'acquitter les alertes et les notifications'],
   ['d', 'basculer entre le live et la démo'],
   ['u', 'unité : tokens → AIU → $'],
