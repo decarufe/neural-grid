@@ -1,0 +1,229 @@
+import { describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { NeuralEvent } from '../shared/types'
+import { ClaudeParser, claudeRoot, listClaudeAgents, listClaudeFiles, readClaudeMeta } from '../electron/claudeCode'
+
+// Extraits synthétiques et anonymisés : aucune donnée de transcript réel.
+const L = {
+  first: JSON.stringify({ type: 'user', sessionId: 's1', cwd: 'C:\\w\\demo', version: '2.1.334', timestamp: '2026-12-02T10:00:00.000Z', message: { role: 'user', content: 'Bonjour' }, uuid: 'u1' }),
+  cmd: JSON.stringify({ type: 'user', timestamp: '2026-12-02T10:00:01.000Z', message: { role: 'user', content: '<command-name>/superpowers:brainstorming</command-name>\n<command-message>…</command-message>' } }),
+  a1: (blocks: unknown[], extra: object = {}) => JSON.stringify({ type: 'assistant', timestamp: '2026-12-02T10:00:02.000Z', attributionSkill: 'superpowers:brainstorming', effort: 'high', message: { id: 'msg_1', model: 'claude-opus-5-5', content: blocks, usage: { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50, cache_creation: { ephemeral_5m_input_tokens: 40, ephemeral_1h_input_tokens: 60 } } }, ...extra }),
+  result: (id: string, err = false) => JSON.stringify({ type: 'user', timestamp: '2026-12-02T10:00:09.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'SECRET-RESULT', ...(err ? { is_error: true } : {}) }] } }),
+  title: JSON.stringify({ type: 'ai-title', aiTitle: 'Refonte du parseur', sessionId: 's1' })
+}
+
+const kinds = (ev: NeuralEvent[]) => ev.map((e) => e.kind)
+
+describe('ClaudeParser', () => {
+  it('session, puis utilisateur', () => {
+    const ev = new ClaudeParser('cc:s1').parse(L.first)
+    expect(kinds(ev)).toEqual(['session', 'user'])
+    expect(ev[0]).toMatchObject({ sessionId: 'cc:s1', cwd: 'C:\\w\\demo', project: 'demo', version: '2.1.334', ts: Date.parse('2026-12-02T10:00:00.000Z') })
+  })
+
+  it('la session n’est émise qu’une fois', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(L.first)
+    expect(kinds(p.parse(L.first))).toEqual(['user'])
+  })
+
+  it('une réponse sur plusieurs lignes ne compte ses tokens qu’une fois', () => {
+    const p = new ClaudeParser('cc:s1')
+    const a = p.parse(L.a1([{ type: 'text', text: 'x' }]))
+    const b = p.parse(L.a1([{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'pnpm test' } }]))
+    const usages = [...a, ...b].filter((e) => e.kind === 'usage')
+    expect(usages).toHaveLength(1)
+    expect(usages[0]).toMatchObject({ model: 'claude-opus-5-5', input: 1110, cacheRead: 1000, cacheWrite: 100, cacheWrite1h: 60, output: 50, reasoning: 0, nanoAiu: 0, premium: 0, durationMs: 0, maxPrompt: 0, bySkill: 'superpowers:brainstorming' })
+    expect(a.find((e) => e.kind === 'model')).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' })
+    expect(b.find((e) => e.kind === 'model')).toBeUndefined()
+  })
+
+  it('un nouveau parseur (rejeu) a un nouvel ensemble d’ids', () => {
+    const line = L.a1([{ type: 'text', text: 'x' }])
+    const p1 = new ClaudeParser('cc:s1')
+    expect(p1.parse(line).filter((e) => e.kind === 'usage')).toHaveLength(1)
+    expect(p1.parse(line).filter((e) => e.kind === 'usage')).toHaveLength(0)
+    expect(new ClaudeParser('cc:s1').parse(line).filter((e) => e.kind === 'usage')).toHaveLength(1)
+  })
+
+  it('usage hors de tout skill : bySkill vide ; cacheWrite1h absent → 0', () => {
+    const line = JSON.stringify({ type: 'assistant', timestamp: '2026-12-02T10:00:02.000Z', message: { id: 'm2', model: 'claude-opus-5-5', content: [], usage: { input_tokens: 3, output_tokens: 4 } } })
+    expect(new ClaudeParser('cc:s1').parse(line).find((e) => e.kind === 'usage')).toMatchObject({ input: 3, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, output: 4, bySkill: '' })
+  })
+
+  it('modèle : émis au changement seulement, jamais pour <synthetic>', () => {
+    const p = new ClaudeParser('cc:s1')
+    const line = (id: string, model: string) => JSON.stringify({ type: 'assistant', timestamp: '2026-12-02T10:00:02.000Z', message: { id, model, content: [] } })
+    const models = [line('a', 'claude-opus-5-5'), line('b', '<synthetic>'), line('c', 'claude-opus-5-5'), line('d', 'claude-sonnet-5')]
+      .flatMap((l) => p.parse(l))
+      .filter((e) => e.kind === 'model')
+    expect(models.map((e) => (e.kind === 'model' ? e.model : ''))).toEqual(['claude-opus-5-5', 'claude-sonnet-5'])
+  })
+
+  it('outil : start classé et attribué, end avec succès ou échec, sans le résultat', () => {
+    const p = new ClaudeParser('cc:s1')
+    const start = p.parse(L.a1([{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'pnpm test' } }])).find((e) => e.kind === 'tool')
+    expect(start).toMatchObject({ phase: 'start', callId: 't1', tool: 'Bash', category: 'command', run: 'unit', bySkill: 'superpowers:brainstorming', model: 'claude-opus-5-5' })
+    const end = p.parse(L.result('t1', true))
+    expect(end).toEqual([expect.objectContaining({ kind: 'tool', phase: 'end', callId: 't1', success: false, category: 'command', tool: 'Bash' })])
+    expect(JSON.stringify(end)).not.toContain('SECRET-RESULT')
+    p.parse(L.a1([{ type: 'tool_use', id: 't9', name: 'Read', input: { file_path: 'C:\\w\\demo\\a.ts' } }]))
+    expect(p.parse(L.result('t9'))).toEqual([expect.objectContaining({ phase: 'end', callId: 't9', success: true, category: 'read' })])
+  })
+
+  it('résultat d’un appel inconnu : rien', () => {
+    expect(new ClaudeParser('cc:s1').parse(L.result('inconnu'))).toEqual([])
+  })
+
+  it('outil Skill → skill implicite ; commande /X suivie d’une réponse attribuée → skill explicite', () => {
+    const p = new ClaudeParser('cc:s1')
+    expect(p.parse(L.cmd).filter((e) => e.kind === 'skill')).toEqual([])
+    const ev = p.parse(L.a1([{ type: 'tool_use', id: 't2', name: 'Skill', input: { skill: 'tdd' } }]))
+    const skills = ev.filter((e) => e.kind === 'skill')
+    expect(skills).toEqual([
+      expect.objectContaining({ name: 'superpowers:brainstorming', trigger: 'user' }),
+      expect.objectContaining({ name: 'tdd', trigger: 'agent' })
+    ])
+    // émis une seule fois
+    expect(p.parse(L.a1([{ type: 'text', text: 'y' }], { message: { id: 'msg_x', model: 'claude-opus-5-5', content: [] } })).filter((e) => e.kind === 'skill')).toEqual([])
+  })
+
+  it('commande /X : l’expansion isMeta et les résultats d’outils n’abandonnent pas l’attente', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(L.cmd)
+    p.parse(JSON.stringify({ type: 'user', isMeta: true, timestamp: '2026-12-02T10:00:01.500Z', message: { role: 'user', content: [{ type: 'text', text: 'contenu du skill' }] } }))
+    p.parse(L.result('zz'))
+    expect(p.parse(L.a1([])).filter((e) => e.kind === 'skill')).toEqual([expect.objectContaining({ name: 'superpowers:brainstorming', trigger: 'user' })])
+  })
+
+  it('commande /clear sans réponse attribuée : aucun skill', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(JSON.stringify({ type: 'user', timestamp: 't', message: { role: 'user', content: '<command-name>/clear</command-name>' } }))
+    expect(p.parse(L.first).filter((e) => e.kind === 'skill')).toEqual([])
+  })
+
+  it('commande abandonnée au message utilisateur suivant', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(L.cmd)
+    p.parse(L.first)
+    expect(p.parse(L.a1([])).filter((e) => e.kind === 'skill')).toEqual([])
+  })
+
+  it('TodoWrite → todos, titres tronqués et statuts', () => {
+    const ev = new ClaudeParser('cc:s1').parse(L.a1([{ type: 'tool_use', id: 't3', name: 'TodoWrite', input: { todos: [{ content: 'a'.repeat(200), status: 'completed', activeForm: 'x' }, { content: 'b', status: 'in_progress' }, { content: 'c', status: 'pending' }] } }]))
+    const t = ev.find((e) => e.kind === 'todos')
+    expect(t?.kind).toBe('todos')
+    if (t?.kind !== 'todos') return
+    expect(t.items.map((i) => [i.title.length, i.status])).toEqual([[120, 'done'], [1, 'in_progress'], [1, 'pending']])
+    expect(ev.find((e) => e.kind === 'tool')).toMatchObject({ category: 'system' })
+  })
+
+  it('ligne de sous-agent et lien avec l’appel Agent du parent', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(L.a1([{ type: 'tool_use', id: 'tA', name: 'Agent', input: { subagent_type: 'Explore' } }]))
+    expect(p.linkAgent({ agentId: 'ag1', name: 'Explore', toolUseId: 'tA', model: 'claude-haiku-5-5' }, 5)).toEqual([
+      expect.objectContaining({ kind: 'subagent', phase: 'start', agentId: 'ag1', name: 'Explore', model: 'claude-haiku-5-5', ts: 5 })
+    ])
+    expect(p.linkAgent({ agentId: 'ag1', name: 'Explore', toolUseId: 'tA' }, 6)).toEqual([])
+    const sub = p.parse(L.a1([{ type: 'text', text: 'x' }], { isSidechain: true, agentId: 'ag1', message: { id: 'msg_s', model: 'claude-haiku-5-5', content: [], usage: { input_tokens: 1, output_tokens: 1 } } }), 'ag1')
+    expect(sub.find((e) => e.kind === 'usage')).toMatchObject({ agentId: 'ag1', model: 'claude-haiku-5-5' })
+    // le modèle d'un sous-agent ne change pas celui de la session
+    expect(sub.find((e) => e.kind === 'model')).toBeUndefined()
+    const end = p.parse(L.result('tA'))
+    expect(kinds(end)).toEqual(['tool', 'subagent'])
+    expect(end[1]).toMatchObject({ phase: 'end', agentId: 'ag1', name: 'Explore' })
+  })
+
+  it('isSidechain sans agentId passé : agentId de la ligne', () => {
+    const p = new ClaudeParser('cc:s1')
+    const ev = p.parse(L.a1([{ type: 'tool_use', id: 'tS', name: 'Grep', input: { pattern: 'x' } }], { isSidechain: true, agentId: 'ag2' }))
+    expect(ev.find((e) => e.kind === 'usage')).toMatchObject({ agentId: 'ag2' })
+    expect(ev.find((e) => e.kind === 'tool')).toMatchObject({ agentId: 'ag2' })
+  })
+
+  it('lien de sous-agent après son résultat : fin immédiate', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(L.a1([{ type: 'tool_use', id: 'tB', name: 'Agent', input: { subagent_type: 'Plan' } }]))
+    expect(kinds(p.parse(L.result('tB')))).toEqual(['tool'])
+    const ev = p.linkAgent({ agentId: 'ag3', name: 'Plan', toolUseId: 'tB' }, 7)
+    expect(ev.map((e) => (e.kind === 'subagent' ? e.phase : e.kind))).toEqual(['start', 'end'])
+  })
+
+  it('titre, lignes ignorées, ligne illisible ou coupée', () => {
+    const p = new ClaudeParser('cc:s1')
+    for (const l of [L.title, '{"type":"api-request","body":"x"}', '{"type":"api-request-blob"}', '{"type":"file-history-snapshot"}', '{"type":"attachment","cwd":"C:\\\\w"}', '{"type":"system","cwd":"C:\\\\w"}', '{"type":"assistant","mess', '', 'null', '42'])
+      expect(p.parse(l)).toEqual([])
+  })
+
+  it('une ligne coupée n’empêche pas la suivante d’être lue', () => {
+    const p = new ClaudeParser('cc:s1')
+    const full = L.a1([{ type: 'text', text: 'x' }])
+    expect(p.parse(full.slice(0, 40))).toEqual([])
+    expect(p.parse(full).filter((e) => e.kind === 'usage')).toHaveLength(1)
+  })
+
+  it('aucun événement « wait » (permission non observable)', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(L.a1([{ type: 'tool_use', id: 'tP', name: 'Bash', input: { command: 'ls' } }]))
+    const ev = p.parse(JSON.stringify({ type: 'user', permissionDecision: 'allow', timestamp: '2026-12-02T10:00:09.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tP', content: 'x' }] } }))
+    expect(kinds(ev)).toEqual(['tool'])
+  })
+
+  it('ne conserve jamais le texte des messages', () => {
+    const ev = new ClaudeParser('cc:s1').parse(JSON.stringify({ type: 'user', cwd: 'C:\\w', timestamp: 't', message: { role: 'user', content: 'MOT-DE-PASSE-123' } }))
+    expect(kinds(ev)).toEqual(['session', 'user'])
+    expect(JSON.stringify(ev)).not.toContain('MOT-DE-PASSE')
+    const ev2 = new ClaudeParser('cc:s1').parse(L.a1([{ type: 'thinking', thinking: 'PENSEE-SECRETE' }, { type: 'text', text: 'TEXTE-SECRET' }]))
+    expect(JSON.stringify(ev2)).not.toMatch(/SECRETE?/)
+  })
+})
+
+describe('fichiers Claude Code', () => {
+  it('claudeRoot suit CLAUDE_CONFIG_DIR', () => {
+    expect(claudeRoot({ CLAUDE_CONFIG_DIR: 'D:\\cc' })).toBe('D:\\cc')
+    expect(claudeRoot({})).toBe(join(homedir(), '.claude'))
+  })
+
+  it('listClaudeFiles, readClaudeMeta et listClaudeAgents sur un dossier temporaire', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ng-cc-'))
+    const proj = join(root, 'projects', 'C--w-demo')
+    const sub = join(proj, 's1', 'subagents')
+    mkdirSync(sub, { recursive: true })
+    const file = join(proj, 's1.jsonl')
+    writeFileSync(file, [L.first, L.title, ''].join('\n'))
+    writeFileSync(join(proj, 'notes.txt'), 'x')
+    writeFileSync(join(sub, 'agent-ag1.jsonl'), L.a1([], { isSidechain: true, agentId: 'ag1' }) + '\n')
+    writeFileSync(join(sub, 'agent-ag1.meta.json'), JSON.stringify({ agentType: 'Explore', toolUseId: 'tA' }))
+    writeFileSync(join(sub, 'agent-ag2.jsonl'), '')
+    writeFileSync(join(sub, 'agent-ag2.meta.json'), JSON.stringify({ description: 'd'.repeat(80) }))
+
+    const files = await listClaudeFiles(root)
+    expect(files).toEqual([expect.objectContaining({ id: 'cc:s1', uuid: 's1', file, subDir: sub })])
+    expect(files[0].size).toBeGreaterThan(0)
+    expect(files[0].mtime).toBeGreaterThan(0)
+    expect(await listClaudeFiles(join(root, 'absent'))).toEqual([])
+
+    expect(await readClaudeMeta(file)).toEqual({ cwd: 'C:\\w\\demo', title: 'Refonte du parseur' })
+    expect(await readClaudeMeta(join(root, 'absent.jsonl'))).toEqual({ cwd: '', title: '' })
+
+    const agents = (await listClaudeAgents(sub)).sort((a, b) => a.meta.agentId.localeCompare(b.meta.agentId))
+    expect(agents).toEqual([
+      { file: join(sub, 'agent-ag1.jsonl'), meta: { agentId: 'ag1', name: 'Explore', toolUseId: 'tA' } },
+      { file: join(sub, 'agent-ag2.jsonl'), meta: { agentId: 'ag2', name: expect.any(String) } }
+    ])
+    expect(agents[1].meta.name.length).toBe(40)
+    expect(await listClaudeAgents(join(root, 'absent'))).toEqual([])
+  })
+
+  it('readClaudeMeta lit la tête et la fin d’un gros fichier', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ng-cc-big-'))
+    const file = join(dir, 'big.jsonl')
+    const filler = JSON.stringify({ type: 'progress', pad: 'p'.repeat(1000) })
+    const old = JSON.stringify({ type: 'ai-title', aiTitle: 'Ancien titre' })
+    const lines = [L.first, old, ...Array.from({ length: 600 }, () => filler), L.title]
+    writeFileSync(file, lines.join('\n') + '\n')
+    expect(await readClaudeMeta(file)).toEqual({ cwd: 'C:\\w\\demo', title: 'Refonte du parseur' })
+  })
+})
