@@ -151,6 +151,13 @@ detailEl.addEventListener('pointerdown', (e) => {
   if (a?.dataset.node) graph.selectById(a.dataset.node)
 })
 backBtn.addEventListener('click', () => graph.back())
+// Noms de fichiers (flux, Node Inspector) : le chemin et la ligne partent vers le processus principal, qui ouvre VS Code.
+// pointerdown, comme la navigation du panneau : le détail peut être réécrit entre l'appui et le relâchement.
+document.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  const el = (e.target as HTMLElement).closest('[data-path]') as HTMLElement | null
+  if (el?.dataset.path) api?.openFile(el.dataset.path, el.dataset.line ? Number(el.dataset.line) : undefined)
+})
 // Bouton « précédent » de la souris
 window.addEventListener('mouseup', (e) => {
   if (e.button === 3) {

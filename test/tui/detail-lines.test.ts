@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EventLine } from '../../tui/feed'
+import type { NeuralEvent } from '../../shared/types'
 import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } from '../../tui/ui/detail-lines'
 import { helpLines, notificationLines } from '../../tui/ui/overlay-lines'
 import { C, lineWidth } from '../../tui/ui/lines'
@@ -240,4 +241,23 @@ describe('graphique du détail', () => {
   it('4 lignes par défaut', () => {
     expect(graphRows(flat(summaryLines(detail(), NOW, 100)))).toBe(4)
   })
+
+  type ToolEvent = Extract<NeuralEvent, { kind: 'tool' }>
+  const toolEvent = (over: Partial<ToolEvent>): EventLine => ({
+    ts: NOW - 1000, sessionId: 'web', text: { icon: '◉', tone: 'read', text: 'READ a.ts', error: false },
+    event: { kind: 'tool', sessionId: 'web', ts: NOW - 1000, phase: 'start', callId: 'c1', tool: 'view', category: 'read', group: 'view', label: 'a.ts', ...over }
+  })
+  it('FICHIERS, journal et éléments en cours portent le lien ; sans chemin, pas de lien', () => {
+    const vm = detail({ files: [{ path: 'C:\\r\\src\\a.ts', edits: 2, link: 'vscode://file/C:/r/src/a.ts' }], events: [toolEvent({ path: 'C:\\r\\a.ts', line: 12 }), toolEvent({})] })
+    expect(toolsLines(vm, NOW, 100).flat().find((s) => s.text.includes('a.ts'))?.link).toBe('vscode://file/C:/r/src/a.ts')
+    const log = logLines(vm, 100)
+    expect(log.flat().filter((s) => s.link).map((s) => s.link)).toEqual(['vscode://file/C:/r/a.ts:12'])
+  })
+  it('EN EXÉCUTION : le libellé d’un outil qui a un chemin est un lien, l’icône non', () => {
+    const vm = detail({ running: [{ id: 't1', kind: 'tool', category: 'read', label: 'a.ts', since: NOW - 5_000, path: '/r/a.ts', line: 7 }, { id: 'c1', kind: 'command', category: 'command', label: 'pnpm test', since: NOW - 5_000 }] })
+    const linked = summaryLines(vm, NOW, 100).flat().filter((s) => s.link)
+    expect(linked.map((s) => [s.text, s.link])).toEqual([['a.ts', 'vscode://file/r/a.ts:7']])
+    expect(flat(summaryLines(vm, NOW, 100)).join('\n')).toContain('⚙ a.ts')
+  })
 })
+

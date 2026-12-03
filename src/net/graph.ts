@@ -5,6 +5,7 @@ import { CAT_COLOR, MACHINE_COLOR, RUN_KINDS, RUN_META, subKey, type RunStat, ty
 import { fmt, fmtDur, sparkline } from '../hud/charts'
 import { focusTexture, glowTexture, ringTexture } from './fx'
 import type { Settings } from '../settings'
+import { isAbsolutePath } from '../../shared/links'
 
 type NodeKind = 'hub' | 'core' | 'input' | 'model' | 'group' | 'leaf' | 'agent' | 'machine' | 'run'
 
@@ -30,8 +31,16 @@ interface GNode {
   /** famille d'exécution (neurones « run » : compilation, tests) */
   run?: RunKind
   parent?: GNode
-  /** activité récente (affichée dans le panneau de détail) */
-  history: { ts: number; text: string; cls?: string }[]
+  /** chemin complet du fichier édité (feuille d'édition, chemin absolu) : titre cliquable vers VS Code */
+  path?: string
+  /** activité récente (affichée dans le panneau de détail) ; `link` : fichier de l'appel, cliquable */
+  history: { ts: number; text: string; cls?: string; link?: HistLink }[]
+}
+
+/** Fichier d'un appel d'outil (chemin absolu, ligne éventuelle), envoyé tel quel au processus principal au clic. */
+interface HistLink {
+  path: string
+  line?: number
 }
 
 interface Edge {
@@ -150,6 +159,12 @@ function jitterDir(base: THREE.Vector3, key: string, spread: number): THREE.Vect
 
 function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+}
+
+/** Attributs `data-path` / `data-line` (échappés) d'un élément cliquable vers un fichier. */
+function pathAttrs(path: string | undefined, line?: number): string {
+  if (!path) return ''
+  return ` data-path="${esc(path)}"${line != null ? ` data-line="${esc(String(line))}"` : ''}`
 }
 
 function ago(ts: number): string {
@@ -425,7 +440,7 @@ export class NeuralGraph {
     return g
   }
 
-  private leaf(c: Cluster, parent: GNode, sub: string, color: THREE.Color): GNode {
+  private leaf(c: Cluster, parent: GNode, sub: string, color: THREE.Color, path?: string): GNode {
     const id = `${c.id}:l:${parent.key}|${sub}`
     let l = c.leaves.get(id)
     if (!l) {
@@ -447,6 +462,7 @@ export class NeuralGraph {
       this.edge(parent, l, color)
       this.placeCluster(c)
     }
+    if (path && isAbsolutePath(path)) l.path = path
     return l
   }
 
@@ -547,13 +563,17 @@ export class NeuralGraph {
         const runNode = e.run ? this.runNodes.get(e.run) : undefined
         const leaves: GNode[] = []
         if (e.category === 'edit' || e.category === 'command' || e.category === 'mcp')
-          for (const sub of subKey(e).slice(0, 4)) leaves.push(this.leaf(c, g, sub, e.category === 'edit' ? new THREE.Color('#39ff88') : color))
+          // pour une édition, subKey suit l'ordre de `files` : la feuille i reçoit le chemin complet du fichier i
+          subKey(e).slice(0, 4).forEach((sub, i) =>
+            leaves.push(this.leaf(c, g, sub, e.category === 'edit' ? new THREE.Color('#39ff88') : color, e.category === 'edit' ? e.files?.[i] : undefined))
+          )
+        const link: HistLink | undefined = e.path && isAbsolutePath(e.path) ? { path: e.path, line: e.line } : undefined
         if (e.phase === 'start') {
           this.touch(src, e.ts, live)
           this.touch(g, e.ts, live)
           leaves.forEach((l) => this.touch(l, e.ts, live))
-          this.hist(g, e.ts, `▶ ${e.label}`)
-          this.hist(src, e.ts, `→ ${g.title} · ${e.label}`)
+          this.hist(g, e.ts, `▶ ${e.label}`, undefined, link)
+          this.hist(src, e.ts, `→ ${g.title} · ${e.label}`, undefined, link)
           leaves.forEach((l) => this.hist(l, e.ts, `▶ appel via ${src.title}`))
           const edge = this.edge(src, g, color)
           if (live) {
@@ -575,7 +595,7 @@ export class NeuralGraph {
         } else {
           this.running.delete(e.callId)
           const ok = e.success !== false
-          this.hist(g, e.ts, `${ok ? '✓' : '✕'} ${e.label}`, ok ? 'ok' : 'err')
+          this.hist(g, e.ts, `${ok ? '✓' : '✕'} ${e.label}`, ok ? 'ok' : 'err', link)
           leaves.forEach((l) => this.hist(l, e.ts, ok ? '✓ terminé' : '✕ échec', ok ? 'ok' : 'err'))
           if (live) {
             const ok = e.success !== false
@@ -653,11 +673,11 @@ export class NeuralGraph {
       <div class="dt-hint">Cliquez un neurone pour l’inspecter. <b>Échap</b>, <b>Retour arrière</b>, <b>Alt+←</b> ou le bouton <b>précédent</b> de la souris remontent au parent. Total : <b>${(total / 1e9).toFixed(1)} AIU</b>.</div>`
   }
 
-  private hist(n: GNode, ts: number, text: string, cls?: string) {
+  private hist(n: GNode, ts: number, text: string, cls?: string, link?: HistLink) {
     // Insertion par horodatage : les nœuds partagés (machine, satellites) reçoivent un rejeu session par session
     let i = n.history.length
     while (i > 0 && n.history[i - 1].ts > ts) i--
-    n.history.splice(i, 0, { ts, text, cls })
+    n.history.splice(i, 0, { ts, text, cls, link })
     if (n.history.length > 14) n.history.shift()
   }
 
@@ -704,7 +724,7 @@ export class NeuralGraph {
       ? `<h3>ACTIVITÉ RÉCENTE</h3><div class="dt-hist">${n.history
           .slice()
           .reverse()
-          .map((h) => `<div class="${h.cls ?? ''}"><span>${new Date(h.ts).toTimeString().slice(0, 8)}</span>${esc(h.text)}</div>`)
+          .map((h) => `<div class="${h.cls ?? ''}"${pathAttrs(h.link?.path, h.link?.line)}><span>${new Date(h.ts).toTimeString().slice(0, 8)}</span>${esc(h.text)}</div>`)
           .join('')}</div>`
       : ''
     return `<div class="dt-crumbs">${crumbHtml}</div>
@@ -928,8 +948,8 @@ export class NeuralGraph {
   describe(n: GNode): string {
     const s = n.cluster ? this.store.sessions.get(n.cluster.id) : undefined
     const row = (k: string, v: string) => `<div class="tt-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`
-    const head = (title: string, sub: string, color: string, src = '') =>
-      `<div class="tt-head" style="--c:${color}"><b>${esc(title)}</b><span>${src ? `<b class="src">${esc(src)}</b>` : ''}${esc(sub)}</span></div>`
+    const head = (title: string, sub: string, color: string, src = '', path?: string) =>
+      `<div class="tt-head" style="--c:${color}"><b${pathAttrs(path)}>${esc(title)}</b><span>${src ? `<b class="src">${esc(src)}</b>` : ''}${esc(sub)}</span></div>`
     if (n.kind === 'hub') {
       const all = this.store.list()
       const nano = all.reduce((a, x) => a + x.nano, 0)
@@ -981,7 +1001,7 @@ export class NeuralGraph {
         )
       }
       case 'leaf':
-        return head(n.key, n.parent?.title ?? '', color) + row('Appels', String(this.weight(n, s))) + row('Dernier', ago(n.last))
+        return head(n.key, n.parent?.title ?? '', color, '', n.path) + row('Appels', String(this.weight(n, s))) + row('Dernier', ago(n.last))
       case 'agent':
         return head(n.title, 'sous-agent', color) + row('Appels d’outils', String(s.agentCalls.get(n.key) ?? 0)) + row('Dernière activité', ago(n.last))
     }

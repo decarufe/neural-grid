@@ -346,7 +346,7 @@ function combinedLog(log: LogLine[], limit: number, view?: LogView, width = Infi
           { text: hms(l.ts) + "  ", color: C.label },
           { text: fit(l.name, W.logName), color: l.color, bold: true },
           { text: "  " + l.text.icon + " ", color: toneColor(l.text.tone) },
-          { text: l.text.text, color: l.text.error ? C.alert : toneColor(l.text.tone) },
+          { text: l.text.text, color: l.text.error ? C.alert : toneColor(l.text.tone), link: l.link },
         ],
         width,
       ),

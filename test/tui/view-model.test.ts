@@ -6,7 +6,7 @@ import type { WaitReason } from '../../src/alerts'
 import { DEFAULT_PRICING, type Pricing } from '../../shared/pricing'
 import type { EventLine, FeedSnapshot } from '../../tui/feed'
 import { sanitizeSettings } from '../../src/settings'
-import { detailVM, overviewVM } from '../../tui/view-model'
+import { detailVM, eventLink, overviewVM } from '../../tui/view-model'
 
 const NOW = 1_700_000_000_000
 const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW - 1000, active: true, dormant: false, demo: false, source: sourceOf(id), ...over })
@@ -270,4 +270,33 @@ describe('unité de consommation', () => {
     expect(d.row.amount.value).toBeCloseTo(6, 6)
     expect(detailVM(snap(mixed(), new Map(), [], 0, P), 'cc:a', NOW)!.unit).toBe('aiu')
   })
+
+  type ToolEvent = Extract<NeuralEvent, { kind: 'tool' }>
+  function snapWithToolEvent(over: Partial<ToolEvent>): FeedSnapshot {
+    const st = new Store()
+    st.setInfos([info('a')])
+    const event: ToolEvent = { kind: 'tool', sessionId: 'a', ts: NOW - 1000, phase: 'start', callId: 'c1', tool: 'view', category: 'read', group: 'view', label: 'a.ts', ...over }
+    return snap(st, new Map(), [{ ts: NOW - 1000, sessionId: 'a', text: { icon: '◉', tone: 'read', text: 'READ a.ts', error: false }, event }])
+  }
+  it('journal de la vue globale : lien vers le fichier de l’appel', () => {
+    expect(overviewVM(snapWithToolEvent({ path: '/r/a.ts', line: 3 }), NOW).log.at(-1)?.link).toBe('vscode://file/r/a.ts:3')
+    expect(overviewVM(snapWithToolEvent({}), NOW).log.at(-1)?.link).toBeUndefined()
+  })
+  it('eventLink : seulement pour un appel d’outil qui a un chemin absolu', () => {
+    expect(eventLink(undefined)).toBeUndefined()
+    expect(eventLink({ kind: 'tool', sessionId: 'a', ts: 0, phase: 'end', callId: 'c', tool: 'view', category: 'read', group: 'view', label: 'x', path: 'src/x.ts' })).toBeUndefined()
+    expect(eventLink({ kind: 'done', sessionId: 'a', ts: 0, success: true })).toBeUndefined()
+  })
+  it('fichiers édités du détail : lien pour un chemin absolu seulement', () => {
+    const st = new Store()
+    st.setInfos([info('a')])
+    const id = st.list()[0].id
+    const ed = (callId: string, file: string): NeuralEvent => ({ kind: 'tool', sessionId: id, ts: NOW - 1000, phase: 'start', callId, tool: 'edit', category: 'edit', group: 'edit', label: file, files: [file] })
+    st.get(id).apply(ed('e1', 'C:\\r\\a.ts'))
+    st.get(id).apply(ed('e2', 'rel/b.ts'))
+    const files = detailVM(snap(st), id, NOW)!.files
+    expect(files.find((f) => f.path === 'C:\\r\\a.ts')?.link).toBe('vscode://file/C:/r/a.ts')
+    expect(files.find((f) => f.path === 'rel/b.ts')?.link).toBeUndefined()
+  })
 })
+

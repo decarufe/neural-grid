@@ -27,6 +27,7 @@ const api: NeuralApi = {
   refreshSessions: () => ipcRenderer.invoke('neural:refresh-sessions'),
   notify: (title, body) => ipcRenderer.send('neural:notify', { title, body }),
   attention: (on) => ipcRenderer.send('neural:attention', on),
+  openFile: (path, line) => ipcRenderer.send('neural:open-file', path, line),
   ready: () => ipcRenderer.send('neural:ready'),
   toggleFullscreen: () => ipcRenderer.send('neural:fullscreen'),
   minimize: () => ipcRenderer.send('neural:minimize'),

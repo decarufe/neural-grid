@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { stripVTControlCharacters } from 'node:util'
+import { Box } from 'ink'
 import { render, cleanup } from 'ink-testing-library'
-import type { SessionInfo } from '../../shared/types'
+import type { NeuralEvent, SessionInfo } from '../../shared/types'
 import { sourceOf } from '../../shared/types'
 import { Store } from '../../src/state'
 import { defaultSettings } from '../../src/settings'
@@ -358,5 +360,29 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     expect(lastFrame()).toContain('e79')
     const rows = (stdout as { rows?: number }).rows ?? 24
     expect(lastFrame()!.split('\n').length).toBeLessThan(rows)
+  })
+
+  const strip = (s: string) => stripVTControlCharacters(s)
+  it('LineView : lien OSC 8 autour du texte visible, rien sans liens', () => {
+    const seg = { text: 'a.ts', link: 'vscode://file/C:/a.ts' }
+    expect(render(<LineView lines={[[seg]]} />).lastFrame()).toContain('\u001b]8;;vscode://file/C:/a.ts\u0007a.ts\u001b]8;;\u0007')
+    expect(render(<LineView lines={[[seg]]} links={false} />).lastFrame()).toBe('a.ts')
+  })
+  it('LineView : un lien tronqué garde la largeur visible du terminal', () => {
+    const line = [{ text: 'AB ' }, { text: 'y.ts-very-long-name-here', link: 'vscode://file/C:/x/y.ts' }, { text: ' tail-xxxxxxxxxxxx' }]
+    const f = render(<Box width={20}><LineView lines={[line]} /></Box>).lastFrame()!
+    expect([...strip(f)].length).toBe(20)
+  })
+  it('App : liens du journal selon display.links', () => {
+    const now = Date.now()
+    const event: NeuralEvent = { kind: 'tool', sessionId: 'alpha-svc', ts: now - 1000, phase: 'start', callId: 'c1', tool: 'view', category: 'read', group: 'view', label: 'a.ts', path: 'C:\\r\\a.ts', line: 4 }
+    const events = () => [{ ts: now - 1000, sessionId: 'alpha-svc', text: { icon: '◉', tone: 'read' as const, text: 'READ a.ts', error: false }, event }]
+    const on = render(<App feed={fakeFeed({ events })} onQuit={() => {}} />).lastFrame()!
+    expect(on).toContain('\u001b]8;;vscode://file/C:/r/a.ts:4\u0007')
+    const settings = defaultSettings()
+    settings.display.links = false
+    const off = render(<App feed={fakeFeed({ events, settings })} onQuit={() => {}} />).lastFrame()!
+    expect(off).toContain('READ a.ts')
+    expect(off).not.toContain('\u001b]8;;')
   })
 })

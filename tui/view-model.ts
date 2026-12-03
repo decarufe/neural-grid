@@ -1,5 +1,6 @@
 // View-models de la TUI : ce que la vue globale et le détail d'une session affichent, calculé depuis un instantané du Feed.
-import { sourceOf, type ClaudeUsageView, type EstimateInfo, type ProgressInfo, type RunKind, type SessionSource, type TodoItem } from '../shared/types'
+import { sourceOf, type ClaudeUsageView, type EstimateInfo, type NeuralEvent, type ProgressInfo, type RunKind, type SessionSource, type TodoItem } from '../shared/types'
+import { vscodeUrl } from '../shared/links'
 import type { RunningCounts, RunningItem } from '../shared/activity'
 import type { WaitReason } from '../src/alerts'
 import type { ChartRows } from '../src/settings'
@@ -51,6 +52,8 @@ export interface LogLine {
   name: string
   color: string
   text: EventText
+  /** lien vers le fichier de l'appel d'outil (`vscode://file/…`) */
+  link?: string
 }
 
 export interface RunSummary {
@@ -114,7 +117,7 @@ export interface DetailVM {
   tools: ToolAgg[]
   models: ModelAgg[]
   /** 15 au plus, par éditions décroissantes */
-  files: { path: string; edits: number }[]
+  files: { path: string; edits: number; link?: string }[]
   /** 200 au plus, les plus récents à la fin */
   events: EventLine[]
   /** tokens/min par seau de 10 s sur 10 min */
@@ -128,6 +131,11 @@ const NO_RUNNING: RunningCounts = { subagents: 0, commands: 0, tools: 0 }
 export const MAX_FILES = 15
 /** couleur d'une ligne de journal dont la session n'est plus suivie */
 const GONE_COLOR = '#7f8c99'
+
+/** Lien vers le fichier d'un appel d'outil qui a un chemin absolu ; undefined sinon. */
+export function eventLink(e?: NeuralEvent): string | undefined {
+  return e?.kind === 'tool' && e.path ? vscodeUrl(e.path, e.line) ?? undefined : undefined
+}
 
 function activityText(s: SessionState): string {
   const todo = s.todos.find((t) => t.status === 'in_progress')
@@ -215,7 +223,7 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
     skills: skillRows(sessions, snap.pricing, snap.claudeMode),
     log: snap.events(undefined, snap.settings.display.logKeep).map((l) => {
       const s = snap.store.sessions.get(l.sessionId)
-      return { ts: l.ts, sessionId: l.sessionId, name: s?.name ?? l.sessionId.slice(0, 8), color: s?.color ?? GONE_COLOR, text: l.text }
+      return { ts: l.ts, sessionId: l.sessionId, name: s?.name ?? l.sessionId.slice(0, 8), color: s?.color ?? GONE_COLOR, text: l.text, link: eventLink(l.event) }
     }),
     logSeq: snap.eventSeq,
     claude: snap.claude,
@@ -265,7 +273,7 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number, unit: Unit
     files: [...s.files]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, MAX_FILES)
-      .map(([path, edits]) => ({ path, edits })),
+      .map(([path, edits]) => ({ path, edits, link: vscodeUrl(path) ?? undefined })),
     events: snap.events(id, snap.settings.display.logKeep),
     series: tokenRate([s], now),
     skills: skillRows([s], snap.pricing, snap.claudeMode)

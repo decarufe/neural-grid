@@ -24,6 +24,10 @@ export interface RunningItem {
   since: number
   /** sous-agent qui a lancé l'outil, s'il y en a un */
   agentId?: string
+  /** chemin absolu du fichier principal de l'appel, repris du `tool start` */
+  path?: string
+  /** ligne de départ dans ce fichier, si l'outil en donne une */
+  line?: number
 }
 
 export interface RunningCounts {
@@ -47,7 +51,7 @@ export class ActivityTracker {
       if (e.phase === 'start') {
         if (!e.callId) return
         const kind: RunningKind = e.category === 'command' ? 'command' : e.category === 'subagent' ? 'subagent' : 'tool'
-        this.tools.set(e.callId, { id: e.callId, kind, category: e.category, label: e.label || e.tool, since: e.ts, agentId: e.agentId })
+        this.tools.set(e.callId, { id: e.callId, kind, category: e.category, label: e.label || e.tool, since: e.ts, agentId: e.agentId, path: e.path, line: e.line })
         if (this.tools.size > 200) this.tools.delete(this.tools.keys().next().value!)
       } else this.tools.delete(e.callId)
     } else if (e.kind === 'subagent') {

@@ -9,6 +9,8 @@ export interface Seg {
   dim?: boolean
   inverse?: boolean
   bg?: string
+  /** lien de terminal (URL `vscode://file/…` déjà construite) : n'entre jamais dans les largeurs, seul `text` compte */
+  link?: string
 }
 export type Line = Seg[]
 

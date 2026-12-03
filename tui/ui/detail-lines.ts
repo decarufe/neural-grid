@@ -8,7 +8,8 @@ import { CATEGORY_ICON, toneColor } from '../../src/event-text'
 import { formatAmount, unitLabel } from '../../src/cost'
 import type { ChartRows } from '../../src/settings'
 import type { DetailTab } from '../nav'
-import type { DetailVM } from '../view-model'
+import { eventLink, type DetailVM } from '../view-model'
+import { vscodeUrl } from '../../shared/links'
 import { bar, C, clipLine, fit, fitStart, flexWidth, kv, pct, STATUS_STYLE, type Line, type Seg } from './lines'
 import { tokenGraph } from './overview-lines'
 
@@ -127,7 +128,10 @@ export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 
     for (const r of vm.running) {
       const dur = fmtDur(now - r.since)
       out.push([
-        ...clipLine([{ text: `${RUN_ICON[r.kind]} ${r.label}`, color: CAT_COLOR[r.category] }], Math.max(1, width - 2 - [...dur].length)),
+        ...clipLine([
+          { text: RUN_ICON[r.kind] + ' ', color: CAT_COLOR[r.category] },
+          { text: r.label, color: CAT_COLOR[r.category], link: vscodeUrl(r.path, r.line) ?? undefined }
+        ], Math.max(1, width - 2 - [...dur].length)),
         { text: '  ' + dur, color: C.label }
       ])
     }
@@ -207,7 +211,7 @@ export function toolsLines(vm: DetailVM, now: number, width = 80): Line[] {
   ])
 
   out.push([], title('FICHIERS ÉDITÉS'))
-  if (vm.files.length) for (const f of vm.files) out.push([{ text: fit(String(f.edits), 4, 'right') + '  ', color: C.working }, { text: fitStart(f.path, width - 6), color: C.text }])
+  if (vm.files.length) for (const f of vm.files) out.push([{ text: fit(String(f.edits), 4, 'right') + '  ', color: C.working }, { text: fitStart(f.path, width - 6), color: C.text, link: f.link }])
   else out.push([{ text: 'Aucun fichier édité.', color: C.label }])
   return out
 }
@@ -218,6 +222,6 @@ export function logLines(vm: DetailVM, width = 80): Line[] {
   return [...vm.events].reverse().map((e): Line => clipLine([
     { text: hms(e.ts) + ' ', color: C.label },
     { text: e.text.icon + ' ', color: toneColor(e.text.tone) },
-    { text: e.text.text, color: e.text.error ? C.alert : toneColor(e.text.tone) }
+    { text: e.text.text, color: e.text.error ? C.alert : toneColor(e.text.tone), link: eventLink(e.event) }
   ], width))
 }

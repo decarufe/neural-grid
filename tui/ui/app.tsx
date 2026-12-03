@@ -134,5 +134,5 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     const scroll = view.overlay === 'config' ? Math.min(max, Math.max(0, configItemLine(view.configCursor) - height + 1)) : Math.min(view.scroll, max)
     shown = body.slice(scroll, scroll + height)
   } else maxScrollRef.current = 0
-  return <LineView lines={[...top, ...shown, footer]} />
+  return <LineView lines={[...top, ...shown, footer]} links={snap.settings.display.links} />
 }

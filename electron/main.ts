@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, globalShortcut } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, globalShortcut, shell } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import type { AppConfig, ClaudeUsageView, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
@@ -12,6 +12,7 @@ import { ClaudeUsageClient, claudeConfig, usageOptions, type ClaudeConfig } from
 import { migrateConfig, readConfig, watchConfig, writeConfig } from './config'
 import { parsePatch } from '../src/settings-patch'
 import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../shared/pricing'
+import { vscodeUrl } from '../shared/links'
 
 const sys = new SysMonitor()
 let win: BrowserWindow | null = null
@@ -284,6 +285,11 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
       if (!win || win.isDestroyed()) return
       if (on && !win.isFocused()) win.flashFrame(true)
       else win.flashFrame(false)
+    })
+    // Seule URL jamais ouverte : un lien VS Code construit ici depuis un chemin absolu (le renderer n'envoie pas d'URL)
+    ipcMain.on('neural:open-file', (_e, p: unknown, l: unknown) => {
+      const url = vscodeUrl(p, l)
+      if (url) void shell.openExternal(url)
     })
     ipcMain.on('neural:fullscreen', () => win?.setFullScreen(!win.isFullScreen()))
     ipcMain.on('neural:minimize', () => win?.minimize())

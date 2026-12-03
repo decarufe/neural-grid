@@ -8,6 +8,16 @@ const tool = (phase: 'start' | 'end', callId: string, ts: number, category: Cate
 const agent = (phase: 'start' | 'end', agentId: string, ts: number, name = 'explore'): NeuralEvent => ({ kind: 'subagent', sessionId: 's', ts, phase, agentId, name })
 
 describe('ActivityTracker', () => {
+  it('outil : chemin et ligne repris du début de l’appel', () => {
+    const a = new ActivityTracker()
+    a.onEvent(tool('start', 'r1', 1000, 'read', { path: 'C:\\r\\a.ts', line: 9 }))
+    a.onEvent(tool('start', 'r2', 1000, 'read'))
+    const [r1, r2] = a.list(1000 + SHOW_AFTER_MS)
+    expect(r1).toMatchObject({ id: 'r1', path: 'C:\\r\\a.ts', line: 9 })
+    expect(r2.path).toBeUndefined()
+    expect(r2.line).toBeUndefined()
+  })
+
   it('commande : en cours entre le début et la fin, affichée après le délai anti-scintillement', () => {
     const a = new ActivityTracker()
     a.onEvent(tool('start', 'c1', 1000))

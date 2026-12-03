@@ -1,13 +1,30 @@
 import type { NeuralEvent } from '../../shared/types'
 import type { Store } from '../state'
 import { describeEvent, toneColor } from '../event-text'
-import { fmt } from './charts'
-import { hms } from './hud'
+import { isAbsolutePath } from '../../shared/links'
+import { fmt, hms } from '../../shared/format'
 
 const DEFAULT_MAX = 120
 
 function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+}
+
+/**
+ * Ligne HTML du flux (texte échappé). Un appel d'outil qui a un chemin absolu porte `data-path` / `data-line` :
+ * un clic envoie ce chemin au processus principal, qui construit lui-même le lien VS Code.
+ */
+export function formatLogLine(e: NeuralEvent, store: Store): string | null {
+  const d = describeEvent(e)
+  if (!d) return null
+  const s = store.sessions.get(e.sessionId)
+  const name = s?.name ?? e.sessionId.slice(0, 8)
+  const color = s?.color ?? '#fff'
+  const ts = hms(e.ts)
+  const file = e.kind === 'tool' && e.path && isAbsolutePath(e.path) ? { path: e.path, line: e.line } : null
+  const cls = ['msg', d.error ? 'err' : '', file ? 'file' : ''].filter(Boolean).join(' ')
+  const data = file ? ` data-path="${esc(file.path)}"${file.line != null ? ` data-line="${esc(String(file.line))}"` : ''}` : ''
+  return `<div class="l" style="--c:${color};--k:${toneColor(d.tone)}"><span class="ts">${ts}</span><span class="sid">${esc(name)}</span><span class="ic">${d.icon}</span><span class="${cls}"${data}>${esc(d.text)}</span></div>`
 }
 
 export class EventLog {
@@ -34,21 +51,10 @@ export class EventLog {
   push(e: NeuralEvent, filter: string | null) {
     this.count++
     if (filter && e.sessionId !== filter) return
-    const line = this.format(e)
+    const line = formatLogLine(e, this.store)
     if (!line) return
     this.pending.push(line)
     if (this.pending.length > this.max) this.pending.splice(0, this.pending.length - this.max)
-  }
-
-  private format(e: NeuralEvent): string | null {
-    const d = describeEvent(e)
-    if (!d) return null
-    const s = this.store.sessions.get(e.sessionId)
-    const name = s?.name ?? e.sessionId.slice(0, 8)
-    const color = s?.color ?? '#fff'
-    const ts = hms(e.ts)
-    const cls = d.error ? 'err' : ''
-    return `<div class="l" style="--c:${color};--k:${toneColor(d.tone)}"><span class="ts">${ts}</span><span class="sid">${esc(name)}</span><span class="ic">${d.icon}</span><span class="msg ${cls}">${esc(d.text)}</span></div>`
   }
 
   private flush() {

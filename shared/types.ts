@@ -259,6 +259,11 @@ export interface NeuralApi {
   notify(title: string, body: string): void
   /** fait clignoter la fenêtre dans la barre des tâches tant qu'une alerte n'est pas acquittée */
   attention(on: boolean): void
+  /**
+   * Ouvre un fichier dans VS Code (canal `neural:open-file`) : le renderer n'envoie qu'un chemin et une ligne ; le
+   * processus principal rejette un chemin non absolu et construit lui-même le lien `vscode://file/…`.
+   */
+  openFile(path: string, line?: number): void
   ready(): void
   toggleFullscreen(): void
   minimize(): void
