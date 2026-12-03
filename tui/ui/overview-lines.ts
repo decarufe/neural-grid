@@ -483,8 +483,11 @@ function runsLine(vm: OverviewVM): Line {
   return out;
 }
 
-export function footerLine(unacked: number, logFocused = false): Line {
-  const keys: [string, string][] = [
+/** Touches retirées du pied, dans cet ordre, quand la largeur manque ; ↑↓, [?] aide et [q] quitter restent toujours. */
+const FOOTER_DROP = ["d", "1-9", "Entrée", "u", "a", "Tab", "n"];
+
+export function footerLine(unacked: number, logFocused = false, width = Infinity): Line {
+  let keys: [string, string][] = [
     ["↑↓", logFocused ? "défiler" : "choisir"],
     ["Entrée", "détail"],
     ["1-9", "aller"],
@@ -496,10 +499,16 @@ export function footerLine(unacked: number, logFocused = false): Line {
     ["?", "aide"],
     ["q", "quitter"],
   ];
-  return keys.flatMap(([k, label], i): Seg[] => [
-    { text: (i ? " " : "") + `[${k}]`, color: C.title },
-    { text: " " + label, color: C.label },
-  ]);
+  const build = (): Line =>
+    keys.flatMap(([k, label], i): Seg[] => [
+      { text: (i ? " " : "") + `[${k}]`, color: C.title },
+      { text: " " + label, color: C.label },
+    ]);
+  for (const drop of FOOTER_DROP) {
+    if (segsWidth(build()) <= width) break;
+    keys = keys.filter(([k]) => k !== drop);
+  }
+  return build();
 }
 
 /** Répartition de la hauteur entre les blocs de la vue globale. */
@@ -619,6 +628,6 @@ export function overviewLines(
     ...(singles.est && est ? [est] : []),
     ...(singles.runs ? [runsLine(vm)] : []),
     ...(logLimit >= 0 ? combinedLog(vm.log, logLimit, log, width) : []),
-    footerLine(vm.unacked, !!log?.focused),
+    footerLine(vm.unacked, !!log?.focused, width),
   ];
 }

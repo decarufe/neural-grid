@@ -170,6 +170,23 @@ describe("lignes de la vue globale", () => {
     }
   });
 
+  it("pied à 80 et 100 colonnes : [?] aide et [q] quitter restent visibles, rien ne dépasse", () => {
+    for (const width of [80, 100]) {
+      for (const focused of [false, true]) {
+        const vm = overview({ unacked: 12 });
+        const lines = flat(overviewLines(vm, width, null, 24, focused ? logView(vm, { focus: "log", logScroll: 0, logSeq: 4 }) : undefined));
+        const foot = lines[lines.length - 1];
+        expect([...foot].length).toBeLessThanOrEqual(width);
+        expect(foot).toContain("[?] aide");
+        expect(foot).toContain("[q] quitter");
+        expect(foot).toContain("[↑↓]");
+      }
+    }
+    // assez large : toutes les touches
+    const full = flat(overviewLines(overview(), 200, null)).at(-1)!;
+    for (const k of ["[Entrée] détail", "[1-9] aller", "[d] démo", "[u] unité"]) expect(full).toContain(k);
+  });
+
   it("le pied rappelle la touche u", () => {
     expect(flat(overviewLines(overview(), 200, null)).at(-1)).toContain("[u] unité");
   });
