@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { NeuralEvent, SessionInfo } from '../shared/types'
 import { timeSpans } from '../src/derive'
+import { TOOL_STALE_MS } from '../shared/activity'
 import { SPAN_MAX, SessionState, WINDOW_MS } from '../src/state'
 
 const T = 1_000_000
@@ -150,6 +151,49 @@ describe('timeSpans', () => {
     expect(timeSpans([s], now)).toEqual([
       { kind: 'command', start: T, end: T + 20_000, open: false, label: 'pnpm test', agent: false }
     ])
+  })
+
+  it("un io est découpé autour des outils du même fil ; un outil d'un autre fil ne le coupe pas ; un io couvert disparaît", () => {
+    const s = new SessionState('s1', 0)
+    s.apply(span('io', T, T + 10_000))
+    s.apply(tool('start', T + 2000, 'c1', 'Bash', 'command', 'pnpm test'))
+    s.apply(tool('end', T + 5000, 'c1', 'Bash', 'command', 'pnpm test'))
+    s.apply(span('io', T + 20_000, T + 30_000))
+    s.apply(tool('start', T + 22_000, 'c2', 'Read', 'read', 'a', 'a1'))
+    s.apply(tool('end', T + 25_000, 'c2', 'Read', 'read', 'a', 'a1'))
+    s.apply(span('io', T + 40_000, T + 43_000))
+    s.apply(tool('start', T + 39_000, 'c3', 'Read', 'read', 'b'))
+    s.apply(tool('end', T + 44_000, 'c3', 'Read', 'read', 'b'))
+    const out = timeSpans([s], T + 60_000).filter((x) => x.kind === 'io')
+    expect(out.map((x) => [x.start - T, x.end - T])).toEqual([
+      [0, 2000],
+      [5000, 10_000],
+      [20_000, 30_000]
+    ])
+  })
+
+  it('un io est aussi découpé par un outil ouvert (fin = now)', () => {
+    const s = new SessionState('s1', 0)
+    s.apply(span('io', T, T + 10_000))
+    s.apply(tool('start', T + 6000, 'c1', 'Read', 'read', 'a'))
+    const out = timeSpans([s], T + 12_000).filter((x) => x.kind === 'io')
+    expect(out.map((x) => [x.start - T, x.end - T])).toEqual([[0, 6000]])
+  })
+
+  it('un span ouvert depuis TOOL_STALE_MS est ignoré (session active) ; depuis TOOL_STALE_MS - 1 il reste', () => {
+    const s = new SessionState('s1', 0)
+    s.apply(tool('start', T, 'c1', 'Bash', 'command', 'vieux'))
+    s.apply(tool('start', T + 1, 'c2', 'Read', 'read', 'récent'))
+    const out = timeSpans([s], T + TOOL_STALE_MS)
+    expect(out.map((x) => [x.label, x.open])).toEqual([['Read récent', true]])
+  })
+
+  it('session dormante : un span qui commence après la dernière activité a une durée nulle, jamais négative', () => {
+    const s = new SessionState('s1', 0)
+    s.apply(tool('start', T + 5000, 'c1', 'Bash', 'command', 'x'))
+    s.info = info({ dormant: true, lastActivity: T })
+    const [g] = timeSpans([s], T + 10_000)
+    expect(g.end).toBe(g.start)
   })
 
   it('withSession → session = nom de la session ; agentId → agent: true', () => {

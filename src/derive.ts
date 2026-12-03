@@ -1,6 +1,6 @@
 // Dérivations pures sur l'état des sessions : état affiché, coûts, agrégats. Partagées par le dashboard et la TUI.
 import type { Category, EstimateInfo, ProgressInfo, TimeKind } from '../shared/types'
-import type { RunningItem } from '../shared/activity'
+import { TOOL_STALE_MS, type RunningItem } from '../shared/activity'
 import type { WaitReason } from './alerts'
 import { BUCKET_MS, NO_SKILL, WINDOW_MS, type CommandRec, type CostAcc, type SessionState, type SkillStat, type SubagentRec } from './state'
 
@@ -305,21 +305,44 @@ export interface GanttSpan {
 
 /**
  * Intervalles des sessions qui finissent dans la fenêtre des 10 dernières minutes, triés par début puis par fin.
- * Un intervalle ouvert finit à `now` ; dans une session dormante (outil jamais fermé), à sa dernière activité.
+ * Un intervalle ouvert finit à `now` ; dans une session dormante (outil jamais fermé), à sa dernière activité (jamais
+ * avant son début). Dans une session active, un intervalle ouvert depuis `TOOL_STALE_MS` est ignoré (fin jamais vue).
+ * L'envoi/réception (`io`) perd le temps des commandes et outils du même fil : VS Code le chronomètre sur toute la requête.
  */
 export function timeSpans(sessions: SessionState[], now: number, withSession = false): GanttSpan[] {
   const out: GanttSpan[] = []
   for (const s of sessions) {
     const dormant = s.info?.dormant === true
     const stop = dormant ? (s.info?.lastActivity ?? s.lastTs) : now
+    const all: { g: GanttSpan; thread: string | undefined }[] = []
     for (const sp of s.spans) {
       const open = sp.end === null && !dormant
-      const end = sp.end ?? stop
-      if (end < now - WINDOW_MS) continue
-      const g: GanttSpan = { kind: sp.kind, start: sp.start, end, open, label: sp.label, agent: sp.agentId !== undefined }
-      if (withSession) g.session = s.name
-      out.push(g)
+      if (open && now - sp.start >= TOOL_STALE_MS) continue
+      const end = sp.end ?? Math.max(sp.start, stop)
+      all.push({ g: { kind: sp.kind, start: sp.start, end, open, label: sp.label, agent: sp.agentId !== undefined }, thread: sp.agentId })
+    }
+    for (const { g, thread } of all) {
+      const holes = g.kind === 'io' ? all.filter((o) => o.thread === thread && (o.g.kind === 'command' || o.g.kind === 'tool')).map((o) => o.g) : []
+      for (const p of cut(g, holes)) {
+        if (p.end < now - WINDOW_MS) continue
+        if (withSession) p.session = s.name
+        out.push(p)
+      }
     }
   }
   return out.sort((a, b) => a.start - b.start || a.end - b.end)
+}
+
+/** Retire de `g` les intervalles `holes` : 0, 1 ou plusieurs morceaux, sans morceau vide. */
+function cut(g: GanttSpan, holes: GanttSpan[]): GanttSpan[] {
+  let pieces: GanttSpan[] = [g]
+  for (const h of holes) {
+    pieces = pieces.flatMap((p) => {
+      if (h.end <= p.start || h.start >= p.end) return [p]
+      const left = h.start > p.start ? [{ ...p, end: h.start, open: false }] : []
+      const right = h.end < p.end ? [{ ...p, start: h.end }] : []
+      return [...left, ...right]
+    })
+  }
+  return pieces
 }

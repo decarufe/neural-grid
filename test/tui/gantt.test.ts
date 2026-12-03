@@ -142,6 +142,12 @@ describe('ganttGraph', () => {
     expect(text(lines[1])).toContain('█')
   })
 
+  it('lanes : deux spans think parallèles de 5 min sur le même segment affichent 5m 00s (union), pas 10m 00s', () => {
+    const lines = ganttGraph([sp('think', 400_000, 100_000), sp('think', 400_000, 100_000)], NOW, 80, 5, 'lanes')
+    expect(text(lines[1])).toContain('5m 00s')
+    expect(text(lines[1])).not.toContain('10m')
+  })
+
   it('lanes avec moins de 4 lignes de barres = rendu activities', () => {
     const spans = [sp('think', 10_000, 6_000), sp('command', 6_000, 0, 'pnpm test')]
     expect(ganttGraph(spans, NOW, 80, 4, 'lanes')).toEqual(ganttGraph(spans, NOW, 80, 4, 'activities'))

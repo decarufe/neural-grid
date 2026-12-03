@@ -325,6 +325,7 @@ export class SessionState {
 
   /** Au-delà de `SPAN_MAX` intervalles terminés, celui dont la fin est la plus ancienne sort (même s'il vient d'être inséré) ; les ouverts restent. */
   private trimSpans() {
+    if (this.spans.length <= SPAN_MAX) return;
     let done = 0;
     let oldest = -1;
     for (let i = 0; i < this.spans.length; i++) {

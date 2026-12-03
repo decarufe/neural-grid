@@ -117,11 +117,26 @@ function activities(spans: GanttSpan[], now: number, width: number, rows: number
   return [...lines, axis(GUTTER, w, '-' + fmtDur(t1 - t0), ' TEMPS PAR ACTIVITÉ ')]
 }
 
-/** Texte posé sur un segment de couloir : durée cumulée (réseau, réflexion) ou libellé du span le plus long. */
+/** Texte posé sur un segment de couloir : temps écoulé (réseau, réflexion) ou libellé du span le plus long. */
 function segmentText(kind: TimeKind, spans: GanttSpan[], t0: number): string {
-  if (kind === 'io' || kind === 'think') return fmtDur(spans.reduce((n, s) => n + s.end - Math.max(s.start, t0), 0))
+  if (kind === 'io' || kind === 'think') return fmtDur(unionMs(spans, t0, t0 + WINDOW_MS))
   const longest = spans.reduce((m, s) => (s.end - s.start > m.end - m.start ? s : m))
   return longest.label || TIME_NAME[kind]
+}
+
+/** Longueur de l'union des spans, bornée à `[from, to]` : le temps réellement écoulé, sans compter deux fois le parallèle. */
+function unionMs(spans: GanttSpan[], from: number, to: number): number {
+  let total = 0
+  let reach = from
+  for (const s of [...spans].sort((a, b) => a.start - b.start)) {
+    const a = Math.max(s.start, reach)
+    const b = Math.min(s.end, to)
+    if (b > a) {
+      total += b - a
+      reach = b
+    }
+  }
+  return total
 }
 
 /** Un couloir par catégorie sur les 10 dernières minutes ; l'union des spans forme des segments. */
