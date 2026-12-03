@@ -14,11 +14,11 @@ import { NeuralGraph } from './net/graph'
 import { NeuralScene } from './net/scene'
 import { Hud } from './hud/hud'
 import { EventLog } from './hud/log'
-import { closeCommandPanel, renderCommandLoading, renderCommandPanel } from './hud/command-panel'
+import { closeCommandPanel, CommandReread, renderCommandLoading, renderCommandPanel, type CommandPanelMeta } from './hud/command-panel'
 import { overlayKeyAction } from './overlay-keys'
 import { renderStopLoading, renderStopPanel, renderStopReport, stopAvailable } from './hud/stop-panel'
 import { isCandidatesResult, isCommandDetail, isStopReport } from '../shared/command-text'
-import type { StopTarget } from '../shared/types'
+import type { CommandDetail, StopTarget } from '../shared/types'
 
 declare global {
   interface Window {
@@ -168,6 +168,9 @@ document.addEventListener('pointerdown', (e) => {
 // de son contenu n'est journalisé. pointerdown, comme ci-dessus : la liste est réécrite chaque seconde.
 const cmdHost = document.getElementById('cmd-panel')!
 let cmdRequest = 0
+// Une commande affichée « en cours » est relue une seule fois quand son appel se termine (comme dans la TUI)
+const cmdReread = new CommandReread()
+let cmdRereadOpen: (() => void) | null = null
 const cmdIsOpen = () => cmdHost.childNodes.length > 0
 function closeCommand() {
   cmdRequest++ // une réponse en retard n'est plus affichée
@@ -189,9 +192,24 @@ function openCommand(sessionId: string, callId: string) {
         onSubagent: agentId ? () => openStop(sessionId, { kind: 'subagent', agentId }) : undefined
       }
     : undefined
+  readCommand(sessionId, callId, mine, { label, agentName, onClose, stop }, false)
+}
+/**
+ * Lit la commande et l'affiche si le panneau la montre encore (`mine`). Session dormante : `dormantEnd` (dernière
+ * activité), une commande encore « en cours » y est montrée « fin non vue », comme dans COMMANDES TERMINÉES et la TUI.
+ * `reread` : cette lecture est la relecture unique faite à la fin de l'appel.
+ */
+function readCommand(sessionId: string, callId: string, mine: number, meta: Omit<CommandPanelMeta, 'dormantEnd'>, reread: boolean) {
   const show = (r: unknown) => {
     if (mine !== cmdRequest) return
-    renderCommandPanel(cmdHost, isCommandDetail(r) ? r : { unavailable: 'format inconnu' }, { label, agentName, now: Date.now(), onClose, stop })
+    const detail: CommandDetail = isCommandDetail(r) ? r : { unavailable: 'format inconnu' }
+    const s = store.sessions.get(sessionId)
+    const dormantEnd = s?.info?.dormant ? s.info.lastActivity : undefined
+    renderCommandPanel(cmdHost, detail, { ...meta, dormantEnd })
+    // fin déjà reçue pendant la lecture : relue tout de suite ; sinon, à l'arrivée de la fin (voir `ingest`)
+    const ended = !!s?.commandLog.some((c) => c.callId === callId && c.end !== null)
+    cmdRereadOpen = () => readCommand(sessionId, callId, mine, meta, true)
+    if (cmdReread.shown(sessionId, callId, mine, detail, { lost: dormantEnd !== undefined, ended, reread })) cmdRereadOpen()
   }
   if (!api) return show({ unavailable: 'introuvable' })
   api.commandDetail(sessionId, callId).then(show, () => show({ unavailable: 'introuvable' }))
@@ -252,6 +270,7 @@ function ingest(events: NeuralEvent[]) {
     graph.handle(e)
     alerts.onEvent(e)
     log.push(e, hud.focus)
+    if (cmdReread.onEvent(e, cmdRequest)) cmdRereadOpen?.()
   }
 }
 

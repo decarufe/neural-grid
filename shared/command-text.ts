@@ -1,4 +1,4 @@
-import type { CandidatesResult, CandidateView, CommandDetail, CommandUnavailable, StopReport } from './types'
+import type { CandidatesResult, CandidateView, CommandDetail, CommandUnavailable, CommandView, StopReport } from './types'
 
 const UNAVAILABLE: Record<CommandUnavailable, string> = {
   désactivé: 'désactivée dans la configuration',
@@ -10,6 +10,37 @@ const UNAVAILABLE: Record<CommandUnavailable, string> = {
 /** Texte montré après « sortie indisponible : ». */
 export function unavailableText(r: CommandUnavailable): string {
   return UNAVAILABLE[r]
+}
+
+const STATE_TEXT: Record<CommandView['state'], string> = { running: 'en cours', ok: 'terminée', failed: 'échec', interrupted: 'interrompue' }
+
+/** Texte d'état d'une commande lue : en cours, terminée (code n), échec (code n), interrompue. */
+export function stateText(d: CommandView): string {
+  const code = d.exitCode !== undefined ? ` (code ${d.exitCode})` : ''
+  return d.state === 'running' || d.state === 'interrupted' ? STATE_TEXT[d.state] : STATE_TEXT[d.state] + code
+}
+
+/** Ce que la TUI et le dashboard affichent de l'état d'une commande lue (mêmes textes des deux côtés). */
+export interface CommandStatus {
+  /** commande que le lecteur dit en cours, dans une session dormante : elle ne se terminera plus */
+  lost: boolean
+  /** texte d'état (`fin non vue` si `lost`) */
+  state: string
+  /** durée en ms, jamais négative : arrêtée à `dormantEnd` si `lost`, comptée jusqu'à `now` si en cours */
+  durationMs: number
+  /** message à la place de la sortie, quand elle n'est pas encore (ou plus) disponible */
+  note: string | undefined
+}
+
+/**
+ * État affiché d'une commande. `dormantEnd` (dernière activité d'une session dormante) : une commande encore « en cours »
+ * ne se terminera plus, comme dans la liste : `fin non vue`, durée arrêtée à `dormantEnd`, sortie non relevée.
+ */
+export function commandStatus(d: CommandView, now: number, dormantEnd?: number): CommandStatus {
+  const lost = d.state === 'running' && dormantEnd !== undefined
+  if (lost) return { lost, state: 'fin non vue', durationMs: Math.max(0, dormantEnd - d.since), note: 'sortie non relevée (session inactive)' }
+  if (d.state === 'running') return { lost, state: stateText(d), durationMs: Math.max(0, now - d.since), note: 'sortie disponible à la fin de la commande' }
+  return { lost, state: stateText(d), durationMs: Math.max(0, d.durationMs), note: undefined }
 }
 
 const STATES = new Set(['running', 'ok', 'failed', 'interrupted'])

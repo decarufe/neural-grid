@@ -1,8 +1,8 @@
 // Vue des commandes d'une session : liste (en cours, terminées) et vue d'une commande (texte complet et sortie), en lignes stylées.
 // Le texte complet et la sortie viennent d'une lecture à la demande (`Feed.commandDetail`) : ils ne sont jamais gardés ici.
 import { fmtDur, hms } from '../../shared/format'
-import { unavailableText } from '../../shared/command-text'
-import type { CommandDetail, CommandView } from '../../shared/types'
+import { commandStatus, unavailableText } from '../../shared/command-text'
+import type { CommandDetail } from '../../shared/types'
 import type { CommandRec } from '../../src/state'
 import { C, SELECTED_BG, clipLine, fit, lineWidth, type Line, type Seg } from './lines'
 import { stripControls } from './line-view'
@@ -82,13 +82,6 @@ export function commandListLines(list: CommandList, agents: (id: string) => stri
   return out
 }
 
-const STATE_TEXT: Record<CommandView['state'], string> = { running: 'en cours', ok: 'terminée', failed: 'échec', interrupted: 'interrompue' }
-
-function stateText(d: CommandView): string {
-  const code = d.exitCode !== undefined ? ` (code ${d.exitCode})` : ''
-  return d.state === 'running' || d.state === 'interrupted' ? STATE_TEXT[d.state] : STATE_TEXT[d.state] + code
-}
-
 /** Texte sans séquence de terminal ni tabulation, replié par morceaux de `width` caractères, ligne de départ par ligne de départ. */
 function wrap(text: string, width: number): string[] {
   const out: string[] = []
@@ -116,18 +109,16 @@ export function commandViewLines(detail: CommandDetail, agentName: string | unde
   const w = Math.max(1, width)
   const title = clipLine(viewTitle(), w)
   if ('unavailable' in detail) return [title, [], [{ text: `sortie indisponible : ${unavailableText(detail.unavailable)}`, color: C.waiting }]].map((l) => clipLine(l, w))
-  const lost = detail.state === 'running' && dormantEnd !== undefined
-  const duration = lost ? dormantEnd - detail.since : detail.state === 'running' ? now - detail.since : detail.durationMs
+  const st = commandStatus(detail, now, dormantEnd)
   const out: Line[] = [title, []]
   for (const l of wrap(detail.command, w)) out.push([{ text: l, color: C.text, bold: true }])
   if (detail.commandHidden > 0) out.push([{ text: `… ${detail.commandHidden} lignes de commande masquées`, color: C.label }])
   out.push(clipLine([{ text: `dossier ${oneLine(detail.cwd)}`, color: C.label }], w))
-  out.push(clipLine([{ text: `début ${hms(detail.since)} · durée ${fmtDur(Math.max(0, duration))} · ${lost ? 'fin non vue' : stateText(detail)}`, color: C.label }], w))
+  out.push(clipLine([{ text: `début ${hms(detail.since)} · durée ${fmtDur(st.durationMs)} · ${st.state}`, color: C.label }], w))
   if (agentName) out.push(clipLine([{ text: `sous-agent ${oneLine(agentName)}`, color: C.label }], w))
   out.push([])
   if (detail.hiddenBefore > 0) out.push([{ text: `… ${detail.hiddenBefore} lignes masquées au début`, color: C.label }])
-  if (lost) out.push([{ text: 'sortie non relevée (session inactive)', color: C.waiting }])
-  else if (detail.state === 'running') out.push([{ text: 'sortie disponible à la fin de la commande', color: C.waiting }])
+  if (st.note) out.push([{ text: st.note, color: C.waiting }])
   else if (!detail.lines.length) out.push([{ text: '(aucune sortie)', color: C.label }])
   else for (const l of detail.lines) for (const part of wrap(l, Infinity)) out.push(clipLine([{ text: part, color: C.text }], w))
   return out

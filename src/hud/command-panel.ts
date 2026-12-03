@@ -2,14 +2,18 @@
 // Tout le contenu vient du transcript : il n'entre dans le DOM que par `textContent` (jamais `innerHTML`), n'est pas gardé
 // au-delà de l'affichage et ne doit jamais être journalisé.
 import { fmtDur, hms } from '../../shared/format'
-import { unavailableText } from '../../shared/command-text'
-import type { CommandDetail, CommandView } from '../../shared/types'
+import { commandStatus, unavailableText } from '../../shared/command-text'
+import type { CommandDetail, NeuralEvent } from '../../shared/types'
 
 export interface CommandPanelMeta {
   /** libellé court de la commande (métadonnée de la liste) */
   label: string
   agentName?: string
-  now: number
+  /**
+   * Dernière activité d'une session dormante : une commande encore « en cours » ne se terminera plus (`fin non vue`,
+   * durée arrêtée, sortie non relevée), comme dans la TUI et dans COMMANDES TERMINÉES.
+   */
+  dormantEnd?: number
   /** appelé par le bouton « Fermer » */
   onClose?: () => void
   /** boutons d'arrêt, absents quand l'arrêt n'est pas proposé (réglage, démo, session VS Code) */
@@ -20,14 +24,6 @@ export interface CommandPanelMeta {
 export interface CommandStop {
   onCommand(): void
   onSubagent?(): void
-}
-
-/** Mêmes textes d'état que la TUI. */
-const STATE_TEXT: Record<CommandView['state'], string> = { running: 'en cours', ok: 'terminée', failed: 'échec', interrupted: 'interrompue' }
-
-function stateText(d: CommandView): string {
-  const code = d.exitCode !== undefined ? ` (code ${d.exitCode})` : ''
-  return d.state === 'running' || d.state === 'interrupted' ? STATE_TEXT[d.state] : STATE_TEXT[d.state] + code
 }
 
 type Doc = Pick<Document, 'createElement'>
@@ -84,24 +80,55 @@ export function renderCommandPanel(host: HTMLElement, detail: CommandDetail, met
     mount(host, doc, meta.onClose, el(doc, 'div', 'cmd-label', meta.label), el(doc, 'div', 'cmd-note warn', `sortie indisponible : ${unavailableText(detail.unavailable)}`), ...stopActions(doc, meta.stop))
     return
   }
-  const duration = detail.state === 'running' ? meta.now - detail.since : detail.durationMs
+  // Mêmes textes que la TUI. En cours, pas de durée : le panneau n'est pas redessiné chaque seconde (elle serait figée).
+  const st = commandStatus(detail, 0, meta.dormantEnd)
+  const running = detail.state === 'running' && !st.lost
   const body: HTMLElement[] = [el(doc, 'pre', 'cmd-text', detail.command)]
   if (detail.commandHidden > 0) body.push(el(doc, 'div', 'cmd-note', `… ${detail.commandHidden} lignes de commande masquées`))
   const info = [
     `dossier ${detail.cwd}`,
     `début ${hms(detail.since)}`,
-    `durée ${fmtDur(Math.max(0, duration))}`,
-    stateText(detail),
+    ...(running ? [] : [`durée ${fmtDur(st.durationMs)}`]),
+    st.state,
     ...(meta.agentName ? [`sous-agent ${meta.agentName}`] : [])
   ]
   const meta1 = el(doc, 'div', 'cmd-meta')
   meta1.append(...info.map((t) => el(doc, 'span', 'cmd-info', t)))
   body.push(meta1)
   if (detail.hiddenBefore > 0) body.push(el(doc, 'div', 'cmd-note', `… ${detail.hiddenBefore} lignes masquées au début`))
-  if (detail.state === 'running') body.push(el(doc, 'div', 'cmd-note warn', 'sortie disponible à la fin de la commande'))
+  if (st.note) body.push(el(doc, 'div', 'cmd-note warn', st.note))
   else if (!detail.lines.length) body.push(el(doc, 'div', 'cmd-note', '(aucune sortie)'))
   else body.push(el(doc, 'pre', 'cmd-out', detail.lines.join('\n')))
   mount(host, doc, meta.onClose, ...body, ...stopActions(doc, meta.stop))
+}
+
+/**
+ * Relecture du panneau : une commande affichée « en cours » est relue une seule fois quand son appel se termine, comme
+ * dans la TUI. Une relecture n'en déclenche jamais d'autre ; rien n'est relu si le panneau a été remplacé entre-temps
+ * (`request` : numéro de la demande affichée).
+ */
+export class CommandReread {
+  private watched: { sessionId: string; callId: string; request: number } | null = null
+
+  /**
+   * Après chaque affichage d'une lecture. `ended` : la fin de l'appel est déjà connue (reçue pendant la lecture) ;
+   * `reread` : cet affichage est déjà la relecture. Rend vrai s'il faut relire tout de suite.
+   */
+  shown(sessionId: string, callId: string, request: number, detail: CommandDetail, opts: { lost: boolean; ended: boolean; reread: boolean }): boolean {
+    this.watched = null
+    if (opts.reread || opts.lost || 'unavailable' in detail || detail.state !== 'running') return false
+    if (opts.ended) return true
+    this.watched = { sessionId, callId, request }
+    return false
+  }
+
+  /** Pour chaque événement reçu : vrai, une seule fois, si c'est la fin de l'appel affiché et que le panneau le montre encore. */
+  onEvent(e: NeuralEvent, request: number): boolean {
+    const w = this.watched
+    if (!w || e.kind !== 'tool' || e.phase !== 'end' || e.sessionId !== w.sessionId || e.callId !== w.callId) return false
+    this.watched = null
+    return w.request === request
+  }
 }
 
 /** Retire tout le contenu du panneau. */

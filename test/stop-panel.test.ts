@@ -174,7 +174,7 @@ describe("panneau d'arrêt", () => {
     expect(first.onCancel).not.toHaveBeenCalled()
     expect(second.onCancel).toHaveBeenCalledTimes(1)
     // le panneau Commande qui prend la place : Échap n'atteint plus l'ancien gestionnaire
-    renderCommandPanel(h, { unavailable: 'introuvable' }, { label: 'x', now: 0 }, d)
+    renderCommandPanel(h, { unavailable: 'introuvable' }, { label: 'x' }, d)
     host.dispatchEvent(key('Escape'))
     host.dispatchEvent({ type: 'click', bubbles: true })
     expect(second.onCancel).toHaveBeenCalledTimes(1)
@@ -243,24 +243,24 @@ describe("boutons d'entrée", () => {
     const onCommand = vi.fn()
     const onSubagent = vi.fn()
     const view = { command: 'pnpm test', commandHidden: 0, cwd: 'C:/w', since: 0, durationMs: 1, state: 'running' as const, lines: [], hiddenBefore: 0 }
-    renderCommandPanel(h, view, { label: 'x', now: 0, stop: { onCommand, onSubagent } }, d)
+    renderCommandPanel(h, view, { label: 'x', stop: { onCommand, onSubagent } }, d)
     byText(host, 'Arrêter cette commande…').click()
     byText(host, 'Arrêter les commandes du sous-agent…').click()
     expect(onCommand).toHaveBeenCalledTimes(1)
     expect(onSubagent).toHaveBeenCalledTimes(1)
-    renderCommandPanel(h, view, { label: 'x', now: 0, stop: { onCommand } }, d)
+    renderCommandPanel(h, view, { label: 'x', stop: { onCommand } }, d)
     expect(byText(host, 'Arrêter les commandes du sous-agent…')).toBeUndefined()
     expect(byText(host, 'Arrêter cette commande…')).toBeTruthy()
     // le focus reste sur « Fermer »
-    renderCommandPanel(h, { unavailable: 'introuvable' }, { label: 'x', now: 0, stop: { onCommand } }, d)
+    renderCommandPanel(h, { unavailable: 'introuvable' }, { label: 'x', stop: { onCommand } }, d)
     expect(byText(host, 'Arrêter cette commande…')).toBeTruthy()
   })
 
   it("panneau Commande sans réglage d'arrêt : aucun bouton Arrêter", () => {
     const { host, h, d } = setup()
-    renderCommandPanel(h, { command: 'c', commandHidden: 0, cwd: 'w', since: 0, durationMs: 1, state: 'ok', lines: [], hiddenBefore: 0 }, { label: 'x', now: 0 }, d)
+    renderCommandPanel(h, { command: 'c', commandHidden: 0, cwd: 'w', since: 0, durationMs: 1, state: 'ok', lines: [], hiddenBefore: 0 }, { label: 'x' }, d)
     expect(buttons(host).some((b) => b.textContent?.startsWith('Arrêter'))).toBe(false)
-    renderCommandPanel(h, { unavailable: 'introuvable' }, { label: 'x', now: 0 }, d)
+    renderCommandPanel(h, { unavailable: 'introuvable' }, { label: 'x' }, d)
     expect(buttons(host).some((b) => b.textContent?.startsWith('Arrêter'))).toBe(false)
   })
 

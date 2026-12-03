@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { CommandView, NeuralEvent, SessionInfo } from '../shared/types'
 import { sourceOf } from '../shared/types'
-import { closeCommandPanel, renderCommandLoading, renderCommandPanel } from '../src/hud/command-panel'
+import { closeCommandPanel, CommandReread, renderCommandLoading, renderCommandPanel } from '../src/hud/command-panel'
+import { commandStatus } from '../shared/command-text'
 import { doneCommandsList, runningList } from '../src/hud/hud'
 import { SessionState, Store } from '../src/state'
 import { miniDom } from './helpers/mini-dom'
@@ -30,7 +31,7 @@ describe('panneau Commande', () => {
     renderCommandPanel(
       h,
       { command: '<img src=x onerror=alert(1)>', commandHidden: 0, cwd: 'C:/w', since: 0, durationMs: 5000, state: 'ok', lines: ['<b>gras</b>', 'fin'], hiddenBefore: 3 },
-      { label: 'x', now: 5000 },
+      { label: 'x' },
       d
     )
     expect(host.querySelector('img')).toBeNull()
@@ -46,47 +47,66 @@ describe('panneau Commande', () => {
 
   it('indisponible : message, sans jamais lire ni écrire innerHTML', () => {
     const { doc, host, h, d } = setup()
-    renderCommandPanel(h, { unavailable: 'trop volumineux' }, { label: 'pnpm test', now: 0 }, d)
+    renderCommandPanel(h, { unavailable: 'trop volumineux' }, { label: 'pnpm test' }, d)
     expect(host.textContent).toContain('sortie indisponible : trop volumineuse pour être affichée')
     expect(doc.innerHtmlUse).toEqual([])
   })
 
-  it('en cours : durée depuis le début, état et message de sortie différée', () => {
+  it('en cours : état et message de sortie différée ; pas de durée figée au rendu', () => {
     const { host, h, d } = setup()
-    renderCommandPanel(h, view({ state: 'running', since: 1000, durationMs: 0, lines: [], agentId: 'a1' }), { label: 'x', agentName: 'explore', now: 66_000 }, d)
+    renderCommandPanel(h, view({ state: 'running', since: 1000, durationMs: 0, lines: [], agentId: 'a1' }), { label: 'x', agentName: 'explore' }, d)
     const t = host.textContent
     expect(t).toContain('Commande')
     expect(t).toContain('dossier C:/w')
     expect(t).toContain('en cours')
-    expect(t).toContain('1m 05s')
+    expect(t).not.toContain('durée')
     expect(t).toContain('sous-agent explore')
     expect(t).toContain('sortie disponible à la fin de la commande')
   })
 
+  it('session dormante : fin non vue, durée arrêtée à la dernière activité, sortie non relevée (mêmes textes que la TUI)', () => {
+    const { host, h, d } = setup()
+    renderCommandPanel(h, view({ state: 'running', since: 1000, durationMs: 0, lines: [] }), { label: 'x', dormantEnd: 61_000 }, d)
+    const t = host.textContent
+    expect(t).toContain('fin non vue')
+    expect(t).toContain('durée 1m 00s')
+    expect(t).toContain('sortie non relevée (session inactive)')
+    expect(t).not.toContain('en cours')
+    expect(t).not.toContain('sortie disponible à la fin de la commande')
+  })
+
+  it('session dormante : une commande déjà terminée garde son état et sa durée', () => {
+    const { host, h, d } = setup()
+    renderCommandPanel(h, view({ state: 'failed', exitCode: 1, durationMs: 90_000 }), { label: 'x', dormantEnd: 5_000 }, d)
+    expect(host.textContent).toContain('échec (code 1)')
+    expect(host.textContent).toContain('durée 1m 30s')
+    expect(host.textContent).not.toContain('fin non vue')
+  })
+
   it('états terminés : code de sortie, et sortie vide', () => {
     const a = setup()
-    renderCommandPanel(a.h, view({ state: 'failed', exitCode: 2, lines: [] }), { label: 'x', now: 0 }, a.d)
+    renderCommandPanel(a.h, view({ state: 'failed', exitCode: 2, lines: [] }), { label: 'x' }, a.d)
     expect(a.host.textContent).toContain('échec (code 2)')
     expect(a.host.textContent).toContain('(aucune sortie)')
     const b = setup()
-    renderCommandPanel(b.h, view({ state: 'ok', exitCode: 0 }), { label: 'x', now: 0 }, b.d)
+    renderCommandPanel(b.h, view({ state: 'ok', exitCode: 0 }), { label: 'x' }, b.d)
     expect(b.host.textContent).toContain('terminée (code 0)')
     const c = setup()
-    renderCommandPanel(c.h, view({ state: 'interrupted' }), { label: 'x', now: 0 }, c.d)
+    renderCommandPanel(c.h, view({ state: 'interrupted' }), { label: 'x' }, c.d)
     expect(c.host.textContent).toContain('interrompue')
   })
 
   it('commande tronquée : nombre de lignes de commande masquées', () => {
     const { host, h, d } = setup()
-    renderCommandPanel(h, view({ commandHidden: 7 }), { label: 'x', now: 0 }, d)
+    renderCommandPanel(h, view({ commandHidden: 7 }), { label: 'x' }, d)
     expect(host.textContent).toContain('… 7 lignes de commande masquées')
   })
 
   it('« Fermer » a le focus et appelle onClose ; remplacer le panneau ne cumule rien', () => {
     const { doc, host, h, d } = setup()
     let closed = 0
-    renderCommandPanel(h, view(), { label: 'x', now: 0, onClose: () => closed++ }, d)
-    renderCommandPanel(h, view({ command: 'seconde' }), { label: 'x', now: 0, onClose: () => closed++ }, d)
+    renderCommandPanel(h, view(), { label: 'x', onClose: () => closed++ }, d)
+    renderCommandPanel(h, view({ command: 'seconde' }), { label: 'x', onClose: () => closed++ }, d)
     expect(host.textContent.match(/Commande/g)?.length).toBe(1)
     expect(host.textContent).toContain('seconde')
     const btn = host.querySelector('button')!
@@ -101,6 +121,55 @@ describe('panneau Commande', () => {
     renderCommandLoading(h, { label: 'pnpm test', onClose: () => {} }, d)
     expect(host.textContent).toContain('relevé…')
     expect(host.querySelector('button')?.textContent).toBe('Fermer')
+  })
+})
+
+describe('commandStatus (textes partagés TUI / dashboard)', () => {
+  it('états, code de sortie, durée', () => {
+    expect(commandStatus(view({ state: 'ok', exitCode: 0, durationMs: 5000 }), 99_000)).toEqual({ lost: false, state: 'terminée (code 0)', durationMs: 5000, note: undefined })
+    expect(commandStatus(view({ state: 'failed', exitCode: 2 }), 0).state).toBe('échec (code 2)')
+    expect(commandStatus(view({ state: 'interrupted', exitCode: 130 }), 0).state).toBe('interrompue')
+    expect(commandStatus(view({ state: 'running', since: 1000 }), 61_000)).toEqual({ lost: false, state: 'en cours', durationMs: 60_000, note: 'sortie disponible à la fin de la commande' })
+  })
+  it('session dormante : fin non vue, durée arrêtée (jamais négative), sortie non relevée ; une commande terminée est inchangée', () => {
+    expect(commandStatus(view({ state: 'running', since: 1000 }), 999_000, 31_000)).toEqual({ lost: true, state: 'fin non vue', durationMs: 30_000, note: 'sortie non relevée (session inactive)' })
+    expect(commandStatus(view({ state: 'running', since: 9000 }), 0, 1000).durationMs).toBe(0)
+    expect(commandStatus(view({ state: 'ok', durationMs: 5000 }), 0, 1000)).toMatchObject({ lost: false, state: 'terminée', durationMs: 5000 })
+  })
+})
+
+type Ev = Parameters<CommandReread['onEvent']>[0]
+const endEv = (sessionId: string, callId: string): Ev =>
+  ({ sessionId, ts: 1, kind: 'tool', phase: 'end', callId, tool: 'bash', category: 'command', group: 'bash', label: 'x', success: true })
+
+describe('relecture du panneau Commande à la fin de l’appel', () => {
+  it('une commande affichée en cours est relue une seule fois, à la fin de son appel', () => {
+    const r = new CommandReread()
+    expect(r.shown('a', 'c1', 1, view({ state: 'running' }), { lost: false, ended: false, reread: false })).toBe(false)
+    expect(r.onEvent({ ...endEv('a', 'c1'), phase: 'start' } as Ev, 1)).toBe(false)
+    expect(r.onEvent(endEv('a', 'autre'), 1)).toBe(false)
+    expect(r.onEvent(endEv('b', 'c1'), 1)).toBe(false)
+    expect(r.onEvent(endEv('a', 'c1'), 1)).toBe(true)
+    expect(r.onEvent(endEv('a', 'c1'), 1)).toBe(false)
+  })
+  it('la relecture n’en déclenche jamais une autre, même si elle rend encore « en cours »', () => {
+    const r = new CommandReread()
+    expect(r.shown('a', 'c1', 2, view({ state: 'running' }), { lost: false, ended: true, reread: true })).toBe(false)
+    expect(r.onEvent(endEv('a', 'c1'), 2)).toBe(false)
+  })
+  it('fin déjà reçue pendant la lecture : relue tout de suite', () => {
+    const r = new CommandReread()
+    expect(r.shown('a', 'c1', 1, view({ state: 'running' }), { lost: false, ended: true, reread: false })).toBe(true)
+  })
+  it('rien à relire : terminée, indisponible, session dormante, ou panneau remplacé depuis', () => {
+    const r = new CommandReread()
+    expect(r.shown('a', 'c1', 1, view({ state: 'ok' }), { lost: false, ended: true, reread: false })).toBe(false)
+    expect(r.onEvent(endEv('a', 'c1'), 1)).toBe(false)
+    expect(r.shown('a', 'c1', 1, { unavailable: 'introuvable' }, { lost: false, ended: true, reread: false })).toBe(false)
+    expect(r.shown('a', 'c1', 1, view({ state: 'running' }), { lost: true, ended: false, reread: false })).toBe(false)
+    expect(r.onEvent(endEv('a', 'c1'), 1)).toBe(false)
+    r.shown('a', 'c1', 3, view({ state: 'running' }), { lost: false, ended: false, reread: false })
+    expect(r.onEvent(endEv('a', 'c1'), 4)).toBe(false) // le panneau Arrêt (ou un autre) a remplacé la commande
   })
 })
 
