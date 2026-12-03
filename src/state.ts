@@ -108,7 +108,15 @@ export function addUsage(
   acc.byModel.set(e.model, b);
 }
 
-/** Usage d'un skill dans une session : explicite (`/nom`), implicite (choisi par l'agent), lecture directe du SKILL.md. */
+/** Ligne des tokens et exécutions attribués à aucun skill (les totaux restent cohérents). */
+export const NO_SKILL = "(aucun skill)";
+/** Une commande shell plus longue compte comme exécution même sans compilation ni test détecté. */
+export const LONG_SCRIPT_MS = 30_000;
+
+/**
+ * Usage d'un skill dans une session : explicite (`/nom`), implicite (choisi par l'agent), lecture directe du SKILL.md ;
+ * tokens et exécutions qui lui sont attribués.
+ */
 export interface SkillStat {
   name: string;
   user: number;
@@ -116,6 +124,15 @@ export interface SkillStat {
   read: number;
   last: number;
   source?: string;
+  /** tokens d'entrée + sortie attribués */
+  tokens: number;
+  cost: CostAcc;
+  /** compilations, tests et scripts longs lancés sous ce skill */
+  execCount: number;
+  execMs: number;
+  /** vrai dès qu'une part vient d'une fenêtre Copilot (attribution non exacte) */
+  estimated: boolean;
+  sessions: Set<string>;
 }
 
 export class SessionState {
@@ -156,7 +173,19 @@ export class SessionState {
   agents = new Map<string, string>();
   agentCalls = new Map<string, number>();
   userMessages = 0;
-  pendingCalls = new Map<string, { ts: number; key: string }>();
+  pendingCalls = new Map<
+    string,
+    {
+      ts: number;
+      key: string;
+      /** commande : skill attribué, attribution estimée, compilation / test détecté */
+      skill?: string;
+      estimated?: boolean;
+      run?: boolean;
+    }
+  >();
+  /** Fenêtre Copilot : skill chargé en dernier, jusqu'au prochain message de l'utilisateur ou la fin de tâche. */
+  private window: string | null = null;
   /** commandes, outils et sous-agents en cours */
   readonly activity = new ActivityTracker();
 
@@ -184,11 +213,41 @@ export class SessionState {
     return this.project || this.id.slice(0, 8);
   }
 
-  private skill(name: string, ts: number): SkillStat {
-    const st = this.skills.get(name) ?? { name, user: 0, agent: 0, read: 0, last: 0 };
-    st.last = Math.max(st.last, ts);
-    this.skills.set(name, st);
+  private skillStat(name: string): SkillStat {
+    let st = this.skills.get(name);
+    if (!st) {
+      st = {
+        name,
+        user: 0,
+        agent: 0,
+        read: 0,
+        last: 0,
+        tokens: 0,
+        cost: { nano: 0, premium: 0, byModel: new Map() },
+        execCount: 0,
+        execMs: 0,
+        estimated: false,
+        sessions: new Set([this.id]),
+      };
+      this.skills.set(name, st);
+    }
     return st;
+  }
+
+  private skill(name: string, ts: number): SkillStat {
+    const st = this.skillStat(name);
+    st.last = Math.max(st.last, ts);
+    return st;
+  }
+
+  /** Skill attribué : exact si Claude Code le fournit (`''` = hors skill), sinon la fenêtre Copilot (estimé). */
+  private attribution(bySkill: string | undefined): {
+    skill: string;
+    estimated: boolean;
+  } {
+    if (bySkill !== undefined)
+      return { skill: bySkill || NO_SKILL, estimated: false };
+    return { skill: this.window ?? NO_SKILL, estimated: this.window !== null };
   }
 
   private bucket(ts: number): TokenBucket {
@@ -224,6 +283,10 @@ export class SessionState {
         break;
       case "user":
         this.userMessages++;
+        this.window = null;
+        break;
+      case "done":
+        this.window = null;
         break;
       case "turn":
         if (e.phase === "start") this.turns++;
@@ -247,6 +310,11 @@ export class SessionState {
         m.tokens += e.input + e.output;
         this.models.set(e.model, m);
         addUsage(this.cost, e);
+        const a = this.attribution(e.bySkill);
+        const k = this.skillStat(a.skill);
+        k.tokens += e.input + e.output;
+        addUsage(k.cost, e);
+        if (a.estimated) k.estimated = true;
         const b = this.bucket(e.ts);
         b.input += Math.max(0, e.input - e.cacheRead);
         b.cache += e.cacheRead;
@@ -295,7 +363,16 @@ export class SessionState {
         if (e.phase === "start") {
           st.count++;
           st.running++;
-          this.pendingCalls.set(e.callId, { ts: e.ts, key });
+          if (e.category === "command") {
+            const a = this.attribution(e.bySkill);
+            this.pendingCalls.set(e.callId, {
+              ts: e.ts,
+              key,
+              skill: a.skill,
+              estimated: a.estimated,
+              run: e.run !== undefined,
+            });
+          } else this.pendingCalls.set(e.callId, { ts: e.ts, key });
           for (const k of subKey(e)) {
             st.subs.set(k, (st.subs.get(k) ?? 0) + 1);
             if (st.subs.size > 60) st.subs.delete(st.subs.keys().next().value!);
@@ -312,7 +389,14 @@ export class SessionState {
             this.pendingCalls.delete(e.callId);
             st.running = Math.max(0, st.running - 1);
             st.done++;
-            st.totalMs += Math.max(0, e.ts - p.ts);
+            const d = Math.max(0, e.ts - p.ts);
+            st.totalMs += d;
+            if (p.skill !== undefined && (p.run || d > LONG_SCRIPT_MS)) {
+              const k = this.skillStat(p.skill);
+              k.execCount++;
+              k.execMs += d;
+              if (p.estimated) k.estimated = true;
+            }
           }
         }
         st.last = e.ts;
@@ -324,6 +408,7 @@ export class SessionState {
         if (e.trigger === "user") st.user++;
         else st.agent++;
         if (e.source && !st.source) st.source = e.source;
+        this.window = e.name;
         break;
       }
       case "todos":

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { sourceOf } from '../shared/types'
-import { Store } from '../src/state'
-import { aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, tokenFlux, tokenRate, tokenTotals } from '../src/derive'
+import { SessionState, Store } from '../src/state'
+import { aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, NO_SKILL, projectedCost, sessionStatus, tokenFlux, tokenRate, tokenTotals, tokensPerExecMin } from '../src/derive'
 
 const NOW = 1_000_000_000
 const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW, active: true, dormant: false, demo: false, source: sourceOf(id), ...over })
@@ -175,5 +175,102 @@ describe('skills', () => {
     const agg = aggregateSkills([st.get('a'), st.get('b')])
     expect(agg.map((x) => x.name)).toEqual(['tdd', 'debug', 'plans'])
     expect(agg[0]).toMatchObject({ user: 1, agent: 1, read: 0, last: NOW - 8000 })
+  })
+})
+
+describe('attribution aux skills', () => {
+  const tool = (phase: 'start' | 'end', callId: string, over: Partial<ToolEvent>, ts: number, id = 'cc:1'): ToolEvent =>
+    toolStart(id, callId, { phase, ts, ...over })
+
+  it('Claude : tokens exacts par bySkill, réponses hors skill dans (aucun skill)', () => {
+    const s = new SessionState('cc:1', 0)
+    s.apply(usage('cc:1', NOW, { input: 1000, output: 100, bySkill: 'tdd' }))
+    s.apply(usage('cc:1', NOW, { input: 10, output: 5, bySkill: '' }))
+    const [tdd, none] = aggregateSkills([s])
+    expect(tdd).toMatchObject({ name: 'tdd', tokens: 1100, estimated: false })
+    expect(none).toMatchObject({ name: NO_SKILL, tokens: 15, user: 0, agent: 0, read: 0 })
+    expect(tdd.cost.byModel.get('m')).toMatchObject({ input: 400, cacheRead: 600, output: 100 })
+    expect([...tdd.sessions]).toEqual(['cc:1'])
+  })
+  it('Claude : bySkill exact même si une fenêtre est ouverte', () => {
+    const s = new SessionState('cc:1', 0)
+    s.apply(skill('cc:1', 'brainstorming', 'user'))
+    s.apply(usage('cc:1', NOW, { input: 10, output: 0, bySkill: '' }))
+    const byName = new Map(aggregateSkills([s]).map((k) => [k.name, k]))
+    expect(byName.get('brainstorming')).toMatchObject({ tokens: 0, estimated: false })
+    expect(byName.get(NO_SKILL)).toMatchObject({ tokens: 10, estimated: false })
+  })
+  it('Copilot : fenêtre ouverte par un skill, fermée par le message suivant, marquée estimée', () => {
+    const s = new SessionState('abc', 0)
+    s.apply(skill('abc', 'brainstorming', 'user'))
+    s.apply(usage('abc', NOW, { model: 'gpt-5', input: 500, output: 50 }))
+    s.apply({ kind: 'user', sessionId: 'abc', ts: NOW })
+    s.apply(usage('abc', NOW, { model: 'gpt-5', input: 7, output: 3 }))
+    const byName = new Map(aggregateSkills([s]).map((k) => [k.name, k]))
+    expect(byName.get('brainstorming')).toMatchObject({ tokens: 550, estimated: true, user: 1 })
+    expect(byName.get(NO_SKILL)).toMatchObject({ tokens: 10, estimated: false })
+  })
+  it('Copilot : un nouveau skill remplace la fenêtre, la fin de tâche la ferme', () => {
+    const s = new SessionState('abc', 0)
+    s.apply(skill('abc', 'plans', 'agent'))
+    s.apply(skill('abc', 'tdd', 'agent'))
+    s.apply(usage('abc', NOW, { input: 100, output: 0 }))
+    s.apply({ kind: 'done', sessionId: 'abc', ts: NOW, success: true })
+    s.apply(usage('abc', NOW, { input: 1, output: 0 }))
+    const byName = new Map(aggregateSkills([s]).map((k) => [k.name, k]))
+    expect(byName.get('plans')).toMatchObject({ tokens: 0, estimated: false, agent: 1 })
+    expect(byName.get('tdd')).toMatchObject({ tokens: 100, estimated: true })
+    expect(byName.get(NO_SKILL)).toMatchObject({ tokens: 1 })
+  })
+  it('exécutions : tests et compilations, scripts de plus de 30 s ; commande courte ignorée', () => {
+    const s = new SessionState('cc:1', 0)
+    s.apply(tool('start', 'c1', { category: 'command', run: 'unit', bySkill: 'tdd' }, NOW))
+    s.apply(tool('end', 'c1', { category: 'command' }, NOW + 90_000))
+    s.apply(tool('start', 'c2', { category: 'command', bySkill: 'tdd' }, NOW))
+    s.apply(tool('end', 'c2', { category: 'command' }, NOW + 45_000))
+    s.apply(tool('start', 'c3', { category: 'command', bySkill: 'tdd' }, NOW))
+    s.apply(tool('end', 'c3', { category: 'command' }, NOW + 2_000))
+    s.apply(tool('start', 'c4', { category: 'read', group: 'view', bySkill: 'tdd' }, NOW))
+    s.apply(tool('end', 'c4', { category: 'read', group: 'view' }, NOW + 60_000))
+    s.apply(usage('cc:1', NOW, { input: 270_000, output: 0, bySkill: 'tdd' }))
+    const [k] = aggregateSkills([s])
+    expect(k).toMatchObject({ name: 'tdd', execCount: 2, execMs: 135_000, estimated: false })
+    expect(tokensPerExecMin(k)).toBe(120_000)
+    expect(s.tools.get('command:bash')).toMatchObject({ count: 3, done: 3, running: 0 })
+  })
+  it('exécution dans une fenêtre Copilot : estimée ; sans exécution, tokens/min nul', () => {
+    const s = new SessionState('abc', 0)
+    s.apply(skill('abc', 'tdd', 'agent'))
+    s.apply(tool('start', 'c1', { category: 'command', run: 'build' }, NOW, 'abc'))
+    s.apply(tool('end', 'c1', { category: 'command' }, NOW + 5_000, 'abc'))
+    const [k] = aggregateSkills([s])
+    expect(k).toMatchObject({ name: 'tdd', execCount: 1, execMs: 5_000, estimated: true })
+    const none = new SessionState('cc:2', 0)
+    none.apply(usage('cc:2', NOW, { bySkill: 'x' }))
+    expect(tokensPerExecMin(aggregateSkills([none])[0])).toBeNull()
+  })
+  it('agrégat sur deux sessions : sommes, sessions et estimation combinées', () => {
+    const a = new SessionState('cc:1', 0)
+    a.apply(usage('cc:1', NOW, { input: 50, output: 0, bySkill: '' }))
+    a.apply(usage('cc:1', NOW, { input: 1000, output: 100, bySkill: 'tdd' }))
+    a.apply(tool('start', 'c1', { category: 'command', run: 'unit', bySkill: 'tdd' }, NOW))
+    a.apply(tool('end', 'c1', { category: 'command' }, NOW + 60_000))
+    const b = new SessionState('cop', 1)
+    b.apply(skill('cop', 'tdd', 'user'))
+    b.apply(usage('cop', NOW, { input: 200, output: 20, cacheRead: 0, nanoAiu: 3e9, premium: 1 }))
+    b.apply(tool('start', 'c1', { category: 'command', run: 'unit' }, NOW, 'cop'))
+    b.apply(tool('end', 'c1', { category: 'command' }, NOW + 30_000, 'cop'))
+    // (aucun skill) vu en premier et à égalité d'usage : toujours en dernier
+    expect(aggregateSkills([a]).map((k) => k.name)).toEqual(['tdd', NO_SKILL])
+    const agg = aggregateSkills([a, b])
+    expect(agg.map((k) => k.name)).toEqual(['tdd', NO_SKILL])
+    const [tdd] = agg
+    expect(tdd).toMatchObject({ tokens: 1320, execCount: 2, execMs: 90_000, estimated: true, user: 1 })
+    expect([...tdd.sessions].sort()).toEqual(['cc:1', 'cop'])
+    expect(tdd.cost).toMatchObject({ nano: 3e9, premium: 1 })
+    expect(tdd.cost.byModel.get('m')).toMatchObject({ input: 600, cacheRead: 600, output: 120 })
+    // l'agrégat ne modifie pas l'état des sessions
+    expect(a.skills.get('tdd')!.cost.byModel.get('m')).toMatchObject({ input: 400, output: 100 })
+    expect([...a.skills.get('tdd')!.sessions]).toEqual(['cc:1'])
   })
 })

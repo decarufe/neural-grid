@@ -1,7 +1,9 @@
 // Dérivations pures sur l'état des sessions : état affiché, coûts, agrégats. Partagées par le dashboard et la TUI.
 import type { Category, EstimateInfo, ProgressInfo } from '../shared/types'
 import type { WaitReason } from './alerts'
-import { BUCKET_MS, WINDOW_MS, type SessionState, type SkillStat } from './state'
+import { BUCKET_MS, NO_SKILL, WINDOW_MS, type CostAcc, type SessionState, type SkillStat } from './state'
+
+export { LONG_SCRIPT_MS, NO_SKILL } from './state'
 
 export type SessionStatus = 'permission' | 'question' | 'working' | 'waiting' | 'idle' | 'done' | 'dormant'
 
@@ -190,19 +192,54 @@ export function tokenTotals(sessions: SessionState[]): TokenTotals {
 
 export type SkillAgg = SkillStat
 
-/** Skills additionnés par nom sur les sessions, triés par usage total décroissant puis par dernier usage. */
+function mergeCost(into: CostAcc, from: CostAcc): void {
+  into.nano += from.nano
+  into.premium += from.premium
+  for (const [model, b] of from.byModel) {
+    const t = into.byModel.get(model)
+    if (!t) into.byModel.set(model, { ...b })
+    else {
+      t.input += b.input
+      t.output += b.output
+      t.cacheRead += b.cacheRead
+      t.cacheWrite5m += b.cacheWrite5m
+      t.cacheWrite1h += b.cacheWrite1h
+    }
+  }
+}
+
+/**
+ * Skills additionnés par nom sur les sessions (tokens, coûts, exécutions, sessions concernées), triés par usage total
+ * décroissant puis par dernier usage ; la ligne `NO_SKILL` vient toujours en dernier.
+ */
 export function aggregateSkills(sessions: SessionState[]): SkillAgg[] {
   const agg = new Map<string, SkillAgg>()
   for (const s of sessions)
     for (const k of s.skills.values()) {
-      const a = agg.get(k.name) ?? { name: k.name, user: 0, agent: 0, read: 0, last: 0 }
+      const a: SkillAgg = agg.get(k.name) ?? {
+        name: k.name, user: 0, agent: 0, read: 0, last: 0,
+        tokens: 0, cost: { nano: 0, premium: 0, byModel: new Map() }, execCount: 0, execMs: 0, estimated: false, sessions: new Set<string>()
+      }
       a.user += k.user
       a.agent += k.agent
       a.read += k.read
       a.last = Math.max(a.last, k.last)
       if (k.source && !a.source) a.source = k.source
+      a.tokens += k.tokens
+      mergeCost(a.cost, k.cost)
+      a.execCount += k.execCount
+      a.execMs += k.execMs
+      a.estimated ||= k.estimated
+      for (const id of k.sessions) a.sessions.add(id)
       agg.set(k.name, a)
     }
   const total = (x: SkillAgg) => x.user + x.agent + x.read
-  return [...agg.values()].sort((a, b) => total(b) - total(a) || b.last - a.last)
+  return [...agg.values()].sort(
+    (a, b) => Number(a.name === NO_SKILL) - Number(b.name === NO_SKILL) || total(b) - total(a) || b.last - a.last
+  )
+}
+
+/** Tokens par minute d'exécution, `null` sans exécution. */
+export function tokensPerExecMin(k: SkillAgg): number | null {
+  return k.execMs === 0 ? null : k.tokens / (k.execMs / 60_000)
 }
