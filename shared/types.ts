@@ -189,6 +189,22 @@ export interface AppConfig {
   claude?: { enabled: boolean; mode: 'auto' | 'api' | 'subscription'; online: boolean }
 }
 
+/** Une fenêtre d'utilisation de l'abonnement Claude : pourcentage consommé (0–100) et date de remise à zéro (ms). */
+export interface UsageWindow { pct: number; resetsAt: number | null }
+
+/** Utilisation de l'abonnement Claude (fenêtres de 5 h et 7 jours), en ligne ou lue dans le cache de Claude Code. */
+export interface ClaudeUsageView {
+  mode: 'api' | 'subscription' | 'unknown'
+  five: UsageWindow | null
+  seven: UsageWindow | null
+  /** usage supplémentaire payant, en unités monétaires de `currency` */
+  extra: { used: number; limit: number | null; currency: string } | null
+  fetchedAt: number | null
+  source: 'online' | 'cache' | null
+  /** message court et nettoyé (« HTTP 429 », « jeton expiré », « réseau ») */
+  error?: string
+}
+
 /** Une session présente sur le disque, avec son état de suivi (liste de choix des sessions). */
 export interface AvailableSession {
   id: string
