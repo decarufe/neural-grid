@@ -32,6 +32,13 @@ describe('CommandIndex', () => {
     expect(idx.running().map((r) => r.callId)).toEqual(['c1'])
   })
 
+  it('shell noté avant un début jamais vu : la fin donne la date, pas since 0 (durée de ~56 ans)', () => {
+    const idx = new CommandIndex('copilot')
+    idx.setShell('c1', 'sh1')
+    idx.end('c1', ref(40), 5000)
+    expect(idx.get('c1')).toMatchObject({ since: 5000, endTs: 5000, shellId: 'sh1' })
+  })
+
   it('running trie par début croissant', () => {
     const idx = new CommandIndex('copilot')
     idx.start('b', ref(10), 20)

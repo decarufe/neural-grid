@@ -289,7 +289,7 @@ export class SessionState {
     return { skill: this.window ?? NO_SKILL, estimated: this.window !== null };
   }
 
-  /** Enregistrement d'un sous-agent, créé (nom `agent`) s'il est vu avant son démarrage ; `last` suit l'événement. */
+  /** Ferme la commande ouverte `callId` ; au-delà de `COMMAND_DONE_MAX` terminées, la plus ancienne fin sort. */
   private endCommand(callId: string, ts: number, success: boolean) {
     const rec = this.commandLog.find((c) => c.callId === callId && c.end === null);
     if (!rec) return;
@@ -306,6 +306,7 @@ export class SessionState {
     if (done > COMMAND_DONE_MAX) this.commandLog.splice(oldest, 1);
   }
 
+  /** Enregistrement d'un sous-agent, créé (nom `agent`) s'il est vu avant son démarrage ; `last` suit l'événement. */
   private agentRec(id: string, ts: number): SubagentRec {
     let r = this.agents.get(id);
     if (!r) {
@@ -467,7 +468,8 @@ export class SessionState {
             if (st.subs.size > 60) st.subs.delete(st.subs.keys().next().value!);
           }
           if (e.agentId) this.agentRec(e.agentId, e.ts).calls++;
-          if (isCommandCall(e)) {
+          // Un début rejoué (même callId, pas encore fermé) ne crée pas un doublon que la fin ne fermerait jamais
+          if (isCommandCall(e) && !this.commandLog.some((c) => c.callId === e.callId && c.end === null)) {
             const rec: CommandRec = { callId: e.callId, label: e.label, since: e.ts, end: null, success: null };
             if (e.agentId) rec.agentId = e.agentId;
             this.commandLog.push(rec);

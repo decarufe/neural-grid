@@ -35,6 +35,8 @@ export class CommandIndex {
   /** Crée l'entrée si le début n'a pas été vu (journal rejoué à partir du milieu). */
   end(callId: string, ref: LineRef | undefined, ts: number): void {
     const e = this.entry(callId, ts)
+    // Entrée créée par `setShell` (since 0) sans début vu : la fin est la seule date connue
+    if (!this.started.has(callId) && e.since <= 0) e.since = ts
     if (ref) e.end = ref
     e.endTs = ts
   }

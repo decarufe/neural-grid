@@ -398,6 +398,15 @@ describe('historique des commandes', () => {
     expect(running.map((c) => c.callId)).toEqual(['c1'])
     expect(done).toEqual([])
   })
+  it('début rejoué avec le même callId : une seule entrée, fermée par la fin', () => {
+    const s = store(info('a')).get('a')
+    s.apply(toolStart('a', 'c1', { ts: NOW - 9000 }))
+    s.apply(toolStart('a', 'c1', { ts: NOW - 9000 }))
+    s.apply({ sessionId: 'a', ts: NOW - 1000, kind: 'tool', phase: 'end', callId: 'c1', tool: 'bash', category: 'command', group: 'bash', label: 'pnpm test', success: true })
+    const { running, done } = commandList(s)
+    expect(running).toEqual([])
+    expect(done.map((c) => c.callId)).toEqual(['c1'])
+  })
   it('au plus 50 terminées, les plus récentes ; les en cours toujours gardées', () => {
     const s = store(info('a')).get('a')
     s.apply(toolStart('a', 'run', { ts: NOW - 999_000 }))
