@@ -29,9 +29,18 @@ export interface FeedLike {
  */
 const CHROME_ROWS = 5
 
-function detailFooter(unacked: number): Line {
-  const keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
-  return keys.flatMap(([k, label], i): Seg[] => [{ text: (i ? ' ' : '') + `[${k}]`, color: C.title }, { text: ' ' + label, color: C.label }])
+/** Touches retirées du pied du détail, dans cet ordre, quand la largeur manque ; [?] aide et [q] quitter restent toujours. */
+const DETAIL_FOOTER_DROP = ['n', 'c', 'Tab', 'Échap', '↑↓']
+
+export function detailFooter(unacked: number, width = Infinity): Line {
+  let keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
+  const build = (): Line => keys.flatMap(([k, label], i): Seg[] => [{ text: (i ? ' ' : '') + `[${k}]`, color: C.title }, { text: ' ' + label, color: C.label }])
+  const wide = (l: Line) => l.reduce((n, s) => n + [...s.text].length, 0)
+  for (const drop of DETAIL_FOOTER_DROP) {
+    if (wide(build()) <= width) break
+    keys = keys.filter(([k]) => k !== drop)
+  }
+  return build()
 }
 
 export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () => void }): JSX.Element {
@@ -102,7 +111,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   if (d && view.screen.name === 'detail') {
     top = detailHeader(d, view.screen.tab, now)
     body = view.screen.tab === 'summary' ? summaryLines(d, now, width) : view.screen.tab === 'tools' ? toolsLines(d, now) : logLines(d)
-    footer = detailFooter(vm.unacked)
+    footer = detailFooter(vm.unacked, width)
   } else {
     const all = overviewLines(vm, width, view.selectedId, termRows - 1, logView(vm, view))
     top = all.slice(0, 2)

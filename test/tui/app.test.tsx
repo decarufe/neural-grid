@@ -6,7 +6,7 @@ import { Store } from '../../src/state'
 import { defaultSettings } from '../../src/settings'
 import { DEFAULT_PRICING } from '../../shared/pricing'
 import type { FeedSnapshot } from '../../tui/feed'
-import { App, type FeedLike } from '../../tui/ui/app'
+import { App, detailFooter, type FeedLike } from '../../tui/ui/app'
 import { LineView, stripControls } from '../../tui/ui/line-view'
 
 const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false, source: sourceOf(id) })
@@ -100,6 +100,20 @@ describe('App', () => {
     stdin.write('c'); await tick()
     for (let i = 0; i < 9; i++) { stdin.write('j'); await tick() }
     expect(lastFrame()).toContain('▸ Lignes conservées')
+  })
+
+  it('le pied du détail tient dans 80 colonnes, avec ou sans notifications, et garde l’aide et quitter', () => {
+    const text = (unacked: number, width: number) => detailFooter(unacked, width).map((s) => s.text).join('')
+    for (const unacked of [0, 3, 12]) {
+      for (const width of [80, 60, 40, 30]) {
+        const t = text(unacked, width)
+        expect([...t].length).toBeLessThanOrEqual(width)
+        expect(t).toContain('[?] aide')
+        expect(t).toContain('[q] quitter')
+      }
+    }
+    const wide = text(3, 200)
+    for (const k of ['[Tab] onglet', '[↑↓] défiler', '[Échap] retour', '[n] notifications (3)', '[c] config', '[?] aide', '[q] quitter']) expect(wide).toContain(k)
   })
 
   it('c ferme aussi la configuration ; le pied du détail rappelle c', async () => {
