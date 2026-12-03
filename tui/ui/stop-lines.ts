@@ -82,13 +82,37 @@ function header(title: string, keys: string, width: number): Line {
   return clipLine([{ text: title, color: C.title, bold: true }, { text: keys ? '  ' + keys : '', color: C.label }], width)
 }
 
-/** Lignes au plus pour un processus à la confirmation (la ligne de commande complète se lit à l'étape des candidats). */
+/** Lignes visées au plus pour un processus à la confirmation (la ligne de commande complète se lit à l'étape des candidats). */
 const CONFIRM_ENTRY_LINES = 3
+
+/** Une entrée de confirmation : seul le texte de la commande est coupé (`…`), jamais le suffixe durée et descendants. */
+function entryParts(c: CandidateView, w: number) {
+  const desc = fmtDesc(c.descendants, false)
+  const head = `Arrêter ${c.pid} ${clipText(oneLine(c.name), NAME_MAX)} « `
+  const tail = ` » — lancé il y a ${fmtDur(c.ageMs)}${desc ? ` — ${desc}` : ''} ?`
+  const cmd = clipText(oneLine(c.cmd), CMD_MAX)
+  const fixed = [...head].length + [...tail].length
+  const minLines = Math.ceil((fixed + (cmd ? 1 : 0)) / w)
+  return { head, tail, cmd, fixed, minLines, cap: Math.max(CONFIRM_ENTRY_LINES, minLines) }
+}
+
+/** Les lignes de l'entrée en `maxLines` lignes au plus (commande coupée par `…` si besoin) ; `null` si même la commande réduite à `…` ne tient pas. */
+function entryLines(p: ReturnType<typeof entryParts>, w: number, maxLines: number): Line[] | null {
+  const chars = [...p.cmd]
+  const budget = maxLines * w - p.fixed
+  let cmd = p.cmd
+  if (chars.length > budget) {
+    if (budget < 1) return null
+    cmd = chars.slice(0, budget - 1).join('') + '…'
+  }
+  return wrap(p.head + cmd + p.tail, w).map((part): Line => [{ text: part, color: C.text, bold: true }])
+}
 
 /**
  * Confirmation : d'abord, jamais défilable, la question avec `o / N` et toutes les mises en garde ; puis un bloc par processus,
- * borné à la hauteur restante, suivi de `… et K autres processus`. `fits` est faux quand même le bloc d'en-tête et au moins un
- * processus (et la ligne « autres » s'il y en a plusieurs) ne tiennent pas : `o` ne doit alors pas confirmer (rien d'invisible).
+ * borné à la hauteur restante, suivi de `… et K autres processus`. Chaque bloc affiché garde sa durée et ses descendants (seule la
+ * commande est coupée). `fits` est faux quand l'en-tête et au moins un bloc ainsi réduit ne tiennent pas : `o` ne doit alors
+ * pas confirmer (rien d'invisible).
  */
 function confirmLayout(s: StopStep & { step: 'confirm' }, w: number, height: number): { lines: Line[]; fits: boolean } {
   const text = (t: string, color: string = C.text, bold = false): Line[] => wrap(t, w).map((part) => [{ text: part, color, bold }])
@@ -102,36 +126,28 @@ function confirmLayout(s: StopStep & { step: 'confirm' }, w: number, height: num
   if (s.target === 'agent') notes.add(AGENT_WARNING)
   const head: Line[] = [...text(`Arrêter ${n === 1 ? 'ce processus' : `ces ${n} processus`} ?  o / N`, C.title, true)]
   for (const note of notes) head.push(...text(note, C.waiting))
-  const entries = s.chosen.map((c): Line[] => {
-    const desc = fmtDesc(c.descendants, false)
-    const q = `Arrêter ${c.pid} ${oneLine(c.name)} « ${clipText(oneLine(c.cmd), CMD_MAX)} » — lancé il y a ${fmtDur(c.ageMs)}${desc ? ` — ${desc}` : ''} ?`
-    const parts = wrap(q, w)
-    if (parts.length > CONFIRM_ENTRY_LINES) {
-      parts.length = CONFIRM_ENTRY_LINES
-      parts[CONFIRM_ENTRY_LINES - 1] = [...parts[CONFIRM_ENTRY_LINES - 1]].slice(0, Math.max(0, w - 1)).join('') + '…'
-    }
-    return parts.map((part) => [{ text: part, color: C.text, bold: true }])
-  })
+  const parts = s.chosen.map((c) => entryParts(c, w))
   const room = height - head.length
-  if (room < (n > 1 ? 2 : 1)) {
-    const lines = wrap("terminal trop petit pour confirmer : agrandissez le terminal (toute touche revient aux candidats)", w).map((part): Line => [{ text: part, color: C.alert }])
-    return { lines, fits: false }
-  }
-  const total = entries.reduce((k, e) => k + e.length, 0)
   const lines: Line[] = [...head]
-  if (total <= room) {
-    for (const e of entries) lines.push(...e)
+  const full = parts.map((p) => entryLines(p, w, p.cap) ?? [])
+  if (full.reduce((k, e) => k + e.length, 0) <= room) {
+    for (const e of full) lines.push(...e)
     return { lines, fits: true }
   }
-  let left = room - 1 // une ligne reste pour « … et K autres processus »
+  let left = room - (n > 1 ? 1 : 0) // une ligne reste pour « … et K autres processus »
   let shown = 0
-  for (const e of entries) {
-    if (e.length > left && shown > 0) break
-    const part = e.slice(0, Math.max(1, left))
-    lines.push(...part)
-    left -= part.length
+  for (const p of parts) {
+    const max = Math.min(p.cap, left)
+    if (max < p.minLines) break
+    const e = entryLines(p, w, max)
+    if (!e) break
+    lines.push(...e)
+    left -= e.length
     shown++
-    if (left <= 0) break
+  }
+  if (shown === 0) {
+    const msg = wrap('terminal trop petit pour confirmer : agrandissez le terminal (toute touche revient aux candidats)', w)
+    return { lines: msg.map((part): Line => [{ text: part, color: C.alert }]), fits: false }
   }
   const more = n - shown
   if (more > 0) lines.push([{ text: `… et ${more} autre${more > 1 ? 's' : ''} processus`, color: C.label }])

@@ -160,3 +160,49 @@ describe('confirmation et hauteur du terminal', () => {
     expect(t).not.toContain('autres processus')
   })
 })
+
+describe('confirmation : la commande est coupée, jamais la durée ni les descendants', () => {
+  const SUFFIX = '— lancé il y a 14m 32s — et 3 descendants ?'
+  const long = (n: number, pid = 4000) => C({ pid, name: `p${pid}.exe`, cmd: 'node ' + 'x'.repeat(n) })
+  const confirm = (chosen: CandidateView[]) => ({ step: 'confirm', chosen, target: 'command' }) as StopStep
+  /** une entrée par ligne `Arrêter <pid> …`, rejointe avec ses lignes de repli */
+  const entries = (lines: Line[]) => txt(lines).join('').split(/(?=Arrêter \d{4,} )/).filter((e) => /^Arrêter \d{4,} /.test(e))
+
+  it('commande de 250 caractères ou plus à 80 colonnes : durée et descendants visibles, avec ou sans hauteur', () => {
+    for (const n of [250, 400, 5000]) for (const h of [undefined, 12, 5, 4]) {
+      const lines = stopLines(confirm([long(n)]), NOW, 80, h)
+      const [e] = entries(lines)
+      expect(e, `n=${n} h=${h}`).toContain(SUFFIX)
+      expect(e).toContain('…')
+      for (const l of lines) expect(lineWidth(l)).toBeLessThanOrEqual(80)
+      if (h) expect(lines.length).toBeLessThanOrEqual(h)
+    }
+    expect(entries(stopLines(confirm([long(20)]), NOW, 80))[0]).not.toContain('…') // une commande courte reste entière
+  })
+
+  it('toute entrée affichée garde son suffixe, à toute hauteur et largeur, ou la confirmation est refusée', () => {
+    const s = confirm([long(300, 4001), long(300, 4002), long(10, 4003)])
+    for (const width of [30, 50, 80]) for (let h = 1; h <= 30; h++) {
+      const lines = stopLines(s, NOW, width, h)
+      const shown = entries(lines)
+      if (!confirmFits(s, width, h)) { expect(txt(lines).join('\n')).not.toContain('o / N'); continue }
+      expect(lines.length, `w=${width} h=${h}`).toBeLessThanOrEqual(h)
+      expect(shown.length).toBeGreaterThan(0)
+      for (const e of shown) expect(e, `w=${width} h=${h}`).toContain(SUFFIX)
+      const hidden = 3 - shown.length
+      if (hidden > 0) expect(txt(lines).join('\n')).toContain(`… et ${hidden} autre${hidden > 1 ? 's' : ''} processus`)
+    }
+  })
+
+  it('hauteur juste suffisante : la première entrée tient sur une ligne avec son suffixe ; en dessous, refus', () => {
+    const one = confirm([long(300)])
+    expect(confirmFits(one, 80, 2)).toBe(true)
+    const [e] = entries(stopLines(one, NOW, 80, 2))
+    expect(e).toContain(SUFFIX); expect(e).toContain('…')
+    expect(confirmFits(one, 80, 1)).toBe(false)
+    // largeur trop étroite pour le suffixe sur la hauteur donnée
+    expect(confirmFits(one, 20, 3)).toBe(false)
+    expect(confirmFits(one, 20, 8)).toBe(true)
+    expect(entries(stopLines(one, NOW, 20, 8))[0]).toContain(SUFFIX)
+  })
+})
