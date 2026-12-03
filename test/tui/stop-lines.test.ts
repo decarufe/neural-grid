@@ -74,6 +74,39 @@ describe('stopLines', () => {
     const agent: CandidatesResult = { ok: true, candidates: [C({ warning: 'agent', preselected: false })] }
     expect(all({ step: 'candidates', result: agent, checked: new Set(), cursor: 0 })).toContain('la session sera fermée ; le tour en cours est perdu')
   })
+  it('candidats : la ligne de commande du candidat sous le curseur est repliée en entier, les autres sur une ligne', () => {
+    const cmd = 'node C:/w/server.js ' + Array.from({ length: 30 }, (_, i) => `--option-${i}=valeur${i}`).join(' ') + ' --fin-distincte'
+    const r: CandidatesResult = { ok: true, candidates: [C({ cmd }), C({ pid: 150, cmd: cmd.replace('--fin-distincte', '--autre-fin') })] }
+    const s: StopStep = { step: 'candidates', result: r, checked: new Set(), cursor: 0 }
+    const lines = stopLines(s, 80)
+    for (const l of lines) expect(lineWidth(l)).toBeLessThanOrEqual(80)
+    const t = txt(lines)
+    const sel = t.findIndex((l) => l.includes('▸'))
+    const other = t.findIndex((l) => l.includes('150'))
+    expect(t.slice(sel + 1, other).join('').replace(/\s/g, '')).toBe(cmd.replace(/\s/g, ''))
+    expect(t.slice(sel + 1, other).length).toBeGreaterThan(2)
+    expect(t[other + 1]).toContain('…') // le candidat non sélectionné reste sur une ligne
+    expect(t[other + 2] ?? '').not.toContain('--autre-fin')
+    // le curseur sur le second : c'est sa commande qui se replie, jusqu'à sa fin distincte
+    const t2 = txt(stopLines({ ...s, cursor: 1 }, 80)).join('')
+    expect(t2).toContain('--autre-fin')
+    expect(t2).not.toContain('--fin-distincte')
+  })
+
+  it('candidats : le repli est borné par la hauteur, le bloc sélectionné reste visible avec le défilement', () => {
+    const r: CandidatesResult = { ok: true, candidates: [C({ pid: 101 }), C({ pid: 102, cmd: 'node ' + 'y'.repeat(5000), warning: 'shell' })] }
+    const s: StopStep = { step: 'candidates', result: r, checked: new Set(), cursor: 1 }
+    for (const h of [3, 6, 12, 30]) {
+      const lines = txt(stopLines(s, 80, h))
+      const cur = stopCursorLine(s, 80, h)
+      const scroll = Math.max(0, cur - h + 1)
+      const shown = lines.slice(scroll, scroll + h)
+      expect(shown.some((l) => l.includes('▸') && l.includes('102')), `h=${h}`).toBe(true)
+      expect(shown.join('\n')).toContain('arrête toutes les commandes de ce shell')
+      expect(shown.join('\n')).toContain('…')
+    }
+  })
+
   it('candidats : toute raison est affichée, vide propose t', () => {
     const fail = (reason: string) => all({ step: 'candidates', result: { ok: false, reason } as CandidatesResult, checked: new Set(), cursor: 0 }, 80)
     expect(fail('agent introuvable ou non vérifiable')).toContain('arrêt impossible : agent introuvable ou non vérifiable')
@@ -114,11 +147,13 @@ describe('état de l’arrêt', () => {
     expect(off.step === 'candidates' && off.checked.size).toBe(0)
     expect(s.step === 'candidates' && s.checked.has(100)).toBe(true)
   })
-  it('stopCursorLine retrouve la ligne du curseur dans les lignes rendues', () => {
+  it('stopCursorLine désigne la dernière ligne du bloc du candidat sous le curseur (ligne ▸ et sa commande)', () => {
     const s = moveStop(cands(3), 1)
     const lines = txt(stopLines(s, 80))
-    expect(lines[stopCursorLine(s, 80)]).toContain('▸')
-    expect(lines[stopCursorLine(s, 80)]).toContain('101')
+    const cur = stopCursorLine(s, 80)
+    expect(lines[cur - 1]).toContain('▸')
+    expect(lines[cur - 1]).toContain('101')
+    expect(lines[cur]).toContain('vitest.mjs run')
   })
 })
 
@@ -168,16 +203,38 @@ describe('confirmation : la commande est coupée, jamais la durée ni les descen
   /** une entrée par ligne `Arrêter <pid> …`, rejointe avec ses lignes de repli */
   const entries = (lines: Line[]) => txt(lines).join('').split(/(?=Arrêter \d{4,} )/).filter((e) => /^Arrêter \d{4,} /.test(e))
 
-  it('commande de 250 caractères ou plus à 80 colonnes : durée et descendants visibles, avec ou sans hauteur', () => {
-    for (const n of [250, 400, 5000]) for (const h of [undefined, 12, 5, 4]) {
+  it('commande de 250 caractères ou plus à 80 colonnes : durée et descendants visibles ; coupée seulement si la place manque', () => {
+    for (const n of [250, 400, 5000]) for (const h of [undefined, 40, 12, 5, 4]) {
       const lines = stopLines(confirm([long(n)]), 80, h)
       const [e] = entries(lines)
       expect(e, `n=${n} h=${h}`).toContain(SUFFIX)
-      expect(e).toContain('…')
+      const need = 1 + Math.ceil((n + 5 + 60) / 80) // question + entrée entière (environ)
+      if (h === undefined || need < h) expect(e, `n=${n} h=${h}`).toContain('node ' + 'x'.repeat(n) + ' »')
+      if (h !== undefined && need > h + 1) expect(e, `n=${n} h=${h}`).toContain('…')
       for (const l of lines) expect(lineWidth(l)).toBeLessThanOrEqual(80)
       if (h) expect(lines.length).toBeLessThanOrEqual(h)
     }
     expect(entries(stopLines(confirm([long(20)]), 80))[0]).not.toContain('…') // une commande courte reste entière
+  })
+
+  it('un seul processus dans un terminal de 40 lignes : la ligne de commande entière, sans plafond de 3 lignes', () => {
+    const lines = stopLines(confirm([long(400)]), 80, 40)
+    const [e] = entries(lines)
+    expect(e).toContain('node ' + 'x'.repeat(400) + ' »')
+    expect(e).not.toContain('…')
+    expect(lines.length).toBeGreaterThan(4)
+  })
+
+  it('plusieurs processus et la place manque : chacun montré garde son suffixe, la place est partagée', () => {
+    const s = confirm([long(400, 4001), long(400, 4002)])
+    const lines = stopLines(s, 80, 9)
+    const shown = entries(lines)
+    expect(shown).toHaveLength(2)
+    for (const e of shown) { expect(e).toContain(SUFFIX); expect(e).toContain('…') }
+    expect(lines.length).toBeLessThanOrEqual(9)
+    // assez de place : toutes entières
+    const big = entries(stopLines(s, 80, 40))
+    for (const e of big) expect(e).not.toContain('…')
   })
 
   it('toute entrée affichée garde son suffixe, à toute hauteur et largeur, ou la confirmation est refusée', () => {

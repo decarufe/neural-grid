@@ -306,7 +306,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     maxScrollRef.current = max
     const scroll = view.overlay === 'config' ? Math.min(max, Math.max(0, configItemLine(view.configCursor) - height + 1))
       : view.overlay === 'commands' ? Math.min(max, Math.max(0, commandCursorLine(cmdList, cmdCursor) - height + 1))
-      : view.overlay === 'stop' ? Math.min(max, Math.max(0, stopCursorLine(stop ?? { step: 'loading' }, width) - height + 1))
+      : view.overlay === 'stop' ? Math.min(max, Math.max(0, stopCursorLine(stop ?? { step: 'loading' }, width, height) - height + 1))
       : Math.min(view.scroll, max)
     shown = body.slice(scroll, scroll + height)
   } else maxScrollRef.current = 0
