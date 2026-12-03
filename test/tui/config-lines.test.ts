@@ -9,7 +9,7 @@ describe('page de configuration', () => {
     const t = lines.map((l) => l.map((s) => s.text).join(''))
     expect(t[0]).toContain('CONFIGURATION  C:/u/.neural-grid/config.json')
     expect(t[1]).toBe('[↑↓] choisir  [Entrée/Espace] changer  [←→] ajuster  [Échap] fermer')
-    const groups = ['SESSIONS', 'CLAUDE', 'AFFICHAGE', 'JOURNAL'].map((g) => t.indexOf(g))
+    const groups = ['SESSIONS', 'CLAUDE', 'AFFICHAGE', 'JOURNAL', 'COMMANDES'].map((g) => t.indexOf(g))
     expect(groups.every((v, i) => v > 0 && (i === 0 || v > groups[i - 1]))).toBe(true)
     expect(t[configItemLine(0)]).toMatch(/^ ▸ Suivi automatique\s+oui/)
     expect(lines[configItemLine(0)].every((s) => s.bg === SELECTED_BG)).toBe(true)
@@ -19,6 +19,34 @@ describe('page de configuration', () => {
     expect(t.find((l) => l.includes('Lignes conservées'))).toMatch(/Lignes conservées\s+500/)
   })
 
+  it('groupe COMMANDES après JOURNAL, valeurs et pas', () => {
+    const t = configLines(defaultSettings(), {}, 0, 100, 'f').map((l) => l.map((s) => s.text).join(''))
+    expect(t.indexOf('COMMANDES')).toBeGreaterThan(t.indexOf('JOURNAL'))
+    expect(t.find((l) => l.includes('Vue des commandes'))).toMatch(/activée/)
+    expect(t.find((l) => l.includes('Lignes de sortie'))).toMatch(/Lignes de sortie\s+200/)
+    expect(t.find((l) => l.includes('Arrêt de processus'))).toMatch(/autorisé/)
+    const item = (p: string) => CONFIG_ITEMS.find((i) => i.path === p)!
+    const s = defaultSettings()
+    item('commands.maxLines').step(s, 1, false); expect(s.commands.maxLines).toBe(220)
+    s.commands.maxLines = 2000; item('commands.maxLines').step(s, 1, true); expect(s.commands.maxLines).toBe(20)
+    item('commands.stop').step(s, 1, true); expect(s.commands.stop).toBe(false)
+  })
+
+  it('COMMANDES : textes des deux états, bornes sans retour, ordre des trois réglages', () => {
+    const item = (p: string) => CONFIG_ITEMS.find((i) => i.path === p)!
+    const s = defaultSettings()
+    item('commands.details').step(s, 1, false)
+    expect(s.commands.details).toBe(false)
+    expect(item('commands.details').text(s)).toBe('désactivée')
+    s.commands.stop = false
+    expect(item('commands.stop').text(s)).toBe('désactivé')
+    s.commands.maxLines = 2000; item('commands.maxLines').step(s, 1, false); expect(s.commands.maxLines).toBe(2000)
+    s.commands.maxLines = 20; item('commands.maxLines').step(s, -1, false); expect(s.commands.maxLines).toBe(20)
+    expect(CONFIG_ITEMS.filter((i) => i.group === 'COMMANDES').map((i) => i.path)).toEqual(['commands.details', 'commands.maxLines', 'commands.stop'])
+    const t = configLines(defaultSettings(), {}, 11, 100, 'f').map((l) => l.map((x) => x.text).join(''))
+    expect(t[configItemLine(11)]).toMatch(/^ ▸ Lignes de sortie/)
+  })
+
   it('un réglage par ligne, dans l’ordre de la fiche, repérable par configItemLine', () => {
     const t = configLines(defaultSettings(), {}, 3, 100, 'f').map((l) => l.map((s) => s.text).join(''))
     CONFIG_ITEMS.forEach((item, i) => expect(t[configItemLine(i)]).toContain(item.label))
@@ -26,7 +54,7 @@ describe('page de configuration', () => {
     expect(t[configItemLine(0)].startsWith('   Suivi automatique')).toBe(true)
     expect(CONFIG_ITEMS.map((i) => i.path)).toEqual([
       'sessions.autoDiscover', 'sessions.maxSessions', 'sessions.retentionMin', 'claude.enabled', 'claude.mode', 'claude.online',
-      'cost.unit', 'display.chartRows', 'display.links', 'display.logKeep'
+      'cost.unit', 'display.chartRows', 'display.links', 'display.logKeep', 'commands.details', 'commands.maxLines', 'commands.stop'
     ])
   })
 

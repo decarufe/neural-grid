@@ -4,9 +4,12 @@ import { CLAUDE_MODES, RETENTION_STEPS, nearestRetention, retentionText, type Se
 import type { OverridePath } from '../args'
 import { C, SELECTED_BG, clipLine, fit, type Line } from './lines'
 
-export type ConfigPath = OverridePath | 'sessions.autoDiscover' | 'cost.unit' | 'display.chartRows' | 'display.links' | 'display.logKeep'
+export type ConfigPath =
+  | OverridePath
+  | 'sessions.autoDiscover' | 'cost.unit' | 'display.chartRows' | 'display.links' | 'display.logKeep'
+  | 'commands.details' | 'commands.maxLines' | 'commands.stop'
 
-export type ConfigGroup = 'SESSIONS' | 'CLAUDE' | 'AFFICHAGE' | 'JOURNAL'
+export type ConfigGroup = 'SESSIONS' | 'CLAUDE' | 'AFFICHAGE' | 'JOURNAL' | 'COMMANDES'
 
 export interface ConfigItem {
   path: ConfigPath
@@ -34,6 +37,7 @@ const yesNo = (v: boolean) => (v ? 'oui' : 'non')
 const SESSION_COUNTS = range(1, 30, 1)
 const CHART_ROWS: ('auto' | number)[] = ['auto', ...range(2, 16, 1)]
 const LOG_KEEPS = range(100, 2000, 100)
+const COMMAND_LINES = range(20, 2000, 20)
 const MODE_TEXT = { auto: 'auto', api: 'API', subscription: 'abonnement' } as const
 const UNIT_TEXT = { tokens: 'tokens', aiu: 'AIU', usd: '$' } as const
 
@@ -80,10 +84,23 @@ export const CONFIG_ITEMS: ConfigItem[] = [
   {
     path: 'display.logKeep', group: 'JOURNAL', label: 'Lignes conservées', kind: 'number',
     text: (s) => String(s.display.logKeep), step: (s, dir, wrap) => { s.display.logKeep = neighbor(LOG_KEEPS, s.display.logKeep, dir, wrap) }
+  },
+  {
+    path: 'commands.details', group: 'COMMANDES', label: 'Vue des commandes', kind: 'bool',
+    text: (s) => (s.commands.details ? 'activée' : 'désactivée'), step: (s) => { s.commands.details = !s.commands.details }
+  },
+  {
+    path: 'commands.maxLines', group: 'COMMANDES', label: 'Lignes de sortie', kind: 'number',
+    text: (s) => String(s.commands.maxLines),
+    step: (s, dir, wrap) => { s.commands.maxLines = neighbor(COMMAND_LINES, s.commands.maxLines, dir, wrap) }
+  },
+  {
+    path: 'commands.stop', group: 'COMMANDES', label: 'Arrêt de processus', kind: 'bool',
+    text: (s) => (s.commands.stop ? 'autorisé' : 'désactivé'), step: (s) => { s.commands.stop = !s.commands.stop }
   }
 ]
 
-const GROUPS: ConfigGroup[] = ['SESSIONS', 'CLAUDE', 'AFFICHAGE', 'JOURNAL']
+const GROUPS: ConfigGroup[] = ['SESSIONS', 'CLAUDE', 'AFFICHAGE', 'JOURNAL', 'COMMANDES']
 /** Lignes avant le premier groupe : en-tête, rappel des touches, ligne vide. */
 const HEAD_ROWS = 3
 

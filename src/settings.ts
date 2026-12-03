@@ -189,6 +189,14 @@ export interface Settings {
     /** nombre maximal de lignes de journal conservées par la TUI (100..2000, par centaines) */
     logKeep: number
   }
+  commands: {
+    /** vue d'une commande (texte complet et sortie lus à l'ouverture) ; désactivée : aucune lecture de transcript */
+    details: boolean
+    /** nombre maximal de lignes de sortie affichées (20..2000, par pas de 20) */
+    maxLines: number
+    /** arrêt de processus d'une tâche ; désactivé : aucune action d'arrêt n'est proposée */
+    stop: boolean
+  }
 }
 
 export type ChartRows = 'auto' | number
@@ -235,7 +243,8 @@ export function defaultSettings(): Settings {
     ai: { estimate: true },
     claude: { enabled: true, mode: 'auto', online: true },
     cost: { unit: 'aiu' },
-    display: { chartRows: 'auto', links: true, logKeep: 500 }
+    display: { chartRows: 'auto', links: true, logKeep: 500 },
+    commands: { details: true, maxLines: 200, stop: true }
   }
 }
 
@@ -355,6 +364,11 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.display.chartRows = typeof dp.chartRows === 'number' && Number.isFinite(dp.chartRows) ? Math.round(clamp(dp.chartRows, 2, 16)) : 'auto'
   s.display.links = bool(dp.links, s.display.links)
   s.display.logKeep = typeof dp.logKeep === 'number' && Number.isFinite(dp.logKeep) ? clamp(Math.round(dp.logKeep / 100) * 100, 100, 2000) : s.display.logKeep
+
+  const cm = obj(r.commands)
+  s.commands.details = bool(cm.details, s.commands.details)
+  s.commands.maxLines = typeof cm.maxLines === 'number' && Number.isFinite(cm.maxLines) ? clamp(Math.round(cm.maxLines / 20) * 20, 20, 2000) : s.commands.maxLines
+  s.commands.stop = bool(cm.stop, s.commands.stop)
   return s
 }
 

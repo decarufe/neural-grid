@@ -57,6 +57,21 @@ describe('réglages', () => {
     expect(sanitizeSettings({ display: { logKeep: 'beaucoup' } }).display.logKeep).toBe(500)
     expect(sanitizeSettings({ display: { chartRows: 'grand' } }).display.chartRows).toBe('auto')
   })
+  it('commands : défauts, bornes et pas de 20', () => {
+    expect(defaultSettings().commands).toEqual({ details: true, maxLines: 200, stop: true })
+    expect(sanitizeSettings({ commands: { details: false, maxLines: 5000, stop: 'x' } }).commands).toEqual({ details: false, maxLines: 2000, stop: true })
+    expect(sanitizeSettings({ commands: { maxLines: 3 } }).commands.maxLines).toBe(20)
+    expect(sanitizeSettings({ commands: { maxLines: 131 } }).commands.maxLines).toBe(140)
+    expect(sanitizeSettings({ commands: { maxLines: 'beaucoup' } }).commands.maxLines).toBe(200)
+  })
+  it('commands : valeurs non finies ou section absente ou mal typée → défauts', () => {
+    const d = { details: true, maxLines: 200, stop: true }
+    expect(sanitizeSettings({ commands: { maxLines: NaN } }).commands.maxLines).toBe(200)
+    expect(sanitizeSettings({ commands: { maxLines: Infinity } }).commands.maxLines).toBe(200)
+    expect(sanitizeSettings({ commands: { maxLines: -40 } }).commands.maxLines).toBe(20)
+    expect(sanitizeSettings({ commands: 'x' }).commands).toEqual(d)
+    expect(sanitizeSettings({}).commands).toEqual(d)
+  })
   it('SettingsStore : reset d’une section ou de tout, sur un magasin en mémoire', () => {
     const st = new SettingsStore({ volume: 0.25, sounds: { idle: { sound: 'ping' } } })
     expect(st.value.sounds.idle.sound).toBe('ping')

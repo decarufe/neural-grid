@@ -300,7 +300,11 @@ export class SettingsPanel {
       this.row('Sessions listées dans l’estimation globale', 'Global Estimate', this.range(['content', 'estimateRows'], 1, 8, 1, (v) => String(v))),
       this.row('Lignes conservées dans le flux d’événements', 'Event Stream', this.range(['content', 'logLines'], 20, 300, 10, (v) => String(v))),
       this.row('Colonne ETA', 'Task Vector', this.toggle_(['content', 'taskEta'])),
-      this.row('Colonne coût projeté', 'Task Vector', this.toggle_(['content', 'taskCost']))
+      this.row('Colonne coût projeté', 'Task Vector', this.toggle_(['content', 'taskCost'])),
+      this.title('Commandes'),
+      this.row('Vue des commandes', 'Texte complet et sortie d’une commande, lus dans le journal local à l’ouverture ; désactivée : aucune lecture', this.toggle_(['commands', 'details'])),
+      this.row('Lignes de sortie', 'Nombre maximal de lignes affichées pour la sortie d’une commande', this.range(['commands', 'maxLines'], 20, 2000, 20, (v) => String(v))),
+      this.row('Arrêt de processus', 'Permet d’arrêter les processus d’une tâche, après confirmation ; désactivé : aucune action proposée', this.toggle_(['commands', 'stop']))
     ]
   }
 

@@ -12,6 +12,17 @@ describe('diffSettings', () => {
     ])
     expect(diffSettings(a, structuredClone(a))).toEqual([])
   })
+  it('commands : une opération par feuille modifiée, rien si inchangé', () => {
+    const a = defaultSettings(); const b = structuredClone(a)
+    b.commands.details = false; b.commands.maxLines = 220; b.commands.stop = false
+    expect(diffSettings(a, b)).toEqual([
+      { op: 'set', path: 'commands.details', value: false },
+      { op: 'set', path: 'commands.maxLines', value: 220 },
+      { op: 'set', path: 'commands.stop', value: false }
+    ])
+    expect(diffSettings(a, structuredClone(a))).toEqual([])
+    expect(parsePatch(diffSettings(a, b))).toEqual(diffSettings(a, b))
+  })
   it('un tableau ordinaire est une feuille ; épinglées et masquées par élément', () => {
     const a = defaultSettings(); a.sessions.hidden = ['x']
     const b = structuredClone(a)
