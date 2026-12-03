@@ -2,7 +2,7 @@
 import type { Category, EstimateInfo, ProgressInfo } from '../shared/types'
 import type { RunningItem } from '../shared/activity'
 import type { WaitReason } from './alerts'
-import { BUCKET_MS, NO_SKILL, WINDOW_MS, type CostAcc, type SessionState, type SkillStat, type SubagentRec } from './state'
+import { BUCKET_MS, NO_SKILL, WINDOW_MS, type CommandRec, type CostAcc, type SessionState, type SkillStat, type SubagentRec } from './state'
 
 export { LONG_SCRIPT_MS, NO_SKILL } from './state'
 
@@ -281,4 +281,11 @@ export function subagentList(s: SessionState, now: number, max = SUBAGENT_ROWS):
   const done = all.filter((r) => r.end !== null || dormant).sort((a, b) => (b.end ?? b.last) - (a.end ?? a.last))
   const shown = done.slice(0, Math.max(0, max - active.length))
   return { rows: [...active, ...shown].map(row), hiddenDone: done.length - shown.length }
+}
+
+/** Commandes d'une session : en cours (début le plus récent d'abord), puis terminées (fin la plus récente d'abord). */
+export function commandList(s: SessionState): { running: CommandRec[]; done: CommandRec[] } {
+  const running = s.commandLog.filter((c) => c.end === null).sort((a, b) => b.since - a.since)
+  const done = s.commandLog.filter((c) => c.end !== null).sort((a, b) => b.end! - a.end!)
+  return { running, done }
 }

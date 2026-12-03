@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { sourceOf } from '../shared/types'
 import { SessionState, Store } from '../src/state'
-import { aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, NO_SKILL, projectedCost, sessionStatus, subagentList, tokenFlux, tokenRate, tokenTotals, tokensPerExecMin } from '../src/derive'
+import { aggregateModels, aggregateSkills, aggregateTools, commandList, creditTotals, globalEstimate, NO_SKILL, projectedCost, sessionStatus, subagentList, tokenFlux, tokenRate, tokenTotals, tokensPerExecMin } from '../src/derive'
 
 const NOW = 1_000_000_000
 const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW, active: true, dormant: false, demo: false, source: sourceOf(id), ...over })
@@ -373,5 +373,31 @@ describe('sous-agents', () => {
     s.info = info('cc:1', { dormant: true })
     expect(subagentList(s, NOW).rows.every((r) => !r.running && r.current === null)).toBe(true)
     expect(subagentList(new SessionState('x', 0), NOW)).toEqual({ rows: [], hiddenDone: 0 })
+  })
+})
+
+describe('historique des commandes', () => {
+  it('début, fin, échec, sous-agent ; seules les commandes', () => {
+    const s = store(info('a')).get('a')
+    s.apply(toolStart('a', 'c1', { ts: NOW - 9000, label: 'pnpm test' }))
+    s.apply(toolStart('a', 'c2', { ts: NOW - 8000, label: 'pnpm build', agentId: 'ag1' }))
+    s.apply(toolStart('a', 'r1', { ts: NOW - 7000, category: 'read', group: 'read', label: 'a.ts' }))
+    s.apply({ sessionId: 'a', ts: NOW - 1000, kind: 'tool', phase: 'end', callId: 'c1', tool: 'bash', category: 'command', group: 'bash', label: 'pnpm test', success: false })
+    const { running, done } = commandList(s)
+    expect(running.map((c) => c.callId)).toEqual(['c2'])
+    expect(running[0]).toMatchObject({ agentId: 'ag1', end: null, success: null })
+    expect(done).toEqual([{ callId: 'c1', label: 'pnpm test', since: NOW - 9000, end: NOW - 1000, success: false }])
+  })
+  it('au plus 50 terminées, les plus récentes ; les en cours toujours gardées', () => {
+    const s = store(info('a')).get('a')
+    s.apply(toolStart('a', 'run', { ts: NOW - 999_000 }))
+    for (let i = 0; i < 60; i++) {
+      s.apply(toolStart('a', 'c' + i, { ts: NOW - 100_000 + i }))
+      s.apply({ sessionId: 'a', ts: NOW - 50_000 + i, kind: 'tool', phase: 'end', callId: 'c' + i, tool: 'bash', category: 'command', group: 'bash', label: 'x', success: true })
+    }
+    const { running, done } = commandList(s)
+    expect(running.map((c) => c.callId)).toEqual(['run'])
+    expect(done).toHaveLength(50)
+    expect(done[0].callId).toBe('c59'); expect(done[49].callId).toBe('c10')
   })
 })

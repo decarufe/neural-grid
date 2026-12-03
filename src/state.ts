@@ -157,6 +157,20 @@ export interface SubagentRec {
 /** Au-delà, le plus ancien sous-agent terminé est oublié. */
 export const MAX_SUBAGENTS = 200;
 
+/** Une commande de la session (métadonnées seulement : libellé tronqué de l'événement, jamais le texte complet). */
+export interface CommandRec {
+  callId: string;
+  label: string;
+  since: number;
+  /** null tant que la commande est en cours */
+  end: number | null;
+  success: boolean | null;
+  agentId?: string;
+}
+
+/** Commandes terminées gardées par session (les plus anciennes terminées sortent) ; les en cours sont toutes gardées. */
+export const COMMAND_DONE_MAX = 50;
+
 export class SessionState {
   project = "";
   cwd = "";
@@ -193,6 +207,8 @@ export class SessionState {
   lastTs = 0;
   firstTs = 0;
   agents = new Map<string, SubagentRec>();
+  /** historique des commandes : en cours + au plus COMMAND_DONE_MAX terminées */
+  commandLog: CommandRec[] = [];
   userMessages = 0;
   pendingCalls = new Map<
     string,
@@ -273,6 +289,22 @@ export class SessionState {
   }
 
   /** Enregistrement d'un sous-agent, créé (nom `agent`) s'il est vu avant son démarrage ; `last` suit l'événement. */
+  private endCommand(callId: string, ts: number, success: boolean) {
+    const rec = this.commandLog.find((c) => c.callId === callId && c.end === null);
+    if (!rec) return;
+    rec.end = ts;
+    rec.success = success;
+    let done = 0;
+    let oldest = -1;
+    for (let i = 0; i < this.commandLog.length; i++) {
+      const c = this.commandLog[i];
+      if (c.end === null) continue;
+      done++;
+      if (oldest < 0 || c.end < this.commandLog[oldest].end!) oldest = i;
+    }
+    if (done > COMMAND_DONE_MAX) this.commandLog.splice(oldest, 1);
+  }
+
   private agentRec(id: string, ts: number): SubagentRec {
     let r = this.agents.get(id);
     if (!r) {
@@ -434,7 +466,13 @@ export class SessionState {
             if (st.subs.size > 60) st.subs.delete(st.subs.keys().next().value!);
           }
           if (e.agentId) this.agentRec(e.agentId, e.ts).calls++;
+          if (e.category === "command") {
+            const rec: CommandRec = { callId: e.callId, label: e.label, since: e.ts, end: null, success: null };
+            if (e.agentId) rec.agentId = e.agentId;
+            this.commandLog.push(rec);
+          }
         } else {
+          if (e.category === "command") this.endCommand(e.callId, e.ts, e.success ?? true);
           const r = e.agentId ? this.agents.get(e.agentId) : undefined;
           if (r) r.last = Math.max(r.last, e.ts);
           if (e.success === false) st.fails++;
