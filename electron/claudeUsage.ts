@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import type { ClaudeUsageView, UsageWindow } from '../shared/types'
+import type { AppConfig, ClaudeUsageView, UsageWindow } from '../shared/types'
 
 /**
  * Mode de facturation de Claude Code et utilisation de l'abonnement (fenêtres de 5 h et de 7 jours).
@@ -39,6 +39,25 @@ const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 const filled = (v: unknown): boolean => typeof v === 'string' && v.trim() !== ''
 /** Code de devise ISO 4217 (trois majuscules) : rien d'autre n'atteint l'affichage (ni séquence de contrôle). */
 const currencyCode = (v: unknown): v is string => typeof v === 'string' && /^[A-Z]{3}$/.test(v)
+
+export type ClaudeConfig = NonNullable<AppConfig['claude']>
+type UsageOptions = { online: boolean; override: Override; wanted: boolean }
+
+/** Réglage Claude Code reçu du renderer : valeurs inconnues → défauts (suivi actif, mode auto, appel en ligne autorisé). */
+export function claudeConfig(v: unknown): ClaudeConfig {
+  const o = isObj(v) ? v : {}
+  const mode = o.mode === 'api' || o.mode === 'subscription' ? o.mode : 'auto'
+  return { enabled: o.enabled !== false, mode, online: o.online !== false }
+}
+
+/**
+ * Options d'un relevé ; `null` (aucun relevé) tant que la première configuration n'est pas reçue — un utilisateur qui a
+ * coupé l'accès en ligne ne subit donc aucun appel au démarrage — ou quand le suivi Claude Code est coupé.
+ */
+export function usageOptions(cfg: ClaudeConfig | null, wanted: boolean): UsageOptions | null {
+  if (!cfg || !cfg.enabled) return null
+  return { online: cfg.online, override: cfg.mode, wanted }
+}
 
 export function detectClaudeMode(o: {
   env: NodeJS.ProcessEnv

@@ -8,7 +8,7 @@ import { SessionManager, type WatcherSink } from './watcher'
 import { DemoEngine } from './demo'
 import { SysMonitor } from './sysmon'
 import { loadPricing, neuralHome, savePricing, watchPricing } from './pricing'
-import { ClaudeUsageClient } from './claudeUsage'
+import { ClaudeUsageClient, claudeConfig, usageOptions, type ClaudeConfig } from './claudeUsage'
 import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../shared/pricing'
 
 const sys = new SysMonitor()
@@ -58,19 +58,14 @@ function flush() {
 
 const live = new SessionManager(makeSink('live'), undefined, undefined, vscodeUserDirs(), claudeRoot())
 
-/** Réglage Claude Code reçu du renderer : valeurs inconnues → défauts (suivi actif, mode auto, appel en ligne autorisé). */
-function claudeConfig(v: unknown): NonNullable<AppConfig['claude']> {
-  const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
-  const mode = o.mode === 'api' || o.mode === 'subscription' ? o.mode : 'auto'
-  return { enabled: o.enabled !== false, mode, online: o.online !== false }
-}
 const demo = new DemoEngine(makeSink('demo'))
 
 // Jauge d'utilisation Claude : le client lit le jeton lui-même et ne renvoie qu'une vue nettoyée ; il limite les appels
 // en ligne à un par minute pour toute la machine (fichier d'état partagé avec la TUI).
 const usage = new ClaudeUsageClient({ claudeDir: claudeRoot(), claudeJson: join(homedir(), '.claude.json'), stateDir: neuralHome() })
 const USAGE_MS = 15_000
-let claudeCfg = claudeConfig(undefined)
+/** réglage Claude reçu avec la configuration ; null avant le premier `neural:config` : aucun relevé d'ici là */
+let claudeCfg: ClaudeConfig | null = null
 /** jauge visible dans le dashboard (panneau AI CREDITS affiché), reçu avec la configuration */
 let claudeGauge = false
 let lastUsage: ClaudeUsageView | null = null
@@ -78,9 +73,10 @@ let usageBusy = false
 
 /** Un relevé : en ligne seulement si une session Claude Code est suivie ou si la jauge est visible. */
 function tickUsage() {
-  if (usageBusy || !claudeCfg.enabled) return
+  const opts = usageOptions(claudeCfg, live.hasClaudeSessions() || claudeGauge)
+  if (usageBusy || !opts) return
   usageBusy = true
-  usage.setOptions({ online: claudeCfg.online, override: claudeCfg.mode, wanted: live.hasClaudeSessions() || claudeGauge })
+  usage.setOptions(opts)
   usage
     .tick()
     .then((v) => {

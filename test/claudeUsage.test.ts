@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  ClaudeUsageClient, USAGE_URL, detectClaudeMode, parseUtilization, readCachedUsage, type UsageDeps
+  ClaudeUsageClient, USAGE_URL, claudeConfig, detectClaudeMode, parseUtilization, readCachedUsage, usageOptions, type UsageDeps
 } from '../electron/claudeUsage'
 import type { ClaudeUsageView } from '../shared/types'
 import { claudeGaugeHtml } from '../src/hud/hud'
@@ -358,6 +358,27 @@ describe('readCachedUsage', () => {
     expect(readCachedUsage({ cachedUsageUtilization: { utilization: CACHE.utilization } })).toBeNull()
     expect(readCachedUsage({ cachedUsageUtilization: { fetchedAtMs: 1, utilization: {} } })).toBeNull()
     expect(readCachedUsage('x')).toBeNull()
+  })
+})
+
+describe('configuration Claude du processus principal', () => {
+  it('claudeConfig : valeurs inconnues → défauts (suivi actif, mode auto, en ligne)', () => {
+    expect(claudeConfig(undefined)).toEqual({ enabled: true, mode: 'auto', online: true })
+    expect(claudeConfig({ enabled: false, mode: 'subscription', online: false })).toEqual({ enabled: false, mode: 'subscription', online: false })
+    expect(claudeConfig({ mode: 'x' })).toEqual({ enabled: true, mode: 'auto', online: true })
+  })
+
+  it('usageOptions : aucun relevé avant la première configuration ni avec le suivi Claude coupé', () => {
+    expect(usageOptions(null, true)).toBeNull()
+    expect(usageOptions({ enabled: false, mode: 'auto', online: true }, true)).toBeNull()
+    expect(usageOptions({ enabled: true, mode: 'api', online: false }, true)).toEqual({ online: false, override: 'api', wanted: true })
+    expect(usageOptions({ enabled: true, mode: 'auto', online: true }, false)).toEqual({ online: true, override: 'auto', wanted: false })
+  })
+
+  it('main.ts part sans configuration et passe par usageOptions', () => {
+    const src = readFileSync(join(__dirname, '..', 'electron', 'main.ts'), 'utf8')
+    expect(src).not.toMatch(/claudeConfig\(undefined\)/)
+    expect(src).toMatch(/usageOptions\(claudeCfg,/)
   })
 })
 
