@@ -4,6 +4,7 @@ import { fmt, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
 import type { RunningCounts } from "../../shared/activity";
 import { CAT_COLOR } from "../../src/state";
 import { toneColor } from "../../src/event-text";
+import { formatAmount, unitLabel, type Unit } from "../../src/cost";
 import type { NavState } from "../nav";
 import type { LogLine, OverviewVM, SessionRow } from "../view-model";
 import { barChart, sparkline } from "./chart";
@@ -28,7 +29,8 @@ const W = {
   name: 17,
   model: 20,
   eta: 10,
-  aiu: 6,
+  /** consommation dans l'unité choisie : « ≈$123.45 » tient */
+  amount: 8,
   ctx: 6,
   spark: 12,
   logName: 14,
@@ -57,13 +59,14 @@ function layout(width: number): Layout {
   let cols = optionalColumns(width);
   const barW = width >= 100 ? 12 : 8;
   const narrow = cols.includes("spark") && !cols.includes("activity");
-  const nameW = narrow ? 14 : W.name;
+  // sans colonne optionnelle (moins de 80 colonnes), le nom cède 2 caractères à la colonne de consommation
+  const nameW = narrow ? 14 : cols.length ? W.name : W.name - 2;
   let sparkW = 0;
   if (cols.includes("spark")) {
     if (cols.includes("activity")) sparkW = W.spark;
     else {
       // Sans colonne d'activité, la colonne de tokens prend la place qui reste, jusqu'à 12 caractères.
-      const used = W.mark + W.index + W.status + nameW + barW + 8 + W.eta + W.aiu + (cols.includes("ctx") ? W.ctx : 0);
+      const used = W.mark + W.index + W.status + nameW + barW + 8 + W.eta + W.amount + (cols.includes("ctx") ? W.ctx : 0);
       sparkW = Math.min(W.spark, width - used - 2);
     }
     if (sparkW < 4) cols = cols.filter((c) => c !== "spark");
@@ -117,17 +120,34 @@ function headerLine(vm: OverviewVM): Line {
   return out;
 }
 
-function creditsLine(vm: OverviewVM): Line {
-  const t = vm.totals;
-  return [
-    ...kv("CRÉDITS", `${t.credits.toFixed(2)} AIU`, C.waiting),
-    { text: "   " },
-    ...kv("PREMIUM", fmtPremium(t.premium)),
-    { text: "   " },
-    ...kv("RYTHME", `${t.ratePerMin.toFixed(2)}/min`),
-    { text: "   " },
-    ...kv("PROJETÉ", t.projected != null ? `≈${t.projected.toFixed(1)}` : "—"),
+const segsWidth = (segs: Seg[]) => segs.reduce((n, s) => n + [...s.text].length, 0);
+
+/**
+ * Consommation dans l'unité choisie : CRÉDITS en AIU mesurés, sinon CONSOMMATION (valeurs converties marquées ≈), puis
+ * premium, rythme, projection et rappel de la touche u. Un total partiel porte « incomplet · n sessions sans tarif ».
+ * Quand la largeur manque, le rappel, la projection, le rythme puis le premium tombent ; jamais le total ni la marque.
+ */
+function creditsLine(vm: OverviewVM, width: number): Line {
+  const c = vm.cost;
+  const u = vm.unit;
+  const total =
+    u === "aiu" && !c.total.estimated
+      ? kv("CRÉDITS", `${c.total.value.toFixed(2)} AIU`, C.waiting)
+      : kv("CONSOMMATION", formatAmount(c.total, u) + (u === "aiu" ? " AIU" : ""), C.waiting);
+  const gap: Seg = { text: "   " };
+  const optional: Seg[][] = [
+    [gap, ...kv("PREMIUM", fmtPremium(c.premium))],
+    [gap, ...kv("RYTHME", `${formatAmount(c.ratePerMin, u)}/min`)],
+    [gap, ...kv("PROJETÉ", c.projected ? formatAmount(c.projected, u) : "—")],
+    [gap, { text: "[u]", color: C.title }, { text: " " + unitLabel(u), color: C.label }],
   ];
+  const missing = new Set([...c.total.excluded, ...c.ratePerMin.excluded, ...(c.projected?.excluded ?? [])]).size;
+  const incomplete: Seg[] = missing
+    ? [{ text: `  incomplet · ${missing} session${missing > 1 ? "s" : ""} sans tarif`, color: C.waiting }]
+    : [];
+  const build = () => [...total, ...optional.flat(), ...incomplete];
+  while (optional.length && segsWidth(build()) > width) optional.pop();
+  return build();
 }
 
 function tokensLine(vm: OverviewVM): Line {
@@ -291,7 +311,7 @@ function alertLines(vm: OverviewVM, limit?: number): Line[] {
   return out;
 }
 
-function tableHeader(lay: Layout, range: string): Line {
+function tableHeader(lay: Layout, range: string, unit: Unit): Line {
   const { cols, barW } = lay;
   let s =
     fit("", W.mark) +
@@ -302,7 +322,7 @@ function tableHeader(lay: Layout, range: string): Line {
   s +=
     fit("PROGRESSION", barW + 8) +
     fit("ETA", W.eta) +
-    fit("AIU", W.aiu, "right");
+    fit(unitLabel(unit), W.amount, "right");
   if (cols.includes("ctx")) s += fit("CTX", W.ctx, "right");
   if (cols.includes("spark")) s += "  " + fit("TOKENS 10M", lay.sparkW);
   if (cols.includes("activity")) s += "  ACTIVITÉ";
@@ -312,7 +332,7 @@ function tableHeader(lay: Layout, range: string): Line {
   ];
 }
 
-function rowLine(r: SessionRow, lay: Layout, selected: boolean): Line {
+function rowLine(r: SessionRow, lay: Layout, selected: boolean, unit: Unit): Line {
   const { cols, barW } = lay;
   const st = STATUS_STYLE[r.status];
   const segs: Seg[] = [
@@ -343,7 +363,7 @@ function rowLine(r: SessionRow, lay: Layout, selected: boolean): Line {
     color: C.label,
   });
   segs.push({
-    text: fit(r.credits.toFixed(2), W.aiu, "right"),
+    text: fit(formatAmount(r.amount, unit), W.amount, "right"),
     color: C.waiting,
   });
   if (cols.includes("ctx"))
@@ -408,6 +428,7 @@ export function footerLine(unacked: number, logFocused = false): Line {
     ["Tab", logFocused ? "sessions" : "journal"],
     ["a", "acquitter"],
     ["n", `notifications${unacked ? ` (${unacked})` : ""}`],
+    ["u", "unité"],
     ["d", "démo"],
     ["?", "aide"],
     ["q", "quitter"],
@@ -517,13 +538,13 @@ export function overviewLines(
       rows = rows.slice(start, start + rowsShown);
       range = `  ${start + 1}–${start + rows.length} / ${vm.rows.length}`;
     }
-    body.push(tableHeader(lay, range));
-    for (const r of rows) body.push(rowLine(r, lay, r.id === selectedId));
+    body.push(tableHeader(lay, range, vm.unit));
+    for (const r of rows) body.push(rowLine(r, lay, r.id === selectedId, vm.unit));
   }
 
   return [
     headerLine(vm),
-    creditsLine(vm),
+    creditsLine(vm, width),
     ...(singles.tokens ? [tokensLine(vm)] : []),
     ...(graphRows ? tokenGraph(vm.tokens.series, width, graphRows) : []),
     ...alerts,

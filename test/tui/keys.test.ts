@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Key } from 'ink'
-import { keyToCommand } from '../../tui/keys'
+import { KEY_HELP, keyToCommand } from '../../tui/keys'
 
 const K = (over: Partial<Key> = {}): Key => ({
   upArrow: false, downArrow: false, leftArrow: false, rightArrow: false, pageDown: false, pageUp: false, home: false, end: false,
@@ -36,4 +36,6 @@ describe('touches', () => {
     expect(keyToCommand('', K({ pageDown: true }))).toEqual({ type: 'page', dir: 1 })
     expect(keyToCommand('', K({ home: true }))).toEqual({ type: 'home' })
   })
+  it('u fait défiler l’unité', () => expect(keyToCommand('u', K())).toEqual({ type: 'unit' }))
+  it('l’aide décrit la touche u', () => expect(KEY_HELP).toContainEqual(['u', 'unité : tokens → AIU → $']))
 })

@@ -3,6 +3,7 @@ import { render, cleanup } from 'ink-testing-library'
 import type { SessionInfo } from '../../shared/types'
 import { sourceOf } from '../../shared/types'
 import { Store } from '../../src/state'
+import { DEFAULT_PRICING } from '../../shared/pricing'
 import type { FeedSnapshot } from '../../tui/feed'
 import { App, type FeedLike } from '../../tui/ui/app'
 import { LineView } from '../../tui/ui/line-view'
@@ -14,7 +15,7 @@ function fakeFeed(): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: Return
   const now = Date.now()
   store.setInfos([info('alpha-svc', now), info('beta-app', now - 60_000)])
   const snap: FeedSnapshot = {
-    mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0,
+    mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown',
     source: { home: '/h', retentionMin: 60, claudeRoot: null },
     eventSeq: 0,
     events: () => []
@@ -46,6 +47,28 @@ describe('App', () => {
     await tick()
     expect(lastFrame()).not.toContain('RÉSUMÉ')
     expect(lastFrame()).toContain('alpha-svc')
+  })
+
+  it('u fait défiler l’unité : AIU → $ → TOKENS → AIU, dans la vue globale comme dans le détail', async () => {
+    const { lastFrame, stdin } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
+    await tick()
+    const header = () => lastFrame()!.split('\n').find((l) => l.includes('SESSION'))!
+    const credits = () => lastFrame()!.split('\n')[1]
+    expect(header()).toMatch(/AIU/)
+    expect(credits()).toMatch(/^CRÉDITS 0\.00 AIU/)
+    stdin.write('u')
+    await tick()
+    expect(header()).toMatch(/\s\$\s/)
+    expect(credits()).toMatch(/^CONSOMMATION /)
+    stdin.write('u')
+    await tick()
+    expect(header()).toMatch(/SESSION.*TOKENS\s/)
+    stdin.write('\r')
+    await tick()
+    expect(lastFrame()).toContain('TOKENS 0')
+    stdin.write('u')
+    await tick()
+    expect(lastFrame()).toContain('AIU 0.00')
   })
 
   it('aucune ligne ne dépasse la largeur du terminal', async () => {
@@ -174,7 +197,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     const both = [info('alpha-svc', now), info('beta-app', now - 60_000)]
     store.setInfos(both)
     const cbs = new Set<() => void>()
-    const snap: FeedSnapshot = { mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60, claudeRoot: null }, eventSeq: 0, events: () => [] }
+    const snap: FeedSnapshot = { mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', source: { home: '/h', retentionMin: 60, claudeRoot: null }, eventSeq: 0, events: () => [] }
     const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {} }
     const changed = () => cbs.forEach((cb) => cb())
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
@@ -199,7 +222,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     const lines = Array.from({ length: 80 }, (_, i) => ({ ts: now - 100_000 + i * 1000, sessionId: 'alpha-svc', text: { icon: '·', tone: 'system' as const, text: `evt-${i}.`, error: false } }))
     const cbs = new Set<() => void>()
     const snap: FeedSnapshot = {
-      mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60, claudeRoot: null },
+      mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', source: { home: '/h', retentionMin: 60, claudeRoot: null },
       eventSeq: lines.length,
       events: (id, limit) => (limit != null ? lines.slice(-limit) : lines).filter((l) => !id || l.sessionId === id)
     }

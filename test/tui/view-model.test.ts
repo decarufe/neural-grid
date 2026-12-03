@@ -3,6 +3,7 @@ import type { NeuralEvent, ProgressInfo, SessionInfo } from '../../shared/types'
 import { sourceOf } from '../../shared/types'
 import { Store } from '../../src/state'
 import type { WaitReason } from '../../src/alerts'
+import { DEFAULT_PRICING, type Pricing } from '../../shared/pricing'
 import type { EventLine, FeedSnapshot } from '../../tui/feed'
 import { detailVM, MAX_LOG, overviewVM } from '../../tui/view-model'
 
@@ -10,9 +11,11 @@ const NOW = 1_700_000_000_000
 const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW - 1000, active: true, dormant: false, demo: false, source: sourceOf(id), ...over })
 const progress = (id: string, over: Partial<ProgressInfo> = {}): ProgressInfo => ({ sessionId: id, items: [], done: 0, total: 0, ratio: 0, etaMs: null, rough: false, state: 'working', ...over })
 
-function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: EventLine[] = [], eventSeq = lines.length): FeedSnapshot {
+function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: EventLine[] = [], eventSeq = lines.length, pricing: Pricing = DEFAULT_PRICING): FeedSnapshot {
   return {
     mode: 'live',
+    pricing,
+    claudeMode: 'unknown',
     eventSeq,
     store,
     alerts: [...waiting].map(([sessionId, reason]) => ({ key: sessionId, sessionId, reason, since: NOW - 42_000, acked: false })),
@@ -191,5 +194,50 @@ describe('consommation, journal combiné et skills', () => {
     expect(d.skills).toEqual([{ name: 'tdd', user: 1, agent: 1, read: 1, last: NOW - 1000 }])
     expect(d.series).toHaveLength(61)
     expect(d.series[59]).toBeGreaterThan(0)
+  })
+})
+
+describe('unité de consommation', () => {
+  const P: Pricing = { ...DEFAULT_PRICING, aiuUsd: 0.01 }
+  function mixed(): Store {
+    const st = new Store()
+    st.setInfos([info('cc:a'), info('cop')])
+    // 1M tokens d'entrée hors cache × 4 $ + 100k de sortie × 20 $ = 6 $
+    st.get('cc:a').apply(usage('cc:a', NOW - 5_000, { model: 'claude-opus-5-5', input: 1_000_000, cacheRead: 0, output: 100_000, reasoning: 0 }))
+    st.get('cop').apply(usage('cop', NOW - 5_000, { model: 'gpt-5', input: 100, cacheRead: 0, output: 10, reasoning: 0, nanoAiu: 2e9 }))
+    return st
+  }
+  const amount = (vm: ReturnType<typeof overviewVM>, id: string) => vm.rows.find((r) => r.id === id)!.amount
+
+  it('overviewVM convertit dans l’unité demandée', () => {
+    const st = mixed()
+    const aiu = overviewVM(snap(st, new Map(), [], 0, P), NOW)
+    expect(aiu.unit).toBe('aiu')
+    expect(amount(aiu, 'cop')).toEqual({ value: 2, estimated: false })
+    expect(amount(aiu, 'cc:a')).toEqual({ value: expect.closeTo(600, 6), estimated: true })
+    expect(aiu.cost.total).toEqual({ value: expect.closeTo(602, 6), estimated: true, excluded: [] })
+
+    const usd = overviewVM(snap(st, new Map(), [], 0, P), NOW, 'usd')
+    expect(usd.unit).toBe('usd')
+    expect(amount(usd, 'cc:a')).toEqual({ value: expect.closeTo(6, 6), estimated: true })
+    expect(amount(usd, 'cop')).toEqual({ value: expect.closeTo(0.02, 9), estimated: true })
+    expect(usd.cost.total.value).toBeCloseTo(6.02, 6)
+
+    const tok = overviewVM(snap(st, new Map(), [], 0, P), NOW, 'tokens')
+    expect(amount(tok, 'cc:a')).toEqual({ value: 1_100_000, estimated: false })
+    expect(tok.cost.total).toEqual({ value: 1_100_110, estimated: false, excluded: [] })
+  })
+
+  it('sans prix d’AIU : la session Claude Code vaut — et rend le total incomplet', () => {
+    const vm = overviewVM(snap(mixed()), NOW, 'aiu')
+    expect(amount(vm, 'cc:a').value).toBeNull()
+    expect(vm.cost.total.excluded).toEqual(['cc:a'])
+  })
+
+  it('detailVM porte l’unité et le montant de la ligne', () => {
+    const d = detailVM(snap(mixed(), new Map(), [], 0, P), 'cc:a', NOW, 'usd')!
+    expect(d.unit).toBe('usd')
+    expect(d.row.amount.value).toBeCloseTo(6, 6)
+    expect(detailVM(snap(mixed(), new Map(), [], 0, P), 'cc:a', NOW)!.unit).toBe('aiu')
   })
 })

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NeuralEvent, SessionInfo } from "../../shared/types";
 import { sourceOf } from "../../shared/types";
 import type { WatcherSink } from "../../electron/watcher";
 import { claudeRoot } from "../../electron/claudeCode";
+import { DEFAULT_PRICING } from "../../shared/pricing";
 import {
   EVENT_RING,
   Feed,
@@ -24,6 +25,9 @@ const OPTS: FeedOptions = {
   aiEstimate: false,
   sys: false,
 };
+
+/** Tarifs introuvables : jamais ~/.neural-grid ni ~/.claude.json pendant les tests. */
+const NO_PRICING = { dir: join(tmpdir(), "ng-tui-sans-tarifs"), claudeJson: join(tmpdir(), "ng-tui-sans-tarifs", "claude.json") };
 
 class FakeSource implements Source {
   sink!: WatcherSink;
@@ -50,6 +54,7 @@ function setup(opts: Partial<FeedOptions> = {}) {
     {
       createLive: (sink, claudeDir) => ((live.sink = sink), (live.claudeDir = claudeDir), live),
       createDemo: (sink) => ((demo.sink = sink), demo),
+      pricing: NO_PRICING,
     },
   );
   feed.start();
@@ -258,7 +263,7 @@ describe("Feed : intégration avec SessionManager", () => {
       retentionMin: 60,
       aiEstimate: false,
       sys: false,
-    });
+    }, { pricing: NO_PRICING });
     try {
       const ids = await new Promise<string[]>((resolve, reject) => {
         const timer = setTimeout(
@@ -296,7 +301,7 @@ describe("Feed : intégration avec SessionManager", () => {
     );
     const saved = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = cc;
-    const feed = new Feed({ ...OPTS, home, claude: true });
+    const feed = new Feed({ ...OPTS, home, claude: true }, { pricing: NO_PRICING });
     try {
       expect(feed.snapshot().source.claudeRoot).toBe(cc);
       const ids = await new Promise<string[]>((resolve, reject) => {
@@ -325,5 +330,46 @@ describe("Feed : estimation par le modèle", () => {
   it("désactivée par défaut : aucun appel au modèle", () => {
     expect(liveEstimator(false)?.enabled).toBe(false);
     expect(liveEstimator(true)).toBeUndefined();
+  });
+});
+
+describe("Feed : tarifs", () => {
+  const until = async (cond: () => boolean, what: string) => {
+    const end = Date.now() + 4000;
+    while (!cond()) {
+      if (Date.now() > end) throw new Error(what);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+
+  it("tarifs par défaut et mode Claude inconnu avant tout chargement", () => {
+    const feed = new Feed(OPTS, { createLive: () => new FakeSource(), createDemo: () => new FakeSource(), pricing: NO_PRICING });
+    expect(feed.snapshot().pricing).toEqual(DEFAULT_PRICING);
+    expect(feed.snapshot().claudeMode).toBe("unknown");
+  });
+
+  it("le Feed charge les tarifs et les relit quand le fichier change", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ng-tui-pricing-"));
+    const file = join(dir, "pricing.json");
+    writeFileSync(file, JSON.stringify({ premiumUsd: 0.05 }));
+    const feed = new Feed(OPTS, {
+      createLive: () => new FakeSource(),
+      createDemo: () => new FakeSource(),
+      pricing: { dir, claudeJson: join(dir, "absent.json"), intervalMs: 20 },
+    });
+    const changed = vi.fn();
+    feed.onChange(changed);
+    try {
+      feed.start();
+      await until(() => feed.snapshot().pricing.premiumUsd === 0.05, "tarifs non chargés");
+      writeFileSync(file, JSON.stringify({ premiumUsd: 0.07 }));
+      const later = new Date(Date.now() + 10_000);
+      utimesSync(file, later, later);
+      await until(() => feed.snapshot().pricing.premiumUsd === 0.07, "tarifs non relus");
+      await until(() => changed.mock.calls.length > 0, "aucun onChange");
+    } finally {
+      feed.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

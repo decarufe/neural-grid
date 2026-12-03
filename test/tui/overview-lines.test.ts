@@ -51,6 +51,79 @@ describe("lignes de la vue globale", () => {
     }
   });
 
+  it("unité $ : valeurs marquées ≈, total incomplet signalé, colonne titrée $", () => {
+    const vm = overview({
+      unit: "usd",
+      cost: { total: { value: 12.4, estimated: true, excluded: ["beta", "gamma"] }, ratePerMin: { value: 0.42, estimated: true, excluded: [] }, projected: null, premium: 3 },
+      rows: [row({ id: "a", name: "alpha", amount: { value: 1.5, estimated: true } }), row({ id: "b", index: 2, name: "beta", amount: { value: null, estimated: true } })],
+    });
+    const t = overviewLines(vm, 120, "a").map((l) => l.map((s) => s.text).join(""));
+    expect(t[1]).toMatch(/≈\$12\.40/);
+    expect(t[1]).toContain("incomplet · 2 sessions sans tarif");
+    expect(t.find((l) => l.includes("alpha"))).toContain("≈$1.50");
+    expect(t.find((l) => l.includes("beta") && !l.includes("incomplet"))).toContain("—");
+    expect(t.some((l) => /SESSION.*\$/.test(l))).toBe(true);
+  });
+
+  it("ligne de consommation : libellés, unité et marque incomplet en couleur d’attente", () => {
+    const vm = overview({
+      unit: "usd",
+      cost: {
+        total: { value: 12.4, estimated: true, excluded: ["beta"] },
+        ratePerMin: { value: 0.42, estimated: true, excluded: [] },
+        projected: { value: 18.1, estimated: true, excluded: [] },
+        premium: 3,
+      },
+    });
+    const line = overviewLines(vm, 160, null)[1];
+    const text = line.map((s) => s.text).join("");
+    expect(text).toMatch(/^CONSOMMATION ≈\$12\.40   PREMIUM 3\.00   RYTHME ≈\$0\.42\/min   PROJETÉ ≈\$18\.10   \[u\] \$/);
+    expect(text).toContain("incomplet · 1 session sans tarif");
+    expect(line.find((s) => s.text.includes("incomplet"))!.color).toBe(C.waiting);
+  });
+
+  it("unité tokens : colonne TOKENS et valeurs sans ≈", () => {
+    const vm = overview({
+      unit: "tokens",
+      cost: { total: { value: 1_200_000, estimated: false, excluded: [] }, ratePerMin: { value: 4000, estimated: false, excluded: [] }, projected: null, premium: 0 },
+      rows: [row({ id: "a", name: "alpha", amount: { value: 312_000, estimated: false } })],
+    });
+    // à 70 colonnes, pas de colonne « TOKENS 10M » : le titre TOKENS est celui de la colonne de montant
+    const t = flat(overviewLines(vm, 70, null));
+    expect(t.find((l) => l.includes("alpha"))).toContain("312.0k");
+    expect(t.some((l) => /SESSION.*TOKENS/.test(l) && !l.includes("TOKENS 10M"))).toBe(true);
+    const wide = flat(overviewLines(vm, 120, null));
+    expect(wide[1]).toMatch(/^CONSOMMATION 1\.2M .*\[u\] TOKENS/);
+    expect(wide.join("\n")).not.toContain("≈");
+  });
+
+  it("unité AIU sans estimation : ligne CRÉDITS inchangée", () => {
+    const t = overviewLines(overview(), 120, "web").map((l) => l.map((s) => s.text).join(""));
+    expect(t[1]).toMatch(/^CRÉDITS 12\.40 AIU/);
+  });
+
+  it("terminal étroit : la ligne de consommation tient dans la largeur et garde la marque incomplet", () => {
+    const vm = overview({
+      unit: "usd",
+      cost: {
+        total: { value: 12.4, estimated: true, excluded: ["beta", "gamma"] },
+        ratePerMin: { value: 0.42, estimated: true, excluded: [] },
+        projected: { value: 18.1, estimated: true, excluded: [] },
+        premium: 3,
+      },
+    });
+    for (const width of [100, 80, 60]) {
+      const line = flat(overviewLines(vm, width, null, 24))[1];
+      expect([...line].length).toBeLessThanOrEqual(width);
+      expect(line).toMatch(/^CONSOMMATION ≈\$12\.40/);
+      expect(line).toContain("incomplet · 2 sessions sans tarif");
+    }
+  });
+
+  it("le pied rappelle la touche u", () => {
+    expect(flat(overviewLines(overview(), 200, null)).at(-1)).toContain("[u] unité");
+  });
+
   it("bar et colonnes optionnelles", () => {
     expect(bar(0.5, 4)).toBe("██░░");
     expect(bar(2, 3)).toBe("███");

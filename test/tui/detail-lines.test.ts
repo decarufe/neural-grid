@@ -27,6 +27,15 @@ describe('détail d’une session', () => {
     expect(lines[2].find((s) => s.text.includes('RÉSUMÉ'))!.inverse).toBeFalsy()
   })
 
+  it('en-tête : montant dans l’unité choisie, ≈ si estimé, — sans tarif', () => {
+    const usd = flat(detailHeader(detail({ unit: 'usd', row: row({ amount: { value: 1.5, estimated: true } }) }), 'summary', NOW))
+    expect(usd[1]).toContain('COÛT ≈$1.50')
+    const none = flat(detailHeader(detail({ unit: 'usd', row: row({ amount: { value: null, estimated: true } }) }), 'summary', NOW))
+    expect(none[1]).toContain('COÛT —')
+    const tok = flat(detailHeader(detail({ unit: 'tokens', row: row({ amount: { value: 312_000, estimated: false } }) }), 'summary', NOW))
+    expect(tok[1]).toContain('TOKENS 312.0k')
+  })
+
   it('résumé : progression, travaux en cours, todos et plan', () => {
     const text = flat(summaryLines(detail(), NOW)).join('\n')
     for (const s of ['PROGRESSION', '58%', 'ÉTAPES 7/12', 'PHASE Implémentation', 'ETA 12m 30s', '◈ explore', '1m 30s', '❯ pnpm test', '◐', 'Écrire les tests', 'TODO 0/2', '✔ Analyser', '▸ Coder', '· Livrer'])

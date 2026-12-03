@@ -10,6 +10,7 @@ import { detailHeader, logLines, summaryLines, toolsLines } from './detail-lines
 import { helpLines, notificationLines } from './overlay-lines'
 import { LineView } from './line-view'
 import { C, type Line, type Seg } from './lines'
+import { UNITS, type Unit } from '../../src/cost'
 
 export interface FeedLike {
   snapshot(): FeedSnapshot
@@ -36,6 +37,8 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   const { stdout } = useStdout()
   const [, refresh] = useReducer((n: number) => n + 1, 0)
   const [nav, setNav] = useState<NavState>(initialNav)
+  // unité de consommation : état de l'interface, non persisté
+  const [unit, setUnit] = useState<Unit>('aiu')
   const rowsRef = useRef<SessionRow[]>([])
   const maxScrollRef = useRef(0)
   const logRef = useRef<{ ctx: LogCtx; len: number }>({ ctx: { logSeq: 0, logPage: 1 }, len: 0 })
@@ -48,7 +51,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
 
   const now = clock()
   const snap = feed.snapshot()
-  const vm = overviewVM(snap, now)
+  const vm = overviewVM(snap, now, unit)
   rowsRef.current = vm.rows
   const width = stdout?.columns ?? 100
   const termRows = stdout?.rows ?? 24
@@ -72,10 +75,11 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     if (cmd.type === 'quit') onQuit()
     else if (cmd.type === 'ack') feed.ack()
     else if (cmd.type === 'demo') feed.setMode(feed.mode === 'demo' ? 'live' : 'demo')
+    else if (cmd.type === 'unit') setUnit((u) => UNITS[(UNITS.indexOf(u) + 1) % UNITS.length])
     else dispatch(cmd)
   })
 
-  const d = view.screen.name === 'detail' ? detailVM(snap, view.screen.id, now) : null
+  const d = view.screen.name === 'detail' ? detailVM(snap, view.screen.id, now, unit) : null
 
   let top: Line[]
   let body: Line[]

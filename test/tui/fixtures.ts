@@ -13,7 +13,8 @@ export function row(over: Partial<SessionRow> = {}): SessionRow {
   return {
     id: 'id-' + (over.name ?? 'x'), source: 'copilot', hasProgress: true, index: 1, name: 'x', color: '#00f0ff', status: 'working', waitSince: null,
     model: 'gpt-5', effort: '', ratio: 0.25, etaMs: null, credits: 2.1, projected: null, context: 0.31,
-    running: { subagents: 0, commands: 0, tools: 0 }, activity: '', lastActivity: NOW, spark: SERIES, ...over
+    running: { subagents: 0, commands: 0, tools: 0 }, activity: '', lastActivity: NOW, spark: SERIES,
+    amount: { value: over.credits ?? 2.1, estimated: false }, ...over
   }
 }
 
@@ -23,7 +24,13 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     row({ id: 'web', index: 2, name: 'web-ui', status: 'working', model: 'gpt-5', ratio: 0.25, credits: 2.1, context: 0.31, running: { subagents: 0, commands: 1, tools: 0 }, activity: 'Écrire les tests' })
   ]
   return {
-    mode: 'live', now: NOW,
+    mode: 'live', now: NOW, unit: 'aiu',
+    cost: {
+      total: { value: 12.4, estimated: false, excluded: [] },
+      ratePerMin: { value: 0.42, estimated: false, excluded: [] },
+      projected: { value: 18.1, estimated: true, excluded: [] },
+      premium: 3
+    },
     totals: { credits: 12.4, premium: 3, ratePerMin: 0.42, projected: 18.1, sessions: rows.length, working: 1, waiting: 1 },
     machine: { cpu: 0.34, memUsed: 61, memTotal: 100 },
     runs: [
@@ -58,6 +65,7 @@ export const flat = (lines: { text: string }[][]) => lines.map((l) => l.map((s) 
 export function detail(over: Partial<DetailVM> = {}): DetailVM {
   return {
     row: row({ id: 'web', index: 2, name: 'web-ui', effort: 'high' }),
+    unit: 'aiu',
     cwd: 'D:/git/web-ui', version: '1.0.3', startedAt: NOW - 3_720_000, elapsedMs: 3_720_000,
     progress: { ratio: 0.58, done: 7, total: 12, rough: false, phase: 'Implémentation', etaMs: 750_000, endTs: NOW + 750_000, state: 'working' },
     estimate: null,

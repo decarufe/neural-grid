@@ -8,6 +8,7 @@ import {
   type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type SkillAgg, type TokenTotals, type ToolAgg
 } from '../src/derive'
 import type { EventText } from '../src/event-text'
+import { costTotals, sessionAmount, type Amount, type CostTotals, type Unit } from '../src/cost'
 import type { EventLine, FeedSnapshot } from './feed'
 
 export interface SessionRow {
@@ -26,6 +27,8 @@ export interface SessionRow {
   hasProgress: boolean
   etaMs: number | null
   credits: number
+  /** consommation dans l'unité choisie ; `value: null` sans tarif (affiché —) */
+  amount: Amount
   projected: number | null
   /** 0..1, null si la taille du contexte est inconnue */
   context: number | null
@@ -58,6 +61,9 @@ export interface RunSummary {
 export interface OverviewVM {
   mode: 'live' | 'demo'
   now: number
+  /** unité de la consommation (ligne du haut et colonne des sessions) */
+  unit: Unit
+  cost: CostTotals
   totals: CreditTotals & { sessions: number; working: number; waiting: number }
   machine: { cpu: number; memUsed: number; memTotal: number } | null
   runs: RunSummary[]
@@ -77,6 +83,7 @@ export interface OverviewVM {
 
 export interface DetailVM {
   row: SessionRow
+  unit: Unit
   cwd: string
   version: string
   startedAt: number
@@ -120,7 +127,7 @@ function activityText(s: SessionState): string {
   return s.progress?.phase ?? ''
 }
 
-function buildRows(snap: FeedSnapshot, now: number): { rows: SessionRow[]; byId: Map<string, SessionState> } {
+function buildRows(snap: FeedSnapshot, now: number, unit: Unit): { rows: SessionRow[]; byId: Map<string, SessionState> } {
   const since = new Map<string, number>()
   for (const a of snap.alerts) if (!since.has(a.sessionId)) since.set(a.sessionId, a.since)
   const list = snap.store.list()
@@ -140,6 +147,7 @@ function buildRows(snap: FeedSnapshot, now: number): { rows: SessionRow[]; byId:
       hasProgress: !!p,
       etaMs: p?.etaMs ?? null,
       credits: s.credits,
+      amount: sessionAmount(s, unit, snap.pricing, snap.claudeMode),
       projected: projectedCost(s, p),
       context: s.contextMax > 0 ? s.contextUsed / s.contextMax : null,
       running: s.info?.dormant ? { ...NO_RUNNING } : s.activity.counts(now),
@@ -153,8 +161,8 @@ function buildRows(snap: FeedSnapshot, now: number): { rows: SessionRow[]; byId:
   return { rows, byId: new Map(list.map((s) => [s.id, s])) }
 }
 
-export function overviewVM(snap: FeedSnapshot, now: number): OverviewVM {
-  const { rows } = buildRows(snap, now)
+export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'): OverviewVM {
+  const { rows } = buildRows(snap, now, unit)
   const sessions = snap.store.list()
   const m = snap.store.machine
   const latest = m.latest
@@ -162,6 +170,8 @@ export function overviewVM(snap: FeedSnapshot, now: number): OverviewVM {
   return {
     mode: snap.mode,
     now,
+    unit,
+    cost: costTotals(sessions, unit, snap.pricing, snap.claudeMode, now),
     totals: {
       ...creditTotals(sessions, now),
       sessions: rows.length,
@@ -201,8 +211,8 @@ export function overviewVM(snap: FeedSnapshot, now: number): OverviewVM {
 }
 
 /** Détail d'une session, ou null si elle n'est plus suivie. */
-export function detailVM(snap: FeedSnapshot, id: string, now: number): DetailVM | null {
-  const { rows, byId } = buildRows(snap, now)
+export function detailVM(snap: FeedSnapshot, id: string, now: number, unit: Unit = 'aiu'): DetailVM | null {
+  const { rows, byId } = buildRows(snap, now, unit)
   const s = byId.get(id)
   const row = rows.find((r) => r.id === id)
   if (!s || !row) return null
@@ -210,6 +220,7 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number): DetailVM 
   const cur = p ? p.items.findIndex((i) => !i.done) : -1
   return {
     row,
+    unit,
     cwd: s.cwd,
     version: s.version,
     startedAt: s.firstTs,

@@ -16,6 +16,9 @@ import { AlertManager, type AlertView, type WaitReason } from "../src/alerts";
 import { EVENT_BY_ID, SettingsStore } from "../src/settings";
 import { NotificationCenter, type Notice } from "../src/notifications";
 import { describeEvent, type EventText } from "../src/event-text";
+import type { ClaudeMode } from "../src/cost";
+import { DEFAULT_PRICING, type Pricing } from "../shared/pricing";
+import { loadPricing, watchPricing } from "../electron/pricing";
 
 export interface FeedOptions {
   mode: "live" | "demo";
@@ -43,6 +46,8 @@ export interface FeedDeps {
   /** `claudeDir` : racine de Claude Code à lire, null avec `claude: false` */
   createLive?: (sink: WatcherSink, claudeDir: string | null) => Source;
   createDemo?: (sink: WatcherSink) => Source;
+  /** emplacement des tarifs (défauts : neuralHome() et ~/.claude.json) ; les tests y passent un dossier temporaire */
+  pricing?: { dir?: string; claudeJson?: string; intervalMs?: number };
 }
 
 export interface EventLine {
@@ -59,6 +64,10 @@ export interface FeedSnapshot {
   waiting: Map<string, WaitReason>;
   notices: Notice[];
   unacked: number;
+  /** tarifs de <neuralHome>/pricing.json, relus quand le fichier change ; DEFAULT_PRICING avant le premier chargement */
+  pricing: Pricing;
+  /** facturation Claude Code ; toujours 'unknown' pour l'instant */
+  claudeMode: ClaudeMode;
   /** d'où viennent les sessions (affiché quand la liste est vide) */
   source: { home: string; retentionMin: number; claudeRoot: string | null };
   /** lignes ajoutées au journal depuis le démarrage : monotone, non borné par EVENT_RING */
@@ -91,6 +100,9 @@ export class Feed {
   private live: Source | null = null;
   private demo: Source | null = null;
   private sys: SysMonitor | null = null;
+  private pricing: Pricing = DEFAULT_PRICING;
+  private stopPricing: (() => void) | null = null;
+  private stopped = false;
   private tickTimer: NodeJS.Timeout | null = null;
   private changeTimer: NodeJS.Timeout | null = null;
   private changeCbs = new Set<() => void>();
@@ -134,6 +146,7 @@ export class Feed {
   }
 
   start(): void {
+    this.stopped = false;
     this.live = this.createLive(this.sink("live"));
     this.demo = this.createDemo(this.sink("demo"));
     this.live.start();
@@ -143,9 +156,24 @@ export class Feed {
       this.sys = new SysMonitor();
       this.sys.start((m) => this.store.machine.onSys(m));
     }
+    this.startPricing();
+  }
+
+  private startPricing(): void {
+    const { dir, claudeJson, intervalMs } = this.deps.pricing ?? {};
+    const set = (p: Pricing) => {
+      if (this.stopped) return;
+      this.pricing = p;
+      this.changed();
+    };
+    loadPricing(dir, claudeJson).then(set, () => {});
+    this.stopPricing = watchPricing(set, dir, intervalMs, claudeJson);
   }
 
   stop(): void {
+    this.stopped = true;
+    this.stopPricing?.();
+    this.stopPricing = null;
     if (this.tickTimer) clearInterval(this.tickTimer);
     if (this.changeTimer) clearTimeout(this.changeTimer);
     this.tickTimer = this.changeTimer = null;
@@ -182,6 +210,8 @@ export class Feed {
       waiting: this.alerts.waiting(),
       notices: [...this.notices.list],
       unacked: this.notices.pending.length,
+      pricing: this.pricing,
+      claudeMode: "unknown",
       source: {
         home: this.home,
         retentionMin: this.opts.retentionMin,

@@ -2,7 +2,7 @@
 import type { Key } from 'ink'
 import type { NavAction } from './nav'
 
-export type Command = NavAction | { type: 'quit' } | { type: 'ack' } | { type: 'demo' }
+export type Command = NavAction | { type: 'quit' } | { type: 'ack' } | { type: 'demo' } | { type: 'unit' }
 
 export function keyToCommand(input: string, key: Key): Command | null {
   if (key.upArrow || input === 'k') return { type: 'up' }
@@ -20,6 +20,7 @@ export function keyToCommand(input: string, key: Key): Command | null {
     case 'n': return { type: 'overlay', which: 'notifications' }
     case 'a': return { type: 'ack' }
     case 'd': return { type: 'demo' }
+    case 'u': return { type: 'unit' }
     case 'q': return { type: 'quit' }
   }
   return null
@@ -39,5 +40,6 @@ export const KEY_HELP: [string, string][] = [
   ['n', 'notifications'],
   ['a', 'acquitter les alertes et les notifications'],
   ['d', 'basculer entre le live et la démo'],
+  ['u', 'unité : tokens → AIU → $'],
   ['q', 'quitter']
 ]

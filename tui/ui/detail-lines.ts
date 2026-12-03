@@ -4,6 +4,7 @@ import type { RunningKind } from '../../shared/activity'
 import type { TodoStatus } from '../../shared/types'
 import { CAT_COLOR } from '../../src/state'
 import { CATEGORY_ICON, toneColor } from '../../src/event-text'
+import { formatAmount, unitLabel } from '../../src/cost'
 import type { DetailTab } from '../nav'
 import type { DetailVM } from '../view-model'
 import { bar, C, fit, kv, pct, STATUS_STYLE, type Line, type Seg } from './lines'
@@ -37,7 +38,7 @@ export function detailHeader(vm: DetailVM, tab: DetailTab, now: number): Line[] 
   const l2: Line = [
     ...kv('DÉBUT', vm.startedAt ? hmDay(vm.startedAt, now) : '—'), sep(),
     ...kv('ÉCOULÉ', vm.startedAt ? fmtDur(vm.elapsedMs) : '—'), sep(),
-    ...kv('AIU', r.credits.toFixed(2), C.waiting), sep(),
+    ...kv(vm.unit === 'usd' ? 'COÛT' : unitLabel(vm.unit), formatAmount(r.amount, vm.unit), C.waiting), sep(),
     ...kv('CTX', r.context == null ? '—' : pct(r.context))
   ]
   const l3: Line = []
