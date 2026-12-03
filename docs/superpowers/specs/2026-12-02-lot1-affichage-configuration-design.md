@@ -1,6 +1,6 @@
 # Lot 1 — configuration commune, pleine largeur, graphique, liens et sous-agents — conception
 
-Date : 2026-12-02 · Branche : `feat/tui` · Statut : à approuver · Suite de
+Date : 2026-12-02 · Branche : `feat/tui` · Statut : approuvée (2026-12-02) · Suite de
 `2026-12-02-claude-code-skills-tui-design.md` (plan en cours d'exécution ; ce lot commence après sa dernière tâche).
 
 ## 1. Intention
