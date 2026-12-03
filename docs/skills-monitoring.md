@@ -247,15 +247,27 @@ Windows et sur les disques réseau ; le polling sur `stat().size` est simple et 
 ```ts
 import { promises as fs } from 'node:fs'
 
+/** Une ligne complète, avec son emplacement en octets (métadonnée, jamais envoyée au renderer). */
+export interface TailLine {
+  text: string
+  offset: number   // position du premier octet de la ligne
+  length: number   // octets de la ligne, sans le NL ni le CR final
+}
+
 export class LineTailer {
   private offset = 0
-  private rest = ''
+  private rest: Buffer = Buffer.alloc(0)   // début de ligne incomplète, en octets
   private busy = false
 
   constructor(private readonly file: string) {}
 
   /** Nouvelles lignes complètes depuis le dernier appel. */
   async read(): Promise<string[]> {
+    return (await this.readLines()).map((l) => l.text)
+  }
+
+  /** Nouvelles lignes complètes non vides, avec leur position et leur longueur en octets. */
+  async readLines(): Promise<TailLine[]> {
     if (this.busy) return []            // pas de lectures concurrentes du même fichier
     this.busy = true
     try {
@@ -263,7 +275,7 @@ export class LineTailer {
       try { stat = await fs.stat(this.file) } catch { return [] }
       if (stat.size < this.offset) {    // fichier tronqué ou remplacé : on repart du début
         this.offset = 0
-        this.rest = ''
+        this.rest = Buffer.alloc(0)
       }
       if (stat.size === this.offset) return []
       const fh = await fs.open(this.file, 'r')
@@ -271,8 +283,9 @@ export class LineTailer {
         const len = stat.size - this.offset
         const buf = Buffer.alloc(len)
         const { bytesRead } = await fh.read(buf, 0, len, this.offset)
+        const base = this.offset - this.rest.length
         this.offset += bytesRead
-        return this.feed(buf.subarray(0, bytesRead).toString('utf8'))
+        return this.split(Buffer.concat([this.rest, buf.subarray(0, bytesRead)]), base)
       } finally {
         await fh.close()
       }
@@ -281,11 +294,20 @@ export class LineTailer {
     }
   }
 
-  /** Découpe en lignes ; garde la dernière ligne incomplète pour le prochain appel. */
-  feed(chunk: string): string[] {
-    const lines = (this.rest + chunk).split(/\r?\n/)
-    this.rest = lines.pop() ?? ''
-    return lines.filter((l) => l.trim().length > 0)
+  /** Découpe sur l'octet NL (CR final retiré) ; garde le reste incomplet pour le prochain appel. */
+  private split(data: Buffer, base: number): TailLine[] {
+    const lines: TailLine[] = []
+    let start = 0
+    let nl: number
+    while ((nl = data.indexOf(0x0a, start)) !== -1) {
+      let end = nl
+      if (end > start && data[end - 1] === 0x0d) end--
+      const text = data.toString('utf8', start, end)
+      if (text.trim().length > 0) lines.push({ text, offset: base + start, length: end - start })
+      start = nl + 1
+    }
+    this.rest = Buffer.from(data.subarray(start))
+    return lines
   }
 }
 ```
@@ -296,8 +318,8 @@ Points importants :
   lecture. C'est voulu : les compteurs sont recalculés à partir du journal, aucune persistance n'est nécessaire.
 - Le fichier est ouvert puis refermé à chaque lecture : on ne bloque jamais l'agent qui écrit.
 - Les lignes JSON invalides sont ignorées sans erreur (`try { JSON.parse } catch { continue }`).
-- Un caractère UTF-8 multi-octets coupé en fin de bloc peut être mal décodé. Pour un code plus strict, utilisez un
-  `StringDecoder` de `node:string_decoder` au lieu de `toString('utf8')`.
+- Le découpage se fait sur les octets : un caractère UTF-8 multi-octets coupé en fin de bloc est recollé à la lecture
+  suivante, et chaque ligne garde sa position en octets (relecture à la demande d'une commande, sans contenu gardé).
 
 ---
 
@@ -707,7 +729,8 @@ describe('normalizeTool', () => {
 
 À couvrir également :
 
-- `LineTailer.feed` : ligne partielle conservée, lignes vides filtrées, `\r\n` accepté ; troncature (taille < offset).
+- `LineTailer.readLines` : ligne partielle conservée, lignes vides filtrées, `\r\n` accepté, positions et longueurs en
+  octets, caractère UTF-8 coupé entre deux lectures ; troncature (taille < offset).
 - `SessionState.apply` : `count`, `running`, `done`, `totalMs`, `fails` après une séquence start/end/échec ;
   un end sans start ne modifie ni `done` ni `running`.
 - Sélection des sessions : quota N, fenêtre de rétention, épinglées hors fenêtre, masquées exclues du quota.
