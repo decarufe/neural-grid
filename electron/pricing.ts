@@ -57,15 +57,21 @@ const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m
  * Écriture atomique : fichier temporaire puis `rename`. Conserve la liste `userModels` du fichier existant (absent ou
  * illisible : aucune liste précédente) et y ajoute `userModels` (union sans doublon) : ces modèles gardent leurs
  * tarifs face à `additionalModelCostsCache`.
+ * Seuls les tarifs des modèles fixés et de ceux déjà présents dans le fichier sont écrits, avec `aiuUsd` et `premiumUsd` :
+ * les autres viennent de `DEFAULT_PRICING` à la lecture (`normalizePricing`), donc une version future qui change un
+ * tarif par défaut s'applique sans être masquée par une copie figée dans `pricing.json`.
  */
 export async function savePricing(p: Pricing, dir = neuralHome(), userModels: string[] = []): Promise<void> {
   await fs.mkdir(dir, { recursive: true })
   const file = join(dir, FILE)
   const previous = await readJson(file)
   const pinned = [...new Set([...stringList(isObj(previous) ? previous.userModels : undefined), ...stringList(userModels)])]
+  const present = isObj(previous) && isObj(previous.claude) ? Object.keys(previous.claude) : []
+  const claude: Pricing['claude'] = {}
+  for (const model of new Set([...pinned, ...present])) if (Object.hasOwn(p.claude, model)) claude[model] = p.claude[model]
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
   try {
-    await fs.writeFile(tmp, JSON.stringify({ ...p, userModels: pinned }, null, 2), 'utf8')
+    await fs.writeFile(tmp, JSON.stringify({ aiuUsd: p.aiuUsd, premiumUsd: p.premiumUsd, claude, userModels: pinned }, null, 2), 'utf8')
     await fs.rename(tmp, file)
   } catch (e) {
     await fs.rm(tmp, { force: true })

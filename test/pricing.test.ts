@@ -91,7 +91,7 @@ describe('fichier de tarifs', () => {
     const dir = tmp()
     const none = join(dir, 'none.json')
     const p = { ...DEFAULT_PRICING, aiuUsd: 0.01, claude: { ...DEFAULT_PRICING.claude, 'claude-x': rate(9) } }
-    await savePricing(p, join(dir, 'sub'))
+    await savePricing(p, join(dir, 'sub'), ['claude-x'])
     expect(await loadPricing(join(dir, 'sub'), none)).toEqual(p)
     writeFileSync(join(dir, 'pricing.json'), '{cassé')
     expect(await loadPricing(dir, none)).toEqual(DEFAULT_PRICING)
@@ -127,6 +127,34 @@ describe('savePricing et userModels', () => {
     expect([...saved.userModels].sort()).toEqual(['claude-x', 'claude-y', 'claude-z'])
     const cj = cacheFor('claude-y')
     expect((await loadPricing(dir, cj)).claude['claude-y']).toEqual(rate(8))
+  })
+
+  it('n’écrit que les modèles fixés et ceux déjà présents : les tarifs par défaut ne sont pas figés dans le fichier', async () => {
+    const dir = tmp()
+    const none = join(dir, 'none.json')
+    const edited = { ...DEFAULT_PRICING, aiuUsd: 0.01, claude: { ...DEFAULT_PRICING.claude, 'claude-opus-5-5': rate(3) } }
+    await savePricing(edited, dir, ['claude-opus-5-5'])
+    const saved = JSON.parse(readFileSync(join(dir, 'pricing.json'), 'utf8'))
+    expect(Object.keys(saved.claude)).toEqual(['claude-opus-5-5'])
+    expect(saved).toMatchObject({ aiuUsd: 0.01, premiumUsd: 0.04, userModels: ['claude-opus-5-5'] })
+    // un défaut non modifié vient toujours de DEFAULT_PRICING : une version future qui le change s'applique
+    const loaded = await loadPricing(dir, none)
+    expect(loaded).toEqual(edited)
+    expect(loaded.claude['claude-sonnet-5-5']).toBe(DEFAULT_PRICING.claude['claude-sonnet-5-5'])
+    // prix d'un AIU remis à « aucun » : null écrit, relu null
+    await savePricing({ ...edited, aiuUsd: null }, dir)
+    expect((await loadPricing(dir, none)).aiuUsd).toBeNull()
+  })
+
+  it('garde les modèles déjà présents dans le fichier, avec leur nouveau tarif', async () => {
+    const dir = tmp()
+    const none = join(dir, 'none.json')
+    writeFileSync(join(dir, 'pricing.json'), JSON.stringify({ claude: { 'claude-old': rate(2) } }))
+    const p = await loadPricing(dir, none)
+    await savePricing({ ...p, claude: { ...p.claude, 'claude-old': rate(5) }, premiumUsd: 0.05 }, dir)
+    const saved = JSON.parse(readFileSync(join(dir, 'pricing.json'), 'utf8'))
+    expect(saved.claude).toEqual({ 'claude-old': rate(5) })
+    expect(saved.premiumUsd).toBe(0.05)
   })
 
   it('fichier absent ou illisible : pas de liste précédente, seuls les modèles passés sont fixés', async () => {
