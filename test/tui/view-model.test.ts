@@ -169,6 +169,13 @@ describe('consommation, journal combiné et skills', () => {
     expect(detailVM(s, st.list()[0].id, NOW)!.events).toHaveLength(100)
   })
 
+  it('la hauteur du graphique vient de display.chartRows', () => {
+    const st = new Store()
+    st.setInfos([info('a')])
+    expect(overviewVM(snap(st), NOW).chartRows).toBe('auto')
+    expect(overviewVM(snap(st, new Map(), [], 0, DEFAULT_PRICING, sanitizeSettings({ display: { chartRows: 9 } })), NOW).chartRows).toBe(9)
+  })
+
   it('le journal de la vue globale garde le numéro de séquence du Feed', () => {
     const st = new Store()
     st.setInfos([info('a')])

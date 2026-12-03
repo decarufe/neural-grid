@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { bar, lineWidth, optionalColumns } from "../../tui/ui/lines";
-import { claudeGaugeLine, logPageSize, logView, overviewLines } from "../../tui/ui/overview-lines";
+import { claudeGaugeLine, logPageSize, logView, overviewLines, tokenGraph } from "../../tui/ui/overview-lines";
 import type { ClaudeUsageView } from "../../shared/types";
-import { flat, NOW, overview, row, SERIES, skill, text } from "./fixtures";
+import { flat, graphRows, NOW, overview, row, SERIES, skill, text } from "./fixtures";
 import { NO_SKILL } from "../../src/state";
 import { C, SELECTED_BG } from "../../tui/ui/lines";
 
@@ -423,8 +423,8 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     expect(t[at + 1]).toContain("EDIT src/db/schema.ts");
   });
 
-  it("à 40 lignes le graphique a 3 lignes ; quand la hauteur manque, une seule ligne sparkline", () => {
-    expect(flat(overviewLines(overview(), 120, "api", 40)).filter(isBar)).toHaveLength(3);
+  it("à 40 lignes le graphique grandit (11 lignes de barres) ; quand la hauteur manque, une seule ligne sparkline", () => {
+    expect(flat(overviewLines(overview(), 120, "api", 40)).filter(isBar)).toHaveLength(11);
     const rows = Array.from({ length: 30 }, (_, i) => row({ id: "s" + i, index: i + 1, name: "sess-" + i }));
     const t = flat(overviewLines(overview({ rows }), 120, "s3", 14));
     expect(t.length).toBeLessThanOrEqual(14);
@@ -591,5 +591,52 @@ describe("journal combiné en pleine largeur", () => {
     const long = "COMMAND " + "y".repeat(150);
     const vm = overview({ log: [{ ...overview().log[0], text: { icon: "❯", tone: "command", text: long, error: false } }] });
     expect(overviewLines(vm, 200, "web", 40).map(text).join("\n")).toContain(long);
+  });
+});
+
+describe("graphique des tokens plus haut", () => {
+  it("graphique de 9 lignes : maximum, graduation du milieu, axe", () => {
+    const g = tokenGraph(SERIES, 80, 9);
+    expect(g).toHaveLength(9);
+    expect(g[0][0].text).toBe("   48k ┤");
+    expect(g[4][0].text).toBe("   24k ┤");
+    expect(g[1][0].text).toBe("       │");
+    expect(g[8].map((s) => s.text).join("")).toContain("TOKENS/MIN · 10 DERNIÈRES MIN");
+  });
+  it("sans graduation intermédiaire sous 5 lignes de barres", () => {
+    const g = tokenGraph(SERIES, 80, 5);
+    expect(g.map((l) => l[0].text).filter((t) => t.includes("┤"))).toEqual(["   48k ┤"]);
+  });
+  it("auto : 12 lignes sur un terminal haut, sans dépasser la hauteur", () => {
+    const t = overviewLines(overview(), 120, "web", 60).map((l) => l.map((s) => s.text).join(""));
+    expect(graphRows(t)).toBe(12);
+    expect(t.length).toBeLessThanOrEqual(60);
+  });
+  it("auto : terminal bas, le graphique reste à 4 lignes (le journal garde LOG_LINES)", () => {
+    const t = overviewLines(overview(), 120, "web", 20).map((l) => l.map((s) => s.text).join(""));
+    expect(graphRows(t)).toBe(4);
+  });
+  it("le graphique grandit sans prendre les lignes de journal : au moins 8 lignes de journal", () => {
+    const log = Array.from({ length: 30 }, (_, i) => ({ ts: i, sessionId: "web", name: "web-ui", color: "#fff", text: { icon: "·", tone: "system" as const, text: "e" + i, error: false } }));
+    for (const height of [28, 31, 34, 40]) {
+      const t = flat(overviewLines(overview({ log }), 120, "web", height));
+      const at = t.findIndex((l) => l.startsWith("JOURNAL · toutes les sessions"));
+      expect(t.length).toBeLessThanOrEqual(height);
+      expect(t.slice(at + 1, -1).length).toBeGreaterThanOrEqual(8);
+    }
+  });
+  it("sans hauteur : 4 lignes en auto, la valeur fixée sinon", () => {
+    expect(graphRows(flat(overviewLines(overview(), 120, "web")))).toBe(4);
+    expect(graphRows(flat(overviewLines(overview({ chartRows: 10 }), 120, "web")))).toBe(10);
+    expect(graphRows(flat(overviewLines(overview({ chartRows: 3 }), 120, "web")))).toBe(3);
+  });
+  it("valeur fixe : 2 lignes ; 16 lignes rétrécit sur un terminal étroit et bas", () => {
+    const two = overviewLines(overview({ chartRows: 2 }), 120, "web", 60).map((l) => l.map((s) => s.text).join(""));
+    expect(graphRows(two)).toBe(2);
+    const small = overviewLines(overview({ chartRows: 16 }), 60, "web", 20);
+    const t = small.map((l) => l.map((s) => s.text).join(""));
+    expect(small.length).toBeLessThanOrEqual(20);
+    expect(t.some((l) => l.includes("api-server")) && t.some((l) => l.includes("web-ui"))).toBe(true);
+    for (const l of small.filter((l) => /[┤│]/.test(l[0]?.text ?? ""))) expect(lineWidth(l)).toBeLessThanOrEqual(60);
   });
 });

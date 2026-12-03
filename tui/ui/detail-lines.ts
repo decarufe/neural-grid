@@ -6,6 +6,7 @@ import { CAT_COLOR, NO_SKILL } from '../../src/state'
 import { execText, perExecText, skillTokensText, skillUsdText } from '../../src/skills'
 import { CATEGORY_ICON, toneColor } from '../../src/event-text'
 import { formatAmount, unitLabel } from '../../src/cost'
+import type { ChartRows } from '../../src/settings'
 import type { DetailTab } from '../nav'
 import type { DetailVM } from '../view-model'
 import { bar, C, clipLine, fit, fitStart, flexWidth, kv, pct, STATUS_STYLE, type Line, type Seg } from './lines'
@@ -89,7 +90,12 @@ function skillTable(vm: DetailVM, width: number): Line[] {
   return out.map((l) => clipLine(l, width))
 }
 
-export function summaryLines(vm: DetailVM, now: number, width = 80): Line[] {
+/** Hauteur du graphique du détail : la valeur réglée, ou en `auto` un cinquième du terminal entre 4 et 10 lignes. */
+export function detailChartRows(setting: ChartRows, termRows: number): number {
+  return setting === 'auto' ? Math.min(10, Math.max(4, Math.floor(termRows / 5))) : setting
+}
+
+export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 4): Line[] {
   const out: Line[] = [title('PROGRESSION')]
   const p = vm.progress
   if (p) {
@@ -101,7 +107,7 @@ export function summaryLines(vm: DetailVM, now: number, width = 80): Line[] {
       ...kv('COÛT PROJETÉ', vm.row.projected != null ? `≈${vm.row.projected.toFixed(1)} AIU` : '—', C.waiting)
     ])
   } else out.push([{ text: vm.row.source === 'claude' ? '—' : 'Aucune progression connue.', color: C.label }])
-  out.push([], ...tokenGraph(vm.series, width, 4))
+  out.push([], ...tokenGraph(vm.series, width, chartRows))
 
   const e = vm.estimate
   if (e) {

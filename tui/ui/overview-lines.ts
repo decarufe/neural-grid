@@ -45,6 +45,9 @@ const BADGE_W = 3;
 const GUTTER = 8;
 /** Lignes de journal sans hauteur imposée */
 const LOG_LINES = 8;
+/** Hauteur visée du graphique en `auto`, et sa part de base quand la place manque */
+const CHART_AUTO = 12;
+const CHART_BASE = 4;
 /** Lignes de journal gardées avant d'ajouter des sessions */
 const LOG_KEEP = 5;
 
@@ -227,8 +230,12 @@ function tokensLine(vm: OverviewVM): Line {
   ];
 }
 
-/** Graphique des tokens/min sur 10 min : 3 lignes de barres et un axe titré, ou une seule ligne sparkline. */
-export function tokenGraph(series: number[], width: number, rows: 4 | 1): Line[] {
+/**
+ * Graphique des tokens/min sur 10 min en `rows` lignes au total : `rows - 1` lignes de barres puis l'axe titré, ou une
+ * seule ligne sparkline pour 1. Graduations : le maximum en haut et, à partir de 5 lignes de barres, la moitié du
+ * chemin sur la ligne du milieu.
+ */
+export function tokenGraph(series: number[], width: number, rows: number): Line[] {
   const w = Math.max(1, width - GUTTER);
   if (rows === 1)
     return [
@@ -237,9 +244,13 @@ export function tokenGraph(series: number[], width: number, rows: 4 | 1): Line[]
         { text: sparkline(series, w), color: C.title },
       ],
     ];
-  const bars = barChart(series, w, 3).map((b, i): Line => [
+  const barRows = Math.max(1, rows - 1);
+  const max = Math.max(0, ...series);
+  const mid = barRows >= 5 ? Math.floor(barRows / 2) : -1;
+  const tick = (v: number) => fit(compact(v), GUTTER - 2, "right") + " ┤";
+  const bars = barChart(series, w, barRows).map((b, i): Line => [
     {
-      text: i === 0 ? fit(compact(Math.max(0, ...series)), GUTTER - 2, "right") + " ┤" : " ".repeat(GUTTER - 1) + "│",
+      text: i === 0 ? tick(max) : i === mid ? tick((max * (barRows - i)) / barRows) : " ".repeat(GUTTER - 1) + "│",
       color: C.label,
     },
     { text: b, color: C.title },
@@ -248,11 +259,11 @@ export function tokenGraph(series: number[], width: number, rows: 4 | 1): Line[]
   const left = "-10m";
   const right = "0";
   const room = w - left.length - right.length;
-  const mid =
+  const axis =
     room >= title.length
       ? "─".repeat(Math.floor((room - title.length) / 2)) + title + "─".repeat(Math.ceil((room - title.length) / 2))
       : fit(title.trim(), Math.max(0, room));
-  return [...bars, [{ text: " ".repeat(GUTTER) + left + mid + right, color: C.label }]];
+  return [...bars, [{ text: " ".repeat(GUTTER) + left + axis + right, color: C.label }]];
 }
 
 /** Ligne SKILLS : chaque skill avec son usage et ses tokens compacts ; `(aucun skill)` exclu (ni ligne ni compte). */
@@ -518,7 +529,8 @@ export function footerLine(unacked: number, logFocused = false, width = Infinity
 /** Répartition de la hauteur entre les blocs de la vue globale. */
 interface Budget {
   alerts: Line[];
-  graphRows: 0 | 1 | 4;
+  /** lignes du graphique, axe compris ; 0 : pas de graphique, 1 : sparkline */
+  graphRows: number;
   rowsShown: number;
   /** lignes de journal sous son titre ; -1 : pas de journal */
   logLimit: number;
@@ -528,13 +540,16 @@ interface Budget {
 /**
  * Avec `height`, la place se répartit par priorité : en-tête, crédits et pied > alertes > au moins 3 sessions >
  * (journal focalisé : son titre et 5 lignes) > lignes jauge Claude, tokens, skills, estimation et runs > graphique
- * (4 lignes, sinon 1) > autres sessions tant que le journal garde 5 lignes > journal.
+ * (4 lignes au plus, sinon 1) > autres sessions tant que le journal garde 5 lignes > croissance du graphique jusqu'à sa
+ * hauteur visée (12 en `auto`, `display.chartRows` sinon) tant que le journal garde `LOG_LINES` lignes > journal.
  */
 function budget(vm: OverviewVM, hasEst: boolean, hasGauge: boolean, height: number | undefined, logFocused: boolean): Budget {
+  const target = vm.chartRows === "auto" ? CHART_AUTO : vm.chartRows;
+  const base = Math.min(CHART_BASE, target);
   if (height == null)
     return {
       alerts: alertLines(vm),
-      graphRows: 4,
+      graphRows: vm.chartRows === "auto" ? base : target,
       rowsShown: vm.rows.length,
       logLimit: LOG_LINES,
       singles: { claude: hasGauge, tokens: true, skills: true, est: hasEst, runs: true },
@@ -553,7 +568,7 @@ function budget(vm: OverviewVM, hasEst: boolean, hasGauge: boolean, height: numb
   left -= reserved;
   const take = () => (left > 0 ? (left--, true) : false);
   const singles = { claude: hasGauge && take(), tokens: take(), skills: take(), est: hasEst && take(), runs: take() };
-  const graphRows = left >= 4 ? 4 : left >= 1 ? 1 : 0;
+  let graphRows = left >= base ? base : left >= 1 ? 1 : 0;
   left -= graphRows;
   if (n > rowsShown) {
     const extra = Math.min(n - rowsShown, Math.max(0, left + reserved - 1 - LOG_KEEP));
@@ -561,6 +576,12 @@ function budget(vm: OverviewVM, hasEst: boolean, hasGauge: boolean, height: numb
     left -= extra;
   }
   left += reserved;
+  // Le graphique entier grandit en dernier : le journal garde au moins LOG_LINES lignes (sous son titre).
+  if (graphRows === base) {
+    const grow = Math.min(target - base, Math.max(0, left - 1 - LOG_LINES));
+    graphRows += grow;
+    left -= grow;
+  }
   return { alerts, graphRows, rowsShown, logLimit: left >= 2 ? left - 1 : -1, singles };
 }
 

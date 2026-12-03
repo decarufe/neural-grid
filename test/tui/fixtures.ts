@@ -64,9 +64,13 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     logSeq: 4,
     claude: null,
     aiuPriceMissing: false,
+    chartRows: 'auto',
     ...over
   }
 }
+
+/** Hauteur du graphique des tokens dans des lignes en texte : de la première graduation (┤) au titre de l'axe. */
+export const graphRows = (t: string[]): number => t.findIndex((l) => l.includes('TOKENS/MIN')) - t.findIndex((l) => l.includes('┤')) + 1
 
 /** Texte visible d'une ligne. */
 export const text = (l: Line): string => l.map((s) => s.text).join('')

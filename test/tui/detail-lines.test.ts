@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { EventLine } from '../../tui/feed'
-import { detailHeader, logLines, summaryLines, toolsLines } from '../../tui/ui/detail-lines'
+import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } from '../../tui/ui/detail-lines'
 import { helpLines, notificationLines } from '../../tui/ui/overlay-lines'
 import { C, lineWidth } from '../../tui/ui/lines'
 import { NO_SKILL } from '../../src/state'
 import type { SkillRowVM } from '../../tui/view-model'
-import { detail, ev, flat, model, NOW, row, skill, text, tool } from './fixtures'
+import { detail, ev, flat, graphRows, model, NOW, row, skill, text, tool } from './fixtures'
 
 describe('détail d’une session', () => {
   it('session Claude Code sans plan : progression et ETA affichent —', () => {
@@ -228,5 +228,16 @@ describe('surcouches', () => {
   it('aide : le tableau des touches', () => {
     const text = flat(helpLines()).join('\n')
     for (const s of ['AIDE', 'Tab', 'acquitter', 'quitter']) expect(text).toContain(s)
+  })
+})
+
+describe('graphique du détail', () => {
+  it('hauteur du graphique du détail selon le terminal', () => {
+    expect([detailChartRows('auto', 24), detailChartRows('auto', 40), detailChartRows('auto', 100), detailChartRows(6, 24)]).toEqual([4, 8, 10, 6])
+    const t = summaryLines(detail(), NOW, 100, 8).map((l) => l.map((s) => s.text).join(''))
+    expect(graphRows(t)).toBe(8)
+  })
+  it('4 lignes par défaut', () => {
+    expect(graphRows(flat(summaryLines(detail(), NOW, 100)))).toBe(4)
   })
 })

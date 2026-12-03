@@ -2,6 +2,7 @@
 import { sourceOf, type ClaudeUsageView, type EstimateInfo, type ProgressInfo, type RunKind, type SessionSource, type TodoItem } from '../shared/types'
 import type { RunningCounts, RunningItem } from '../shared/activity'
 import type { WaitReason } from '../src/alerts'
+import type { ChartRows } from '../src/settings'
 import { BUCKET_MS, RUN_KINDS, RUN_META, type SessionState } from '../src/state'
 import {
   aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, tokenRate, tokenTotals,
@@ -87,6 +88,8 @@ export interface OverviewVM {
   claude: ClaudeUsageView | null
   /** vrai si le prix d’un AIU manque et rendrait convertible au moins une session sans montant (invite pricing.json) */
   aiuPriceMissing: boolean
+  /** hauteur du graphique des tokens (`display.chartRows`) */
+  chartRows: ChartRows
 }
 
 export interface DetailVM {
@@ -215,7 +218,8 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
       return { ts: l.ts, sessionId: l.sessionId, name: s?.name ?? l.sessionId.slice(0, 8), color: s?.color ?? GONE_COLOR, text: l.text }
     }),
     logSeq: snap.eventSeq,
-    claude: snap.claude
+    claude: snap.claude,
+    chartRows: snap.settings.display.chartRows
   }
 }
 

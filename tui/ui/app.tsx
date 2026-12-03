@@ -7,7 +7,7 @@ import { clampLogScroll, initialNav, navReduce, type LogCtx, type NavAction, typ
 import { configKeyToCommand, keyToCommand } from '../keys'
 import { detailVM, overviewVM, type SessionRow } from '../view-model'
 import { footerLine, logPageSize, logView, overviewLines } from './overview-lines'
-import { detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
+import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
 import { helpLines, notificationLines } from './overlay-lines'
 import { CONFIG_ITEMS, configItemLine, configLines } from './config-lines'
 import { LineView } from './line-view'
@@ -110,7 +110,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   let scrolls = true
   if (d && view.screen.name === 'detail') {
     top = detailHeader(d, view.screen.tab, now)
-    body = view.screen.tab === 'summary' ? summaryLines(d, now, width) : view.screen.tab === 'tools' ? toolsLines(d, now, width) : logLines(d, width)
+    body = view.screen.tab === 'summary' ? summaryLines(d, now, width, detailChartRows(snap.settings.display.chartRows, termRows)) : view.screen.tab === 'tools' ? toolsLines(d, now, width) : logLines(d, width)
     footer = detailFooter(vm.unacked, width)
   } else {
     const all = overviewLines(vm, width, view.selectedId, termRows - 1, logView(vm, view))
