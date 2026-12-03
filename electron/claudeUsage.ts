@@ -37,6 +37,8 @@ export interface UsageDeps {
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const filled = (v: unknown): boolean => typeof v === 'string' && v.trim() !== ''
+/** Code de devise ISO 4217 (trois majuscules) : rien d'autre n'atteint l'affichage (ni séquence de contrôle). */
+const currencyCode = (v: unknown): v is string => typeof v === 'string' && /^[A-Z]{3}$/.test(v)
 
 export function detectClaudeMode(o: {
   env: NodeJS.ProcessEnv
@@ -61,10 +63,12 @@ function apiWindow(w: unknown): UsageWindow | null {
 /** `used_credits` et `monthly_limit` sont des centimes. */
 function apiExtra(e: unknown): Usage['extra'] {
   if (!isObj(e) || e.is_enabled !== true) return null
+  // devise absente : USD ; présente mais hors code ISO : ligne d'usage supplémentaire masquée
+  if (filled(e.currency) && !currencyCode(e.currency)) return null
   return {
     used: num(e.used_credits) ? e.used_credits / 100 : 0,
     limit: num(e.monthly_limit) ? e.monthly_limit / 100 : null,
-    currency: filled(e.currency) ? (e.currency as string) : 'USD'
+    currency: currencyCode(e.currency) ? e.currency : 'USD'
   }
 }
 
@@ -106,7 +110,7 @@ function stateView(v: unknown): Usage | undefined {
   const seven = stateWindow(v.seven)
   if (!five && !seven) return undefined
   const e = v.extra
-  const extra = isObj(e) && num(e.used) && typeof e.currency === 'string'
+  const extra = isObj(e) && num(e.used) && currencyCode(e.currency)
     ? { used: e.used, limit: num(e.limit) ? e.limit : null, currency: e.currency }
     : null
   return { five, seven, extra }

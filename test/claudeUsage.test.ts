@@ -246,6 +246,21 @@ describe('ClaudeUsageClient', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('fichier d’état avec une devise invalide : usage supplémentaire masqué, jauge gardée', async () => {
+    const { files, make } = setup()
+    files.set('/ng/claude-usage.json', JSON.stringify({
+      fetchedAt: NOW - 30_000,
+      view: { five: { pct: 40, resetsAt: null }, seven: null, extra: { used: 3, limit: null, currency: '\u001b]52;c;ZXZpbA==\u0007' } }
+    }))
+    const v = await make().tick()
+    expect(v).toMatchObject({ source: 'online', five: { pct: 40 }, extra: null })
+    files.set('/ng/claude-usage.json', JSON.stringify({
+      fetchedAt: NOW - 30_000,
+      view: { five: { pct: 40, resetsAt: null }, seven: null, extra: { used: 3, limit: null, currency: 'EUR' } }
+    }))
+    expect((await make().tick()).extra).toEqual({ used: 3, limit: null, currency: 'EUR' })
+  })
+
   it('format inattendu : jauge masquée (five et seven nuls), pas d’erreur levée', async () => {
     for (const body of [JSON.stringify({ foo: 1 }), 'pas du JSON']) {
       const { make } = setup({
@@ -283,6 +298,13 @@ describe('parseUtilization', () => {
     expect(parseUtilization({ five_hour: { utilization: 1 }, extra_usage: { is_enabled: true, used_credits: 0, monthly_limit: null } })?.extra)
       .toEqual({ used: 0, limit: null, currency: 'USD' })
     expect(parseUtilization({ five_hour: { utilization: 1 }, extra_usage: { is_enabled: false, used_credits: 10 } })?.extra).toBeNull()
+  })
+  it('devise hors code ISO à trois lettres : ligne d’usage supplémentaire masquée (aucune séquence de contrôle)', () => {
+    for (const currency of ['\u001b]52;c;ZXZpbA==\u0007', 'usd', 'EURO', 'E U', 'US\u009b']) {
+      const r = parseUtilization({ five_hour: { utilization: 1 }, extra_usage: { is_enabled: true, used_credits: 10, currency } })
+      expect(r?.five).toEqual({ pct: 1, resetsAt: null })
+      expect(r?.extra).toBeNull()
+    }
   })
   it('null sans utilization numérique', () => {
     expect(parseUtilization({ five_hour: { utilization: '12' }, seven_day: {} })).toBeNull()

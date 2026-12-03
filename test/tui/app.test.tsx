@@ -6,7 +6,7 @@ import { Store } from '../../src/state'
 import { DEFAULT_PRICING } from '../../shared/pricing'
 import type { FeedSnapshot } from '../../tui/feed'
 import { App, type FeedLike } from '../../tui/ui/app'
-import { LineView } from '../../tui/ui/line-view'
+import { LineView, stripControls } from '../../tui/ui/line-view'
 
 const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false, source: sourceOf(id) })
 
@@ -31,6 +31,22 @@ describe('App', () => {
   it('LineView applique le fond d’un segment', () => {
     const { lastFrame } = render(<LineView lines={[[{ text: 'abc', bg: '#16303d' }]]} />)
     expect(lastFrame()).toContain('abc')
+  })
+
+  it('stripControls retire les caractères de contrôle C0, DEL et C1, garde tabulation, saut de ligne et accents', () => {
+    expect(stripControls('a\u001b]52;c;ZXZpbA==\u0007b')).toBe('a]52;c;ZXZpbA==b')
+    expect(stripControls('\u001b[31mrouge\u001b[0m')).toBe('[31mrouge[0m')
+    expect(stripControls('x\u0000\u0008\u000b\u001f\u007f\u0080\u009by')).toBe('xy')
+    expect(stripControls('é ≈ — ✦\tfin\n')).toBe('é ≈ — ✦\tfin\n')
+  })
+
+  it('LineView n’émet aucune séquence d’échappement venue du texte (OSC 52, CSI)', () => {
+    const { lastFrame } = render(<LineView lines={[[{ text: 'todo \u001b]52;c;ZXZpbA==\u0007 \u009b2J fin' }]]} />)
+    const frame = lastFrame() ?? ''
+    expect(frame).toContain('fin')
+    expect(frame).not.toContain('\u001b]52')
+    expect(frame).not.toContain('\u0007')
+    expect(frame).not.toContain('\u009b')
   })
 
   it('Entrée ouvre le détail, Échap revient', async () => {
