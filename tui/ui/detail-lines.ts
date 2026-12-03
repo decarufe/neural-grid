@@ -67,7 +67,7 @@ const PER_HEAD = "TOKENS/MIN D'EXÉC."
 const SW_FIXED = 3 * SW.n + SW.tokens + SW.usd + SW.gap + SW.exec + 2 + PER_HEAD.length
 
 /** Coupe une ligne à `width` caractères (dernier caractère gardé remplacé par `…`). */
-function clipLine(line: Line, width: number): Line {
+export function clipLine(line: Line, width: number): Line {
   let room = width
   const out: Line = []
   for (const s of line) {

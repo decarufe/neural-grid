@@ -4,11 +4,12 @@ import { useInput, useStdout } from 'ink'
 import type { FeedSnapshot } from '../feed'
 import type { Settings } from '../../src/settings'
 import { clampLogScroll, initialNav, navReduce, type LogCtx, type NavAction, type NavState } from '../nav'
-import { keyToCommand } from '../keys'
+import { configKeyToCommand, keyToCommand } from '../keys'
 import { detailVM, overviewVM, type SessionRow } from '../view-model'
 import { footerLine, logPageSize, logView, overviewLines } from './overview-lines'
 import { detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
 import { helpLines, notificationLines } from './overlay-lines'
+import { CONFIG_ITEMS, configItemLine, configLines } from './config-lines'
 import { LineView } from './line-view'
 import { C, type Line, type Seg } from './lines'
 import { UNITS } from '../../src/cost'
@@ -29,7 +30,7 @@ export interface FeedLike {
 const CHROME_ROWS = 5
 
 function detailFooter(unacked: number): Line {
-  const keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['?', 'aide'], ['q', 'quitter']]
+  const keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
   return keys.flatMap(([k, label], i): Seg[] => [{ text: (i ? ' ' : '') + `[${k}]`, color: C.title }, { text: ' ' + label, color: C.label }])
 }
 
@@ -71,6 +72,18 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     })
 
   useInput((input, key) => {
+    if (view.overlay === 'config') {
+      const cfg = configKeyToCommand(input, key)
+      if (!cfg) return
+      if (cfg.type === 'quit') onQuit()
+      else if (cfg.type === 'cfg-change') {
+        const item = CONFIG_ITEMS[view.configCursor]
+        const forced: Partial<Record<string, string>> = snap.forced
+        // un réglage imposé par une option de la ligne de commande n'est pas modifiable ici
+        if (item && !forced[item.path]) feed.updateSettings((s) => item.step(s, cfg.dir, cfg.wrap))
+      } else dispatch(cfg)
+      return
+    }
     const cmd = keyToCommand(input, key)
     if (!cmd) return
     if (cmd.type === 'quit') onQuit()
@@ -98,7 +111,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     scrolls = false
   }
   if (view.overlay !== 'none') {
-    body = view.overlay === 'help' ? helpLines() : notificationLines(snap.notices, now)
+    body = view.overlay === 'help' ? helpLines() : view.overlay === 'config' ? configLines(snap.settings, snap.forced, view.configCursor, width, snap.configFile) : notificationLines(snap.notices, now)
     scrolls = true
   }
 
@@ -109,7 +122,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   if (scrolls) {
     const max = Math.max(0, body.length - height)
     maxScrollRef.current = max
-    const scroll = Math.min(view.scroll, max)
+    const scroll = view.overlay === 'config' ? Math.min(max, Math.max(0, configItemLine(view.configCursor) - height + 1)) : Math.min(view.scroll, max)
     shown = body.slice(scroll, scroll + height)
   } else maxScrollRef.current = 0
   return <LineView lines={[...top, ...shown, footer]} />

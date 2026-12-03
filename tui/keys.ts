@@ -20,9 +20,28 @@ export function keyToCommand(input: string, key: Key): Command | null {
     case 'n': return { type: 'overlay', which: 'notifications' }
     case 'a': return { type: 'ack' }
     case 'd': return { type: 'demo' }
+    case 'c': return { type: 'overlay', which: 'config' }
     case 'u': return { type: 'unit' }
     case 'q': return { type: 'quit' }
   }
+  return null
+}
+
+export type ConfigCommand =
+  | { type: 'cfg-move'; dir: 1 | -1 }
+  | { type: 'cfg-change'; dir: 1 | -1; wrap: boolean }
+  | { type: 'back' }
+  | { type: 'quit' }
+
+/** Touches de la page de configuration (elles remplacent celles de `keyToCommand` tant qu'elle est ouverte). */
+export function configKeyToCommand(input: string, key: Key): ConfigCommand | null {
+  if (key.upArrow || input === 'k') return { type: 'cfg-move', dir: -1 }
+  if (key.downArrow || input === 'j') return { type: 'cfg-move', dir: 1 }
+  if (key.return || input === ' ') return { type: 'cfg-change', dir: 1, wrap: true }
+  if (key.leftArrow) return { type: 'cfg-change', dir: -1, wrap: false }
+  if (key.rightArrow) return { type: 'cfg-change', dir: 1, wrap: false }
+  if (key.escape || input === 'c') return { type: 'back' }
+  if (input === 'q') return { type: 'quit' }
   return null
 }
 
@@ -41,5 +60,6 @@ export const KEY_HELP: [string, string][] = [
   ['a', 'acquitter les alertes et les notifications'],
   ['d', 'basculer entre le live et la démo'],
   ['u', 'unité : tokens → AIU → $'],
+  ['c', 'configuration (réglages partagés avec le dashboard)'],
   ['q', 'quitter']
 ]

@@ -1,5 +1,6 @@
 // Navigation de la TUI : écran courant, sélection (suivie par id), surcouche, défilement, focus du journal. Réducteur pur.
 import type { SessionRow } from './view-model'
+import { CONFIG_ITEMS } from './ui/config-lines'
 
 export type DetailTab = 'summary' | 'tools' | 'log'
 export type Screen = { name: 'overview' } | { name: 'detail'; id: string; tab: DetailTab }
@@ -7,8 +8,10 @@ export type Screen = { name: 'overview' } | { name: 'detail'; id: string; tab: D
 export interface NavState {
   screen: Screen
   selectedId: string | null
-  overlay: 'none' | 'help' | 'notifications'
+  overlay: 'none' | 'help' | 'notifications' | 'config'
   scroll: number
+  /** page de configuration : réglage sélectionné */
+  configCursor: number
   /** vue globale : ce qui reçoit ↑↓ et PgPréc/PgSuiv */
   focus: 'sessions' | 'log'
   /** lignes du journal combiné au-dessus de la plus récente */
@@ -30,7 +33,8 @@ export type NavAction =
   | { type: 'back' }
   | { type: 'jump'; index: number }
   | { type: 'tab'; dir: 1 | -1 }
-  | { type: 'overlay'; which: 'help' | 'notifications' }
+  | { type: 'overlay'; which: 'help' | 'notifications' | 'config' }
+  | { type: 'cfg-move'; dir: 1 | -1 }
   | { type: 'page'; dir: 1 | -1 }
   | { type: 'home' }
   | { type: 'sync' }
@@ -38,7 +42,7 @@ export type NavAction =
 export const TABS: DetailTab[] = ['summary', 'tools', 'log']
 
 export const initialNav: NavState = {
-  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, focus: 'sessions', logScroll: 0, logSeq: 0
+  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, configCursor: 0, focus: 'sessions', logScroll: 0, logSeq: 0
 }
 
 /** sans contexte (tests, appels anciens) : une page de 10 lignes */
@@ -127,6 +131,11 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
       if (logOn) return moveLog(state, 0, ctx)
       return scrolling && state.scroll !== 0 ? { ...state, scroll: 0 } : state
     case 'overlay':
-      return { ...state, overlay: state.overlay === action.which ? 'none' : action.which, scroll: 0 }
+      return { ...state, overlay: state.overlay === action.which ? 'none' : action.which, scroll: 0, configCursor: 0 }
+    case 'cfg-move': {
+      if (state.overlay !== 'config') return state
+      const configCursor = Math.max(0, Math.min(CONFIG_ITEMS.length - 1, state.configCursor + action.dir))
+      return configCursor === state.configCursor ? state : { ...state, configCursor }
+    }
   }
 }

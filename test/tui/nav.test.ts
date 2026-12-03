@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { clampLogScroll, initialNav, navReduce, type NavAction, type NavState } from '../../tui/nav'
+import { CONFIG_ITEMS } from '../../tui/ui/config-lines'
 import { row } from './fixtures'
 
 const rows = [row({ id: 'a', index: 1 }), row({ id: 'b', index: 2 }), row({ id: 'c', index: 3 })]
@@ -149,5 +150,24 @@ describe('navigation', () => {
     const ok = { ...s, logScroll: 3 }
     expect(clampLogScroll(ok, { logSeq: 100, logPage: 10 }, 60)).toBe(ok)
     expect(clampLogScroll(initialNav, { logSeq: 100, logPage: 10 }, 0)).toBe(initialNav)
+  })
+
+  it('surcouche de configuration : curseur borné, Échap ferme', () => {
+    let s = navReduce(initialNav, { type: 'overlay', which: 'config' }, [])
+    expect(s).toMatchObject({ overlay: 'config', configCursor: 0 })
+    for (let i = 0; i < 20; i++) s = navReduce(s, { type: 'cfg-move', dir: 1 }, [])
+    expect(s.configCursor).toBe(CONFIG_ITEMS.length - 1)
+    for (let i = 0; i < 20; i++) s = navReduce(s, { type: 'cfg-move', dir: -1 }, [])
+    expect(s.configCursor).toBe(0)
+    expect(navReduce(s, { type: 'back' }, []).overlay).toBe('none')
+  })
+  it('le curseur de configuration repart de 0 à la réouverture', () => {
+    let s = navReduce(initialNav, { type: 'overlay', which: 'config' }, [])
+    s = navReduce(s, { type: 'cfg-move', dir: 1 }, [])
+    s = navReduce(navReduce(s, { type: 'back' }, []), { type: 'overlay', which: 'config' }, [])
+    expect(s.configCursor).toBe(0)
+  })
+  it('cfg-move hors de la configuration ne fait rien', () => {
+    expect(navReduce(initialNav, { type: 'cfg-move', dir: 1 }, [])).toBe(initialNav)
   })
 })

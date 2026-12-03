@@ -11,7 +11,7 @@ import { LineView, stripControls } from '../../tui/ui/line-view'
 
 const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false, source: sourceOf(id) })
 
-function fakeFeed(): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn>; updateSettings: ReturnType<typeof vi.fn> } {
+function fakeFeed(over: Partial<FeedSnapshot> = {}): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn>; updateSettings: ReturnType<typeof vi.fn> } {
   const store = new Store()
   const now = Date.now()
   store.setInfos([info('alpha-svc', now), info('beta-app', now - 60_000)])
@@ -19,7 +19,8 @@ function fakeFeed(): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: Return
     mode: 'live', settings: defaultSettings(), forced: {}, configFile: '/c/config.json', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null,
     source: { home: '/h', retentionMin: 60, claudeRoot: null },
     eventSeq: 0,
-    events: () => []
+    events: () => [],
+    ...over
   }
   return { mode: 'live', snapshot: () => snap, onChange: () => () => {}, ack: vi.fn(), setMode: vi.fn(), updateSettings: vi.fn() }
 }
@@ -71,6 +72,45 @@ describe('App', () => {
     stdin.write('u')
     const s = defaultSettings(); feed.updateSettings.mock.calls[0][0](s)
     expect(s.cost.unit).toBe('usd')
+  })
+
+  it('c ouvre la configuration ; Entrée écrit ; réglage forcé ignoré ; Échap ferme', async () => {
+    const feed = fakeFeed({ forced: { 'sessions.retentionMin': '--retention' } })
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    await tick()
+    stdin.write('c'); await tick()
+    expect(lastFrame()).toContain('CONFIGURATION')
+    expect(lastFrame()).toContain('/c/config.json')
+    expect(lastFrame()).toContain('forcé par --retention')
+    stdin.write('\r'); await tick()
+    const s = defaultSettings(); feed.updateSettings.mock.calls[0][0](s); expect(s.sessions.autoDiscover).toBe(false)
+    stdin.write('\u001B[B'); await tick(); stdin.write('\u001B[B'); await tick()
+    stdin.write('\r'); await tick() // Rétention, forcée
+    stdin.write('\u001B[C'); await tick()
+    expect(feed.updateSettings).toHaveBeenCalledTimes(1)
+    stdin.write('\u001B[B'); await tick(); stdin.write('\u001B[C'); await tick() // Sessions Claude Code, flèche droite
+    expect(feed.updateSettings).toHaveBeenCalledTimes(2)
+    stdin.write('\u001B'); await tick()
+    expect(lastFrame()).not.toContain('CONFIGURATION')
+  })
+
+  it('le défilement de la configuration garde le réglage choisi visible', async () => {
+    const { lastFrame, stdin } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
+    await tick()
+    stdin.write('c'); await tick()
+    for (let i = 0; i < 9; i++) { stdin.write('j'); await tick() }
+    expect(lastFrame()).toContain('▸ Lignes conservées')
+  })
+
+  it('c ferme aussi la configuration ; le pied du détail rappelle c', async () => {
+    const { lastFrame, stdin } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
+    await tick()
+    stdin.write('c'); await tick()
+    expect(lastFrame()).toContain('CONFIGURATION')
+    stdin.write('c'); await tick()
+    expect(lastFrame()).not.toContain('CONFIGURATION')
+    stdin.write('\r'); await tick()
+    expect(lastFrame()).toContain('[c] config')
   })
 
   it('u fait défiler l’unité : AIU → $ → TOKENS → AIU, dans la vue globale comme dans le détail', async () => {

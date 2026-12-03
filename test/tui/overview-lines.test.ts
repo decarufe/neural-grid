@@ -187,6 +187,11 @@ describe("lignes de la vue globale", () => {
     for (const k of ["[Entrée] détail", "[1-9] aller", "[d] démo", "[u] unité"]) expect(full).toContain(k);
   });
 
+  it("le pied rappelle la touche c, avant l’aide", () => {
+    const foot = flat(overviewLines(overview(), 200, null)).at(-1)!;
+    expect(foot).toContain("[c] config [?] aide");
+  });
+
   it("le pied rappelle la touche u", () => {
     expect(flat(overviewLines(overview(), 200, null)).at(-1)).toContain("[u] unité");
   });
