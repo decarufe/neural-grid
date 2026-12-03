@@ -1,17 +1,20 @@
 import type { NeuralApi } from '../shared/types'
-import { readLegacySettings, safeStorage, SettingsStore } from './settings'
+import { clearLegacySettings, readLegacySettings, safeStorage, SettingsStore } from './settings'
 
 // Pont entre le renderer et le fichier de configuration : tout passe par le processus principal (IPC).
 
 let current: SettingsStore | null = null
 
 /** Charge les réglages (l'ancien stockage local est transmis pour la migration) et branche écritures et échos. */
-export async function bootSettings(api: NeuralApi | undefined, storage: Pick<Storage, 'getItem'> | null = safeStorage()): Promise<SettingsStore> {
+export async function bootSettings(api: NeuralApi | undefined, storage: Pick<Storage, 'getItem' | 'removeItem'> | null = safeStorage()): Promise<SettingsStore> {
   const legacy = readLegacySettings(storage)
   if (!api) return (current = new SettingsStore(legacy))
   let initial: unknown = legacy
   try {
     initial = await api.getSettings(legacy)
+    // Le processus principal a migré l'ancien réglage (ou le fichier existe déjà) : la clé ne doit plus resservir,
+    // sinon la migration se rejouerait si `config.json` était supprimé.
+    if (legacy !== null) clearLegacySettings(storage)
   } catch {
     /* processus principal injoignable : on garde l'ancien réglage */
   }

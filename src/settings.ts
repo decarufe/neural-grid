@@ -462,6 +462,15 @@ export function readLegacySettings(storage: Pick<Storage, 'getItem'> | null = sa
   }
 }
 
+/** Efface l'ancien réglage du stockage local (migration faite). Sans effet si le stockage est absent ou refuse. */
+export function clearLegacySettings(storage: Pick<Storage, 'removeItem'> | null = safeStorage()): void {
+  try {
+    storage?.removeItem(LEGACY_KEY)
+  } catch {
+    // stockage inaccessible : la clé restera, sans conséquence (le fichier existe)
+  }
+}
+
 export function safeStorage(): Storage | null {
   try {
     return typeof localStorage !== 'undefined' ? localStorage : null

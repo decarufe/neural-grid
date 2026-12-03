@@ -12,6 +12,9 @@ class MemoryStorage {
   setItem(k: string, v: string) {
     this.data.set(k, v)
   }
+  removeItem(k: string) {
+    this.data.delete(k)
+  }
 }
 
 describe('SettingsStore', () => {
@@ -83,5 +86,19 @@ describe('bootSettings', () => {
   it('sans api : ancien réglage seul', async () => {
     const m = new MemoryStorage(); m.setItem('neuralgrid.settings.v1', '{"volume":0.3}')
     expect((await bootSettings(undefined, m)).value.volume).toBe(0.3)
+  })
+  it('migration réussie : ancienne clé effacée, un lancement suivant n’envoie plus rien', async () => {
+    const m = new MemoryStorage(); m.setItem('neuralgrid.settings.v1', '{"volume":0.2}')
+    const api = { getSettings: vi.fn(async () => ({ version: 1, volume: 0.2 })), patchSettings: vi.fn(), onSettings: () => () => {} }
+    await bootSettings(api as unknown as NeuralApi, m)
+    expect(m.getItem('neuralgrid.settings.v1')).toBeNull()
+    await bootSettings(api as unknown as NeuralApi, m)
+    expect(api.getSettings).toHaveBeenLastCalledWith(null)
+  })
+  it('IPC en échec ou sans api : ancienne clé conservée', async () => {
+    const m = new MemoryStorage(); m.setItem('neuralgrid.settings.v1', '{"volume":0.2}')
+    await bootSettings({ getSettings: async () => { throw new Error('ipc') }, patchSettings: vi.fn(), onSettings: () => () => {} } as unknown as NeuralApi, m)
+    await bootSettings(undefined, m)
+    expect(m.getItem('neuralgrid.settings.v1')).not.toBeNull()
   })
 })
