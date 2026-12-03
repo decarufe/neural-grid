@@ -124,6 +124,32 @@ export interface CommandRef {
   shellOutput?: LineRef
 }
 
+/** Raison pour laquelle la sortie d'une commande ne peut pas être montrée. */
+export type CommandUnavailable = 'désactivé' | 'introuvable' | 'trop volumineux' | 'format inconnu'
+
+/**
+ * Vue d'une commande, lue à la demande dans le transcript, déjà nettoyée et bornée. Affichage seulement : jamais mise
+ * dans le `Store`, les événements, les journaux ni sur disque.
+ */
+export interface CommandView {
+  /** texte complet (au plus 200 lignes) */
+  command: string
+  /** lignes de la commande au-delà des 200 premières */
+  commandHidden: number
+  cwd: string
+  since: number
+  durationMs: number
+  state: 'running' | 'ok' | 'failed' | 'interrupted'
+  exitCode?: number
+  agentId?: string
+  /** dernières lignes de la sortie, chacune d'au plus 1 000 caractères */
+  lines: string[]
+  /** lignes de sortie masquées au début */
+  hiddenBefore: number
+}
+
+export type CommandDetail = CommandView | { unavailable: CommandUnavailable }
+
 /** Échantillon de charge de l'ordinateur local (1 Hz), calculé dans le processus principal. */
 export interface SysMetrics {
   ts: number

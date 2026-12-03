@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import type {
   AppConfig,
   AvailableSession,
+  CommandDetail,
   CommandRef,
   EstimateInfo,
   NeuralEvent,
@@ -18,6 +19,7 @@ import {
   indexCopilotRaw,
   indexEvents,
 } from "./commandIndex";
+import { readCommandDetail } from "./commandDetail";
 import {
   createContext,
   normalize,
@@ -470,6 +472,22 @@ export class SessionManager {
   /** Emplacement d'une commande dans le journal de la session (métadonnée, jamais envoyée au renderer). */
   commandRef(sessionId: string, callId: string): CommandRef | undefined {
     return this.tracked.get(sessionId)?.commands.get(callId);
+  }
+
+  /**
+   * Texte complet et sortie d'une commande, lus à la demande dans le transcript pour l'affichage seulement (exception
+   * encadrée à « métadonnées seulement ») : rien n'est gardé ni journalisé.
+   */
+  async commandDetail(
+    sessionId: string,
+    callId: string,
+    opts: { maxLines: number; enabled: boolean },
+  ): Promise<CommandDetail> {
+    if (!opts.enabled) return { unavailable: "désactivé" };
+    const t = this.tracked.get(sessionId);
+    const ref = t?.commands.get(callId);
+    if (!t || !ref) return { unavailable: "introuvable" };
+    return readCommandDetail(ref, { cwd: t.info.cwd, now: Date.now(), ...opts });
   }
 
   /** Commandes de la session dont la fin n'a pas encore été vue, de la plus ancienne à la plus récente. */
