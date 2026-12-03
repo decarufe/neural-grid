@@ -1,5 +1,6 @@
 import type { Category } from '../shared/types'
 import { UNITS, type Unit } from './cost'
+import { diffSettings, type PatchOp } from './settings-patch'
 
 // ---------- événements sonores ----------
 
@@ -385,41 +386,54 @@ export function setSessionsTracked(s: Settings, ids: readonly string[], on: bool
 
 // ---------- stockage ----------
 
-const KEY = 'neuralgrid.settings.v1'
+/** Clé de l'ancien stockage local (avant `config.json`) : lue une fois pour la migration. */
+const LEGACY_KEY = 'neuralgrid.settings.v1'
 
 export type Listener = (s: Settings) => void
+/** Reçoit les modifications (feuille par feuille) à enregistrer ; une promesse renvoie les réglages relus du fichier. */
+export type SettingsSink = (ops: PatchOp[]) => Promise<unknown> | void
 
-/** Réglages de l'utilisateur : lus au démarrage, sauvegardés à chaque modification (localStorage si disponible). */
+/** Réglages de l'utilisateur : en mémoire ; chaque modification part vers le puits (fichier de configuration). */
 export class SettingsStore {
   value: Settings
   private listeners = new Set<Listener>()
+  private pending = 0
 
-  constructor(private storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeStorage()) {
-    this.value = sanitizeSettings(this.read())
+  constructor(initial: unknown = null, private sink: SettingsSink | null = null) {
+    this.value = sanitizeSettings(initial)
   }
 
-  private read(): unknown {
-    try {
-      const t = this.storage?.getItem(KEY)
-      return t ? JSON.parse(t) : null
-    } catch {
-      return null
-    }
-  }
-
-  private save() {
-    try {
-      this.storage?.setItem(KEY, JSON.stringify(this.value))
-    } catch {
-      /* stockage indisponible (mode privé, quota…) : les réglages valent pour cette exécution */
-    }
-  }
-
-  /** Modifie les réglages, valide le résultat, sauvegarde et prévient les abonnés. */
+  /** Modifie les réglages, valide le résultat, prévient les abonnés puis envoie les feuilles modifiées au puits. */
   update(mutate: (s: Settings) => void): void {
-    mutate(this.value)
-    this.value = sanitizeSettings(this.value)
-    this.save()
+    const before = this.value
+    const draft = structuredClone(before)
+    mutate(draft)
+    const after = sanitizeSettings(draft)
+    const ops = diffSettings(before, after)
+    if (ops.length === 0) return
+    this.value = after
+    for (const l of this.listeners) l(this.value)
+    const result = this.sink?.(ops)
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      this.pending++
+      ;(result as Promise<unknown>).then(
+        (written) => {
+          this.pending--
+          if (this.pending === 0) this.replace(written)
+        },
+        () => {
+          this.pending-- // écriture refusée : la valeur locale vaut pour cette exécution
+        }
+      )
+    }
+  }
+
+  /** Remplace les réglages par ceux du fichier (écho, relecture) ; ignoré pendant une écriture ; jamais renvoyé au puits. */
+  replace(next: unknown): void {
+    if (this.pending > 0) return
+    const value = sanitizeSettings(next)
+    if (JSON.stringify(value) === JSON.stringify(this.value)) return
+    this.value = value
     for (const l of this.listeners) l(this.value)
   }
 
@@ -438,7 +452,17 @@ export class SettingsStore {
   }
 }
 
-function safeStorage(): Storage | null {
+/** Ancien réglage du stockage local (JSON brut), `null` s'il est absent, illisible ou sans stockage. */
+export function readLegacySettings(storage: Pick<Storage, 'getItem'> | null = safeStorage()): unknown {
+  try {
+    const t = storage?.getItem(LEGACY_KEY)
+    return t ? JSON.parse(t) : null
+  } catch {
+    return null
+  }
+}
+
+export function safeStorage(): Storage | null {
   try {
     return typeof localStorage !== 'undefined' ? localStorage : null
   } catch {

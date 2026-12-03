@@ -9,6 +9,8 @@ import { DemoEngine } from './demo'
 import { SysMonitor } from './sysmon'
 import { loadPricing, neuralHome, savePricing, watchPricing } from './pricing'
 import { ClaudeUsageClient, claudeConfig, usageOptions, type ClaudeConfig } from './claudeUsage'
+import { migrateConfig, readConfig, watchConfig, writeConfig } from './config'
+import { parsePatch } from '../src/settings-patch'
 import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../shared/pricing'
 
 const sys = new SysMonitor()
@@ -19,6 +21,7 @@ let current: 'live' | 'demo' | null = null
 /** Derniers tarifs lus dans `pricing.json` (défauts tant que la lecture n'a pas abouti). */
 let pricing: Pricing = DEFAULT_PRICING
 let stopPricing: (() => void) | null = null
+let stopConfig: (() => void) | null = null
 
 // File d'attente d'événements envoyée par lots de 50 ms.
 let queue: NeuralEvent[] = []
@@ -254,6 +257,13 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
         .then(setPricing)
         .catch((err) => console.error('[neural] tarifs non enregistrés', err))
     })
+    // Réglages du dashboard : `config.json` est lu et écrit ici seulement, le renderer n'accède pas au disque.
+    ipcMain.handle('neural:get-settings', async (_e, legacy: unknown) => {
+      let r = await readConfig()
+      if (r.status === 'missing' && (await migrateConfig(legacy))) r = await readConfig()
+      return r.settings
+    })
+    ipcMain.handle('neural:patch-settings', (_e, ops: unknown) => writeConfig(parsePatch(ops)))
     ipcMain.handle('neural:list-sessions', () => live.listAvailable())
     ipcMain.handle('neural:refresh-sessions', async () => {
       await live.refresh()
@@ -283,6 +293,7 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
     sys.start((m) => send('neural:sys', m))
     loadPricing().then(setPricing).catch(() => {})
     stopPricing = watchPricing(setPricing)
+    stopConfig = watchConfig((r) => send('neural:settings', r.settings))
     setInterval(evaluateMode, 3000)
     setInterval(tickUsage, USAGE_MS)
     createWindow()
@@ -295,6 +306,7 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
     demo.stop()
     sys.stop()
     stopPricing?.()
+    stopConfig?.()
     app.quit()
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())

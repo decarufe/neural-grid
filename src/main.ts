@@ -1,8 +1,7 @@
-import './style.css'
-import './alerts.css'
 import type { NeuralApi, NeuralEvent } from '../shared/types'
 import { Store } from './state'
-import { SettingsStore, setSessionsTracked, type Settings } from './settings'
+import { setSessionsTracked, type Settings } from './settings'
+import { rendererSettings } from './settings-bridge'
 import { ContextMenu } from './ui/context-menu'
 import { SoundEngine } from './audio'
 import { AlertManager } from './alerts'
@@ -23,7 +22,7 @@ declare global {
 }
 
 const api = window.neural
-const settings = new SettingsStore()
+const settings = rendererSettings()
 // Les couleurs doivent être en place avant la création des sessions et des nœuds
 applyTheme(settings.value)
 const store = new Store()

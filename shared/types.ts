@@ -233,6 +233,12 @@ export interface NeuralApi {
   onPricing(cb: (p: Pricing) => void): () => void
   /** utilisation de l'abonnement Claude (canal `neural:claude-usage`) : vue nettoyée, jamais le jeton */
   onClaudeUsage(cb: (v: ClaudeUsageView) => void): () => void
+  /** réglages de `config.json` (lus par le processus principal) ; `legacy` : ancien stockage local, migré si le fichier n'existe pas */
+  getSettings(legacy: unknown): Promise<unknown>
+  /** enregistre des modifications feuille par feuille ; renvoie les réglages relus du fichier */
+  patchSettings(ops: unknown[]): Promise<unknown>
+  /** réglages envoyés à chaque changement du fichier (autre client, édition manuelle) */
+  onSettings(cb: (settings: unknown) => void): () => void
   setMode(mode: 'auto' | 'demo'): void
   setDemoSpeed(speed: number): void
   setConfig(cfg: AppConfig): void

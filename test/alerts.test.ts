@@ -8,16 +8,6 @@ import { AlertManager, QUESTION_TOOLS, type AlertSink, type AlertView } from '..
 import { defaultSettings, EVENTS, nearestRetention, RETENTION_STEPS, retentionText, SettingsStore, sanitizeSettings, SOUND_IDS } from '../src/settings'
 import { PRESETS, soundDuration } from '../src/audio'
 
-class MemoryStorage {
-  data = new Map<string, string>()
-  getItem(k: string) {
-    return this.data.get(k) ?? null
-  }
-  setItem(k: string, v: string) {
-    this.data.set(k, v)
-  }
-}
-
 describe('réglages', () => {
   it('valeurs par défaut : un son par événement, volumes plus forts pour les alertes critiques', () => {
     const d = defaultSettings()
@@ -67,27 +57,15 @@ describe('réglages', () => {
     expect(sanitizeSettings({ display: { logKeep: 'beaucoup' } }).display.logKeep).toBe(500)
     expect(sanitizeSettings({ display: { chartRows: 'grand' } }).display.chartRows).toBe('auto')
   })
-  it('SettingsStore : persistance, notification, réinitialisation, stockage illisible', () => {
-    const storage = new MemoryStorage()
-    const a = new SettingsStore(storage)
-    let calls = 0
-    a.onChange(() => calls++)
-    a.update((s) => {
-      s.volume = 0.25
-      s.sounds.idle.sound = 'ping'
-    })
-    expect(calls).toBe(1)
-    const b = new SettingsStore(storage) // relecture
-    expect(b.value.volume).toBe(0.25)
-    expect(b.value.sounds.idle.sound).toBe('ping')
-    b.reset('sounds')
-    expect(b.value.sounds.idle.sound).toBe('chime')
-    expect(b.value.volume).toBe(0.25)
-    b.reset()
-    expect(b.value.volume).toBe(defaultSettings().volume)
-    storage.setItem('neuralgrid.settings.v1', '{pas du json')
-    expect(new SettingsStore(storage).value).toEqual(defaultSettings())
-    expect(new SettingsStore(null).value).toEqual(defaultSettings()) // sans stockage
+  it('SettingsStore : reset d’une section ou de tout, sur un magasin en mémoire', () => {
+    const st = new SettingsStore({ volume: 0.25, sounds: { idle: { sound: 'ping' } } })
+    expect(st.value.sounds.idle.sound).toBe('ping')
+    st.reset('sounds')
+    expect(st.value.sounds.idle.sound).toBe('chime')
+    expect(st.value.volume).toBe(0.25)
+    st.reset()
+    expect(st.value.volume).toBe(defaultSettings().volume)
+    expect(new SettingsStore().value).toEqual(defaultSettings())
   })
   it('chaque son proposé est défini ; la gravité détermine l’intrusion par défaut', () => {
     for (const id of SOUND_IDS) expect(PRESETS[id]).toBeDefined()
@@ -120,7 +98,7 @@ describe('AlertManager', () => {
   function setup(over: (s: ReturnType<typeof defaultSettings>) => void = () => {}) {
     const store = new Store()
     store.setInfos([info('a'), info('b', { dormant: true })])
-    const settings = new SettingsStore(new MemoryStorage())
+    const settings = new SettingsStore()
     settings.update(over)
     const played: string[] = []
     const toasts: string[] = []

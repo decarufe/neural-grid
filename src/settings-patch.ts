@@ -84,7 +84,8 @@ export function parsePatch(raw: unknown): PatchOp[] {
     if (ops.length >= MAX_OPS) break
     if (!isRecord(o) || typeof o.path !== 'string') continue
     if (o.op === 'set') {
-      if (PATH.test(o.path) && !isForbidden(o.path)) ops.push({ op: 'set', path: o.path, value: o.value })
+      // les listes ne se modifient que par add/remove
+      if (PATH.test(o.path) && !isForbidden(o.path) && !LIST_PATHS.includes(o.path)) ops.push({ op: 'set', path: o.path, value: o.value })
     } else if (o.op === 'add' || o.op === 'remove') {
       if (LIST_PATHS.includes(o.path) && typeof o.id === 'string' && o.id.length >= 1 && o.id.length <= 128) {
         ops.push({ op: o.op, path: o.path as ListPath, id: o.id })

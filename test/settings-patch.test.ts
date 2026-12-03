@@ -45,6 +45,8 @@ describe('parsePatch', () => {
       { op: 'set', path: 'theme.constructor', value: 1 },
       { op: 'set', path: 'volume', value: 0.5 },
       { op: 'add', path: 'volume', id: 'x' },
+      { op: 'set', path: 'sessions.pinned', value: ['a'] },
+      { op: 'set', path: 'sessions.hidden', value: [] },
       { op: 'add', path: 'sessions.pinned', id: 's1' },
       { op: 'remove', path: 'sessions.hidden', id: 42 },
       'junk'
