@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { bar, optionalColumns } from "../../tui/ui/lines";
 import { overviewLines } from "../../tui/ui/overview-lines";
 import { flat, overview, row, SERIES } from "./fixtures";
-import { C } from "../../tui/ui/lines";
+import { C, SELECTED_BG } from "../../tui/ui/lines";
 
 describe("lignes de la vue globale", () => {
   it("bar et colonnes optionnelles", () => {
@@ -39,9 +39,20 @@ describe("lignes de la vue globale", () => {
     )!;
     expect(apiLine.startsWith(" ▸")).toBe(true);
     const apiSegs = lines[flat(lines).indexOf(apiLine)];
-    expect(apiSegs.every((s) => s.inverse)).toBe(true);
+    expect(apiSegs.every((s) => s.bg === SELECTED_BG)).toBe(true);
     const webLine = flat(lines).find((l) => l.includes("web-ui"))!;
     expect(webLine.startsWith("   ")).toBe(true);
+  });
+
+  it("la ligne sélectionnée a un fond teinté, sans vidéo inverse", () => {
+    const lines = overviewLines(overview(), 120, "web");
+    const sel = lines.find((l) => l.some((s) => s.text.includes(" ▸ ")))!;
+    expect(sel.every((s) => s.bg === SELECTED_BG)).toBe(true);
+    expect(sel.some((s) => s.inverse)).toBe(false);
+    const other = lines.find(
+      (l) => l.some((s) => s.text.includes("api-server")) && l !== sel,
+    )!;
+    expect(other.some((s) => s.bg)).toBe(false);
   });
 
   it("à 70 colonnes, sans modèle, contexte ni activité", () => {

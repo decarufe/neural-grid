@@ -4,6 +4,7 @@ import type { SessionInfo } from '../../shared/types'
 import { Store } from '../../src/state'
 import type { FeedSnapshot } from '../../tui/feed'
 import { App, type FeedLike } from '../../tui/ui/app'
+import { LineView } from '../../tui/ui/line-view'
 
 const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false })
 
@@ -23,6 +24,11 @@ const tick = () => new Promise((r) => setTimeout(r, 60))
 
 describe('App', () => {
   afterEach(() => cleanup())
+
+  it('LineView applique le fond d’un segment', () => {
+    const { lastFrame } = render(<LineView lines={[[{ text: 'abc', bg: '#16303d' }]]} />)
+    expect(lastFrame()).toContain('abc')
+  })
 
   it('Entrée ouvre le détail, Échap revient', async () => {
     const { lastFrame, stdin } = render(<App feed={fakeFeed()} onQuit={() => {}} />)

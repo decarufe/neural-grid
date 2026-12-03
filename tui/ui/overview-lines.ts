@@ -12,6 +12,7 @@ import {
   kv,
   optionalColumns,
   pct,
+  SELECTED_BG,
   STATUS_STYLE,
   type ColumnId,
   type Line,
@@ -300,7 +301,7 @@ function rowLine(r: SessionRow, lay: Layout, selected: boolean): Line {
       { text: r.activity, color: C.label },
     );
   }
-  if (selected) for (const s of segs) s.inverse = true;
+  if (selected) for (const s of segs) s.bg = SELECTED_BG;
   return segs;
 }
 

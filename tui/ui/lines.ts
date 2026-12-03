@@ -7,6 +7,7 @@ export interface Seg {
   bold?: boolean
   dim?: boolean
   inverse?: boolean
+  bg?: string
 }
 export type Line = Seg[]
 
@@ -20,6 +21,9 @@ export const C = {
   label: '#9fb3c8',
   text: '#e6f7ff'
 } as const
+
+/** Fond de la ligne de session sélectionnée (teinté, lisible avec toutes les couleurs de statut). */
+export const SELECTED_BG = '#16303d'
 
 /** Barre de progression : '█' plein, '░' vide ; ratio borné à 0..1. */
 export function bar(ratio: number, width: number): string {
