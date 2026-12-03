@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, writeFileSync, appendFileSync, promises } from 'node:fs'
+import { mkdtempSync, writeFileSync, appendFileSync, readFileSync, promises } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { classifyRun, classifyTool, patchFiles, resolvePath, withPaths } from '../electron/classify'
@@ -162,6 +162,25 @@ describe('LineTailer', () => {
   })
   it('fichier absent → aucune ligne', async () => {
     expect(await new LineTailer(join(tmpdir(), 'nope-' + Date.now())).read()).toEqual([])
+  })
+  it('readLines : position et longueur en octets, CRLF et lignes vides', async () => {
+    const f = join(mkdtempSync(join(tmpdir(), 'ng-')), 'events.jsonl')
+    writeFileSync(f, 'é1\r\n\n{"a":2}\n')
+    const t = new LineTailer(f)
+    expect(await t.readLines()).toEqual([
+      { text: 'é1', offset: 0, length: 3 },
+      { text: '{"a":2}', offset: 6, length: 7 }
+    ])
+  })
+  it('readLines : ligne incomplète gardée, caractère UTF-8 coupé recollé, positions absolues', async () => {
+    const f = join(mkdtempSync(join(tmpdir(), 'ng-')), 'events.jsonl')
+    const bytes = Buffer.from('x\nhé', 'utf8') // h=0x68, é=0xC3 0xA9
+    writeFileSync(f, bytes.subarray(0, bytes.length - 1))
+    const t = new LineTailer(f)
+    expect(await t.readLines()).toEqual([{ text: 'x', offset: 0, length: 1 }])
+    appendFileSync(f, Buffer.concat([bytes.subarray(bytes.length - 1), Buffer.from('!\n')]))
+    expect(await t.readLines()).toEqual([{ text: 'hé!', offset: 2, length: 4 }])
+    expect(readFileSync(f).subarray(2, 6).toString('utf8')).toBe('hé!')
   })
 })
 
