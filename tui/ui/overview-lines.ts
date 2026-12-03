@@ -1,6 +1,6 @@
 // Vue globale : une ligne par session, totaux, alertes, estimation globale, compilation et tests.
 import { SOURCE_BADGE, type ClaudeUsageView, type UsageWindow } from "../../shared/types";
-import { fmt, fmtAgo, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
+import { fmtAgo, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
 import type { RunningCounts } from "../../shared/activity";
 import { CAT_COLOR, NO_SKILL } from "../../src/state";
 import { skillTokensText } from "../../src/skills";
@@ -12,8 +12,11 @@ import { barChart, sparkline } from "./chart";
 import {
   bar,
   C,
+  clipLine,
+  compact,
   fit,
   kv,
+  lineWidth,
   optionalColumns,
   pct,
   SELECTED_BG,
@@ -44,9 +47,6 @@ const GUTTER = 8;
 const LOG_LINES = 8;
 /** Lignes de journal gardées avant d'ajouter des sessions */
 const LOG_KEEP = 5;
-
-/** Nombre compact : 1.2M, 80k, 312k (sans « .0 »). */
-const compact = (n: number) => fmt(Math.round(n)).replace(/\.0(?=[kMG])/, "");
 
 /** Disposition du tableau des sessions : colonnes, largeur du nom, de la barre et de la colonne de tokens. */
 interface Layout {
@@ -121,8 +121,6 @@ function headerLine(vm: OverviewVM): Line {
   return out;
 }
 
-const segsWidth = (segs: Seg[]) => segs.reduce((n, s) => n + [...s.text].length, 0);
-
 /**
  * Consommation dans l'unité choisie : CRÉDITS en AIU mesurés, sinon CONSOMMATION (valeurs converties marquées ≈), puis
  * premium, rythme, projection et rappel de la touche u. Un total partiel porte « incomplet · n sessions sans tarif ».
@@ -154,11 +152,11 @@ function creditsLine(vm: OverviewVM, width: number): Line {
   const build = () => [...total, ...optional.flat(), ...incomplete, ...hint];
   for (const text of hints) {
     hint = [{ text, color: C.label }];
-    while (optional.length && segsWidth(build()) > width) optional.pop();
-    if (segsWidth(build()) <= width) break;
+    while (optional.length && lineWidth(build()) > width) optional.pop();
+    if (lineWidth(build()) <= width) break;
     hint = [];
   }
-  while (optional.length && segsWidth(build()) > width) optional.pop();
+  while (optional.length && lineWidth(build()) > width) optional.pop();
   return build();
 }
 
@@ -206,7 +204,7 @@ export function claudeGaugeLine(v: ClaudeUsageView, now: number, width: number):
   const order = ["mode", "five", "reset5", "seven", "reset7", "age", "error", "extra"] as const;
   const drop: (keyof typeof parts)[] = ["extra", "error", "age", "reset7", "reset5", "mode"];
   const build = () => [head, ...order.flatMap((k) => parts[k])];
-  while (drop.length && segsWidth(build()) > width) parts[drop.shift()!] = [];
+  while (drop.length && lineWidth(build()) > width) parts[drop.shift()!] = [];
   return build();
 }
 
@@ -331,12 +329,17 @@ function combinedLog(log: LogLine[], limit: number, view?: LogView, width = Infi
   if (limit <= 0) return out;
   if (!n) return [...out, [{ text: "(aucun événement)", color: C.label }]];
   for (const l of shown)
-    out.push([
-      { text: hms(l.ts) + "  ", color: C.label },
-      { text: fit(l.name, W.logName), color: l.color, bold: true },
-      { text: "  " + l.text.icon + " ", color: toneColor(l.text.tone) },
-      { text: l.text.text, color: l.text.error ? C.alert : toneColor(l.text.tone) },
-    ]);
+    out.push(
+      clipLine(
+        [
+          { text: hms(l.ts) + "  ", color: C.label },
+          { text: fit(l.name, W.logName), color: l.color, bold: true },
+          { text: "  " + l.text.icon + " ", color: toneColor(l.text.tone) },
+          { text: l.text.text, color: l.text.error ? C.alert : toneColor(l.text.tone) },
+        ],
+        width,
+      ),
+    );
   return out;
 }
 
@@ -506,7 +509,7 @@ export function footerLine(unacked: number, logFocused = false, width = Infinity
       { text: " " + label, color: C.label },
     ]);
   for (const drop of FOOTER_DROP) {
-    if (segsWidth(build()) <= width) break;
+    if (lineWidth(build()) <= width) break;
     keys = keys.filter(([k]) => k !== drop);
   }
   return build();

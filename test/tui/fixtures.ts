@@ -1,4 +1,6 @@
 // Données de test partagées par les tests de rendu de la TUI.
+import type { EventLine } from '../../tui/feed'
+import type { Line } from '../../tui/ui/lines'
 import type { DetailVM, SessionRow, OverviewVM, SkillRowVM } from '../../tui/view-model'
 
 export const NOW = new Date(2026, 11, 2, 14, 32, 5).getTime()
@@ -65,6 +67,20 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     ...over
   }
 }
+
+/** Texte visible d'une ligne. */
+export const text = (l: Line): string => l.map((s) => s.text).join('')
+
+/** Outil agrégé (catégorie mcp, sans sous-éléments) ; `group` et le reste se surchargent. */
+export const tool = (over: Partial<DetailVM['tools'][number]> = {}): DetailVM['tools'][number] =>
+  ({ key: 'mcp:' + (over.group ?? 'tool'), category: 'mcp', group: 'tool', count: 3, fails: 0, done: 3, totalMs: 3_000, last: NOW - 3_000, running: 0, subs: new Map(), ...over })
+
+/** Modèle agrégé. */
+export const model = (over: Partial<DetailVM['models'][number]> = {}): DetailVM['models'][number] =>
+  ({ model: 'gpt-5', nano: 2.1e9, calls: 12, share: 1, ...over })
+
+/** Événement du journal d'une session (commande, non erroné par défaut). */
+export const ev = (t: string, error = false, ts = NOW - 1000): EventLine => ({ ts, sessionId: 'web', text: { icon: '❯', tone: 'command', text: t, error } })
 
 export const flat = (lines: { text: string }[][]) => lines.map((l) => l.map((s) => s.text).join(''))
 

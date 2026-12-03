@@ -2,8 +2,7 @@
 import { UNITS } from '../../src/cost'
 import { CLAUDE_MODES, RETENTION_STEPS, nearestRetention, retentionText, type Settings } from '../../src/settings'
 import type { OverridePath } from '../args'
-import { clipLine } from './detail-lines'
-import { C, SELECTED_BG, fit, type Line } from './lines'
+import { C, SELECTED_BG, clipLine, fit, type Line } from './lines'
 
 export type ConfigPath = OverridePath | 'sessions.autoDiscover' | 'cost.unit' | 'display.chartRows' | 'display.links' | 'display.logKeep'
 

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { EventLine } from '../../tui/feed'
 import { detailHeader, logLines, summaryLines, toolsLines } from '../../tui/ui/detail-lines'
 import { helpLines, notificationLines } from '../../tui/ui/overlay-lines'
-import { C } from '../../tui/ui/lines'
+import { C, lineWidth } from '../../tui/ui/lines'
 import { NO_SKILL } from '../../src/state'
 import type { SkillRowVM } from '../../tui/view-model'
-import { detail, flat, NOW, row, skill } from './fixtures'
+import { detail, ev, flat, model, NOW, row, skill, text, tool } from './fixtures'
 
 describe('détail d’une session', () => {
   it('session Claude Code sans plan : progression et ETA affichent —', () => {
@@ -148,13 +148,66 @@ describe('détail d’une session', () => {
   })
 
   it('journal : le plus récent en premier, échec en rouge', () => {
-    const ev = (ts: number, text: string, error = false): EventLine => ({ ts, sessionId: 'web', text: { icon: '❯', tone: 'command', text, error } })
-    const lines = logLines(detail({ events: [ev(NOW - 2000, 'COMMAND ls'), ev(NOW - 1000, 'FAIL bash pnpm test', true)] }))
+    const lines = logLines(detail({ events: [ev('COMMAND ls', false, NOW - 2000), ev('FAIL bash pnpm test', true, NOW - 1000)] }))
     const t = flat(lines)
     expect(t[0]).toContain('FAIL bash pnpm test')
     expect(t[1]).toContain('COMMAND ls')
     expect(lines[0].some((s) => s.color === C.alert && s.text.includes('FAIL'))).toBe(true)
     expect(lines[1].some((s) => s.color === C.alert)).toBe(false)
+  })
+})
+
+const LONG = 'mcp-server-with-a-very-long-name::tool_name_that_is_long_too' // 60 caractères
+
+describe('pleine largeur', () => {
+  it('OUTILS : le nom prend la largeur restante, coupé avec … sinon, aucune ligne trop large', () => {
+    const vm = detail({ tools: [tool({ group: LONG })], models: [model({ model: 'claude-opus-5-5-a-very-long-model-id-for-tests' })], files: [{ path: 'C:/very/long/path/to/some/deep/folder/file-name.ts', edits: 3 }] })
+    expect(toolsLines(vm, NOW, 160).map(text).join('\n')).toContain(LONG)
+    const at80 = toolsLines(vm, NOW, 80)
+    expect(at80.map(text).find((l) => l.includes('mcp-server'))).toMatch(/…/)
+    for (const w of [80, 120, 200]) for (const l of toolsLines(vm, NOW, w)) expect(lineWidth(l)).toBeLessThanOrEqual(w)
+    const file = toolsLines(vm, NOW, 40).map(text).find((l) => l.includes('file-name.ts'))!
+    expect(file).toMatch(/^\s+3 {2}….*file-name\.ts$/)
+  })
+
+  it('OUTILS : les colonnes chiffrées restent alignées sur l’en-tête quand le nom s’élargit', () => {
+    const vm = detail({ tools: [tool({ group: 'bash', count: 10 })] })
+    for (const w of [80, 140]) {
+      const t = toolsLines(vm, NOW, w).map(text)
+      const head = t[0]
+      expect(t.find((l) => l.includes('bash'))!.indexOf('10') + 2).toBe(head.indexOf('APPELS') + 'APPELS'.length)
+    }
+  })
+
+  it('OUTILS : la ligne des sous-éléments est coupée à la largeur', () => {
+    const subs = new Map([['x'.repeat(100), 4]])
+    const vm = detail({ tools: [tool({ category: 'command', group: 'bash', subs })] })
+    const l = toolsLines(vm, NOW, 60).map(text).find((x) => x.includes('xxx'))!
+    expect([...l].length).toBe(60)
+    expect(l.endsWith('…')).toBe(true)
+  })
+
+  it('journal : texte jusqu’au bord, coupé avec …', () => {
+    const long = 'COMMAND ' + 'x'.repeat(150)
+    const vm = detail({ events: [ev(long)] })
+    const [l100] = logLines(vm, 100)
+    expect(lineWidth(l100)).toBe(100)
+    expect(text(l100).endsWith('…')).toBe(true)
+    expect(text(logLines(vm, 200)[0])).toContain(long)
+  })
+
+  it('EN EXÉCUTION : le libellé est coupé, la durée reste visible', () => {
+    const vm = detail({ running: [{ id: 'c1', kind: 'command', category: 'command', label: 'pnpm ' + 'z'.repeat(150), since: NOW - 5_000 }] })
+    const t = flat(summaryLines(vm, NOW, 100))
+    const l = t.find((x) => x.includes('zzz'))!
+    expect([...l].length).toBe(100)
+    expect(l).toMatch(/…  5s$/)
+  })
+
+  it('le journal récent du résumé suit la largeur', () => {
+    const vm = detail({ events: [ev('COMMAND ' + 'x'.repeat(150))] })
+    for (const l of summaryLines(vm, NOW, 120)) expect(lineWidth(l)).toBeLessThanOrEqual(120)
+    expect(flat(summaryLines(vm, NOW, 200)).join('\n')).toContain('x'.repeat(150))
   })
 })
 

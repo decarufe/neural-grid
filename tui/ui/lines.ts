@@ -1,4 +1,5 @@
 // Lignes de texte stylées : ce que les fonctions de rendu pures produisent et que LineView affiche.
+import { fmt } from '../../shared/format'
 import type { SessionStatus } from '../../src/derive'
 
 export interface Seg {
@@ -59,6 +60,39 @@ export function fit(s: string, n: number, align: 'left' | 'right' = 'left'): str
   const pad = ' '.repeat(n - chars.length)
   return align === 'left' ? s + pad : pad + s
 }
+
+/** Comme `fit`, mais coupe au début (`…` + fin) : pour les chemins, dont la fin est la partie utile. */
+export function fitStart(s: string, n: number): string {
+  const chars = [...s]
+  if (chars.length > n) return n <= 1 ? chars.slice(chars.length - n).join('') : '…' + chars.slice(chars.length - n + 1).join('')
+  return fit(s, n)
+}
+
+/** Largeur d'une colonne qui prend la place restante : `width - fixed`, au moins `min`. */
+export const flexWidth = (width: number, fixed: number, min: number): number => Math.max(min, width - fixed)
+
+/** Largeur visible d'une ligne, en caractères. */
+export const lineWidth = (l: Line): number => l.reduce((n, s) => n + [...s.text].length, 0)
+
+/** Coupe une ligne à `width` caractères (dernier caractère gardé remplacé par `…`). */
+export function clipLine(line: Line, width: number): Line {
+  let room = width
+  const out: Line = []
+  for (const s of line) {
+    const chars = [...s.text]
+    if (chars.length <= room) {
+      out.push(s)
+      room -= chars.length
+      continue
+    }
+    if (room > 0) out.push({ ...s, text: chars.slice(0, room - 1).join('') + '…' })
+    break
+  }
+  return out
+}
+
+/** Nombre compact : 1.2M, 80k, 312k (sans « .0 »). */
+export const compact = (n: number): string => fmt(Math.round(n)).replace(/\.0(?=[kMG])/, '')
 
 /** Segments « LIBELLÉ valeur » : libellé atténué, valeur en gras. */
 export function kv(label: string, value: string, color: string = C.text): Seg[] {

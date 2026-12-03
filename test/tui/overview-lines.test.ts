@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { bar, optionalColumns } from "../../tui/ui/lines";
+import { bar, lineWidth, optionalColumns } from "../../tui/ui/lines";
 import { claudeGaugeLine, logPageSize, logView, overviewLines } from "../../tui/ui/overview-lines";
 import type { ClaudeUsageView } from "../../shared/types";
-import { flat, NOW, overview, row, SERIES, skill } from "./fixtures";
+import { flat, NOW, overview, row, SERIES, skill, text } from "./fixtures";
 import { NO_SKILL } from "../../src/state";
 import { C, SELECTED_BG } from "../../tui/ui/lines";
 
@@ -576,5 +576,20 @@ describe("jauge d'abonnement Claude", () => {
       expect(flat(lines)[lines.length - 1]).toContain("[q] quitter");
     }
     expect(flat(overviewLines(overview({ claude: V }), 120, "web", 24))[2]).toMatch(/^CLAUDE/);
+  });
+});
+
+describe("journal combiné en pleine largeur", () => {
+  it("aucune ligne plus large que le terminal", () => {
+    const vm = overview({ log: [{ ...overview().log[0], text: { icon: "❯", tone: "command", text: "COMMAND " + "y".repeat(200), error: false } }] });
+    const lines = overviewLines(vm, 100, "web", 40).filter((l) => text(l).includes("yyy"));
+    expect(lines).toHaveLength(1);
+    for (const l of lines) expect(lineWidth(l)).toBe(100);
+    expect(text(lines[0]).endsWith("…")).toBe(true);
+  });
+  it("texte entier quand la largeur le permet", () => {
+    const long = "COMMAND " + "y".repeat(150);
+    const vm = overview({ log: [{ ...overview().log[0], text: { icon: "❯", tone: "command", text: long, error: false } }] });
+    expect(overviewLines(vm, 200, "web", 40).map(text).join("\n")).toContain(long);
   });
 });

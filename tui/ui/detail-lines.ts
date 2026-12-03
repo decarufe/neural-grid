@@ -8,7 +8,7 @@ import { CATEGORY_ICON, toneColor } from '../../src/event-text'
 import { formatAmount, unitLabel } from '../../src/cost'
 import type { DetailTab } from '../nav'
 import type { DetailVM } from '../view-model'
-import { bar, C, fit, kv, pct, STATUS_STYLE, type Line, type Seg } from './lines'
+import { bar, C, clipLine, fit, fitStart, flexWidth, kv, pct, STATUS_STYLE, type Line, type Seg } from './lines'
 import { tokenGraph } from './overview-lines'
 
 const TABS: { id: DetailTab; label: string }[] = [
@@ -66,27 +66,10 @@ const SW = { name: 28, n: 4, tokens: 9, usd: 8, gap: 3, exec: 20 }
 const PER_HEAD = "TOKENS/MIN D'EXÉC."
 const SW_FIXED = 3 * SW.n + SW.tokens + SW.usd + SW.gap + SW.exec + 2 + PER_HEAD.length
 
-/** Coupe une ligne à `width` caractères (dernier caractère gardé remplacé par `…`). */
-export function clipLine(line: Line, width: number): Line {
-  let room = width
-  const out: Line = []
-  for (const s of line) {
-    const chars = [...s.text]
-    if (chars.length <= room) {
-      out.push(s)
-      room -= chars.length
-      continue
-    }
-    if (room > 0) out.push({ ...s, text: chars.slice(0, room - 1).join('') + '…' })
-    break
-  }
-  return out
-}
-
 /** Tableau SKILLS : usage, tokens, ≈$, exécutions ; `(aucun skill)` en dernier, atténué. */
 function skillTable(vm: DetailVM, width: number): Line[] {
   if (!vm.skills.length) return [[{ text: '(aucun)', color: C.label }]]
-  const nameW = Math.max(SW.name, width - SW_FIXED)
+  const nameW = flexWidth(width, SW_FIXED, SW.name)
   const head =
     fit('SKILL', nameW) + fit('E', SW.n, 'right') + fit('I', SW.n, 'right') + fit('L', SW.n, 'right') +
     fit('TOKENS', SW.tokens, 'right') + fit('≈$', SW.usd, 'right') + ' '.repeat(SW.gap) + fit('EXÉCUTION', SW.exec) + '  ' + PER_HEAD
@@ -135,11 +118,13 @@ export function summaryLines(vm: DetailVM, now: number, width = 80): Line[] {
 
   out.push([], title('EN EXÉCUTION'))
   if (vm.running.length)
-    for (const r of vm.running)
+    for (const r of vm.running) {
+      const dur = fmtDur(now - r.since)
       out.push([
-        { text: `${RUN_ICON[r.kind]} ${r.label}`, color: CAT_COLOR[r.category] },
-        { text: '  ' + fmtDur(now - r.since), color: C.label }
+        ...clipLine([{ text: `${RUN_ICON[r.kind]} ${r.label}`, color: CAT_COLOR[r.category] }], Math.max(1, width - 2 - [...dur].length)),
+        { text: '  ' + dur, color: C.label }
       ])
+    }
   else out.push([{ text: '(rien)', color: C.label }])
 
   out.push([], title('SKILLS'), ...skillTable(vm, width))
@@ -158,19 +143,25 @@ export function summaryLines(vm: DetailVM, now: number, width = 80): Line[] {
     }
   else out.push([{ text: 'Aucun plan.md détecté — estimation par phases', color: C.label }])
 
-  out.push([], title('JOURNAL RÉCENT', 'Tab → Journal complet'), ...logLines(vm).slice(0, RECENT_LOG))
+  out.push([], title('JOURNAL RÉCENT', 'Tab → Journal complet'), ...logLines(vm, width).slice(0, RECENT_LOG))
   return out
 }
 
 const TW = { cat: 5, name: 28, calls: 8, fails: 8, avg: 12 }
 const SUB_CATS = new Set(['mcp', 'skill', 'command', 'edit'])
 
-export function toolsLines(vm: DetailVM, now: number): Line[] {
-  const out: Line[] = [[{ text: fit('CAT', TW.cat) + fit('OUTIL', TW.name) + fit('APPELS', TW.calls, 'right') + fit('ÉCHECS', TW.fails, 'right') + fit('DURÉE MOY.', TW.avg, 'right') + '  DERNIER', color: C.label, dim: true }]]
+/** Colonnes de largeur fixe du tableau OUTILS : CAT, APPELS, ÉCHECS, DURÉE MOY. et DERNIER (9). */
+const TW_FIXED = TW.cat + TW.calls + TW.fails + TW.avg + 9
+/** Part fixe d'une ligne MODÈLES (pourcentage et « n appels  x AIU ») ; la colonne du modèle prend le reste. */
+const MODEL_FIXED = 36
+
+export function toolsLines(vm: DetailVM, now: number, width = 80): Line[] {
+  const nameW = flexWidth(width, TW_FIXED, TW.name)
+  const out: Line[] = [[{ text: fit('CAT', TW.cat) + fit('OUTIL', nameW) + fit('APPELS', TW.calls, 'right') + fit('ÉCHECS', TW.fails, 'right') + fit('DURÉE MOY.', TW.avg, 'right') + '  DERNIER', color: C.label, dim: true }]]
   if (!vm.tools.length) out.push([{ text: 'Aucun appel d’outil.', color: C.label }])
   for (const t of vm.tools) {
     const run = t.running ? ` ●${t.running}` : ''
-    const name = fit(t.group, TW.name - run.length - 1)
+    const name = fit(t.group, nameW - run.length - 1)
     out.push([
       { text: fit(CATEGORY_ICON[t.category] ?? '·', TW.cat), color: CAT_COLOR[t.category] },
       { text: name, color: C.text },
@@ -183,14 +174,14 @@ export function toolsLines(vm: DetailVM, now: number): Line[] {
     if (SUB_CATS.has(t.category) && t.subs.size) {
       const subs = [...t.subs].sort((a, b) => b[1] - a[1])
       const txt = subs.slice(0, 3).map(([k, v]) => `${k} ×${v}`).join(' · ') + (subs.length > 3 ? ` · +${subs.length - 3}` : '')
-      out.push([{ text: ' '.repeat(TW.cat) + txt, color: C.label, dim: true }])
+      out.push([{ text: ' '.repeat(TW.cat), color: C.label }, ...clipLine([{ text: txt, color: C.label, dim: true }], width - TW.cat)])
     }
   }
 
   out.push([], title('MODÈLES'))
   if (vm.models.length)
     for (const m of vm.models)
-      out.push([{ text: fit(m.model, 28), color: C.text }, { text: fit(pct(m.share), 6, 'right'), color: C.text, bold: true }, { text: `  ${m.calls} appels  ${(m.nano / 1e9).toFixed(2)} AIU`, color: C.label }])
+      out.push(clipLine([{ text: fit(m.model, flexWidth(width, MODEL_FIXED, 28)), color: C.text }, { text: fit(pct(m.share), 6, 'right'), color: C.text, bold: true }, { text: `  ${m.calls} appels  ${(m.nano / 1e9).toFixed(2)} AIU`, color: C.label }], width))
   else out.push([{ text: 'Aucun appel de modèle.', color: C.label }])
 
   const tk = vm.tokens
@@ -210,17 +201,17 @@ export function toolsLines(vm: DetailVM, now: number): Line[] {
   ])
 
   out.push([], title('FICHIERS ÉDITÉS'))
-  if (vm.files.length) for (const f of vm.files) out.push([{ text: fit(String(f.edits), 4, 'right') + '  ', color: C.working }, { text: f.path, color: C.text }])
+  if (vm.files.length) for (const f of vm.files) out.push([{ text: fit(String(f.edits), 4, 'right') + '  ', color: C.working }, { text: fitStart(f.path, width - 6), color: C.text }])
   else out.push([{ text: 'Aucun fichier édité.', color: C.label }])
   return out
 }
 
 /** Journal de la session, du plus récent au plus ancien. */
-export function logLines(vm: DetailVM): Line[] {
+export function logLines(vm: DetailVM, width = 80): Line[] {
   if (!vm.events.length) return [[{ text: 'Aucun événement.', color: C.label }]]
-  return [...vm.events].reverse().map((e): Line => [
+  return [...vm.events].reverse().map((e): Line => clipLine([
     { text: hms(e.ts) + ' ', color: C.label },
     { text: e.text.icon + ' ', color: toneColor(e.text.tone) },
     { text: e.text.text, color: e.text.error ? C.alert : toneColor(e.text.tone) }
-  ])
+  ], width))
 }
