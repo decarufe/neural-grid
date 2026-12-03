@@ -78,6 +78,7 @@ describe('touches de l’arrêt', () => {
     expect(commandsKeyToCommand('s', K({ ctrl: true }))).toBeNull()
     expect(keyToCommand('s', K())).toEqual({ type: 'stop' })
     expect(KEY_HELP).toContainEqual(['s', 'arrêter une commande, un sous-agent ou l’agent (confirmation o)'])
+    expect(KEY_HELP).toContainEqual(['s (session sans commande)', 'arrêter l’agent entier, depuis le détail ou la liste vide'])
   })
   it('confirmation : seule la touche o confirme', () => {
     expect(stopKeyToCommand('o', {} as Key, 'confirm')).toEqual({ type: 'stop-confirm' })

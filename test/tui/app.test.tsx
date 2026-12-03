@@ -354,12 +354,81 @@ describe('App', () => {
       }
     })
 
-    it('s ne fait rien sans commande sous le curseur ni hors des commandes', async () => {
+    it('s ne fait rien dans la vue globale', async () => {
       const feed = fakeFeed()
+      const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+      await tick(); stdin.write('s'); await tick()
+      expect(lastFrame()).not.toContain("l'agent entier"); expect(lastFrame()).not.toContain('ARRÊTER')
+      expect(feed.processCandidates).not.toHaveBeenCalled()
+    })
+
+    /** Une session `id` sans aucune commande vue. */
+    const noCommand = (id: string): Partial<FeedSnapshot> => {
+      const store = new Store()
+      store.setInfos([info(id, Date.now())])
+      return { store }
+    }
+
+    it('session sans commande : s depuis le détail ouvre l’arrêt de l’agent entier, confirmé par o', async () => {
+      const feed = fakeFeed(noCommand('cc:u1'))
       const { lastFrame, stdin } = open(feed)
-      await tick(); stdin.write('s'); await tick(); expect(lastFrame()).not.toContain('cette commande')
-      stdin.write('x'); await tick(); stdin.write('s'); await tick()
-      expect(lastFrame()).not.toContain('cette commande'); expect(feed.processCandidates).not.toHaveBeenCalled()
+      await tick(); stdin.write('s'); await tick()
+      expect(lastFrame()).toContain('ARRÊTER'); expect(lastFrame()).toContain("l'agent entier")
+      expect(lastFrame()).not.toContain('cette commande')
+      expect(feed.processCandidates).not.toHaveBeenCalled()
+      stdin.write(ENTER); await tick(); await tick()
+      expect(feed.processCandidates).toHaveBeenCalledWith('cc:u1', { kind: 'agent' }, false)
+      stdin.write(ENTER); await tick()
+      expect(lastFrame()).toContain('o / N'); expect(lastFrame()).toContain('la session sera fermée ; le tour en cours est perdu')
+      expect(feed.stopProcesses).not.toHaveBeenCalled()
+      stdin.write('o'); await tick(); await tick()
+      expect(feed.stopProcesses).toHaveBeenCalledWith(['t'.repeat(32)])
+      stdin.write(ESC); await tick(); expect(lastFrame()).toContain('Aucune commande dans cette session.')
+    })
+
+    it('session sans commande : s depuis la liste vide ouvre l’arrêt de l’agent entier ; l’en-tête le propose', async () => {
+      const feed = fakeFeed(noCommand('s1'))
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('x'); await tick()
+      expect(lastFrame()).toContain("[s] arrêter l'agent")
+      stdin.write('s'); await tick()
+      expect(lastFrame()).toContain("l'agent entier"); expect(lastFrame()).not.toContain('cette commande')
+      stdin.write(ENTER); await tick(); await tick()
+      expect(feed.processCandidates).toHaveBeenCalledWith('s1', { kind: 'agent' }, false)
+      stdin.write(ESC); await tick(); expect(lastFrame()).toContain('Aucune commande dans cette session.')
+    })
+
+    it('session sans commande : s ne fait rien si l’arrêt est désactivé, en démo ou pour VS Code', async () => {
+      const noStop = defaultSettings(); noStop.commands.stop = false
+      for (const over of [noCommand('vsc:abc'), { ...noCommand('s1'), mode: 'demo' as const }, { ...noCommand('cc:u1'), settings: noStop }]) {
+        const feed = fakeFeed(over)
+        const { lastFrame, stdin } = open(feed)
+        await tick(); stdin.write('s'); await tick()
+        expect(lastFrame()).not.toContain("l'agent entier")
+        stdin.write('x'); await tick(); expect(lastFrame()).not.toContain('[s] arrêter')
+        stdin.write('s'); await tick()
+        expect(lastFrame()).not.toContain("l'agent entier")
+        expect(feed.processCandidates).not.toHaveBeenCalled()
+        cleanup()
+      }
+    })
+
+    it('s depuis le détail d’une session qui a des commandes ne fait rien (la liste x les propose)', async () => {
+      const feed = fakeFeed(withCommand('cc:u1'))
+      const { lastFrame, stdin } = open(feed)
+      await tick(); stdin.write('s'); await tick()
+      expect(lastFrame()).not.toContain("l'agent entier"); expect(lastFrame()).not.toContain('ARRÊTER')
+    })
+
+    it('la vue d’une commande rappelle [s] arrêter quand l’arrêt est permis', async () => {
+      const go = async (over: Partial<FeedSnapshot>) => {
+        const r = open(fakeFeed(over))
+        await tick(); r.stdin.write('x'); await tick(); r.stdin.write(ENTER); await tick(); await tick()
+        return r.lastFrame()!.split('\n').find((l) => l.includes('COMMANDE'))!
+      }
+      expect(await go(withCommand('cc:u1'))).toContain('[s] arrêter')
+      cleanup()
+      expect(await go(withCommand('vsc:abc'))).not.toContain('[s] arrêter')
     })
 
     it('l’aide décrit s, aucune ligne plus large que le terminal', async () => {

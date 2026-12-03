@@ -45,9 +45,14 @@ export function commandCursorLine(list: CommandList, cursor: number): number {
   return line + 1 + (cursor - list.running.length)
 }
 
-/** `canStop` : propose `[s] arrêter` dans l'en-tête (l'arrêt lui-même n'est pas câblé ici). */
+/**
+ * `canStop` : propose `[s] arrêter` dans l'en-tête, ou `[s] arrêter l'agent` quand la liste est vide (l'agent entier est
+ * alors la seule cible) ; l'arrêt lui-même n'est pas câblé ici.
+ */
 export function commandListLines(list: CommandList, agents: (id: string) => string | undefined, cursor: number, now: number, width: number, canStop: boolean): Line[] {
-  const keys = `  [↑↓] choisir  [Entrée] voir${canStop ? '  [s] arrêter' : ''}  [Échap] fermer`
+  const empty = !list.running.length && !list.done.length
+  const stopKey = canStop ? (empty ? "  [s] arrêter l'agent" : '  [s] arrêter') : ''
+  const keys = empty ? `${stopKey}  [Échap] fermer` : `  [↑↓] choisir  [Entrée] voir${stopKey}  [Échap] fermer`
   const out: Line[] = [clipLine([{ text: 'COMMANDES', color: C.title, bold: true }, { text: keys, color: C.label }], width), []]
   const names = new Map<string, string>()
   for (const c of [...list.running, ...list.done]) {
@@ -93,11 +98,15 @@ function wrap(text: string, width: number): string[] {
   return out
 }
 
-const viewTitle = (): Line => [{ text: 'COMMANDE', color: C.title, bold: true }, { text: '  [↑↓] défiler  [Échap] retour', color: C.label }]
+/** `canStop` : rappelle `[s] arrêter` quand l'arrêt est permis (la touche agit dans la vue). */
+const viewTitle = (canStop: boolean): Line => [
+  { text: 'COMMANDE', color: C.title, bold: true },
+  { text: `  [↑↓] défiler${canStop ? '  [s] arrêter' : ''}  [Échap] retour`, color: C.label }
+]
 
 /** Vue d'une commande pendant la lecture. */
-export function commandLoadingLines(): Line[] {
-  return [viewTitle(), [], [{ text: 'relevé…', color: C.label }]]
+export function commandLoadingLines(canStop = false): Line[] {
+  return [viewTitle(canStop), [], [{ text: 'relevé…', color: C.label }]]
 }
 
 /**
@@ -105,9 +114,9 @@ export function commandLoadingLines(): Line[] {
  * `dormantEnd` (dernière activité d'une session dormante) : une commande que le lecteur dit encore en cours ne se terminera plus,
  * comme dans la liste : état `fin non vue`, durée arrêtée à `dormantEnd`, sortie non relevée.
  */
-export function commandViewLines(detail: CommandDetail, agentName: string | undefined, now: number, width: number, dormantEnd?: number): Line[] {
+export function commandViewLines(detail: CommandDetail, agentName: string | undefined, now: number, width: number, dormantEnd?: number, canStop = false): Line[] {
   const w = Math.max(1, width)
-  const title = clipLine(viewTitle(), w)
+  const title = clipLine(viewTitle(canStop), w)
   if ('unavailable' in detail) return [title, [], [{ text: `sortie indisponible : ${unavailableText(detail.unavailable)}`, color: C.waiting }]].map((l) => clipLine(l, w))
   const st = commandStatus(detail, now, dormantEnd)
   const out: Line[] = [title, []]

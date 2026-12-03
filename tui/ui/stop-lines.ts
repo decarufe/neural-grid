@@ -41,6 +41,13 @@ function wrap(text: string, width: number): string[] {
   return out.length ? out : ['']
 }
 
+const AGENT_OPTION: StopTargetOption = { label: `l'agent entier (${AGENT_WARNING})`, target: { kind: 'agent' } }
+
+/** Session sans commande : la seule cible proposée est l'agent entier (comme le bouton « Arrêter l'agent… » du dashboard). */
+export function agentStopOptions(): StopTargetOption[] {
+  return [AGENT_OPTION]
+}
+
 /** Les cibles proposées pour la commande choisie : elle seule, les commandes de son sous-agent (s'il en a un), l'agent entier. */
 export function stopTargetOptions(call: CommandRec, agentName: string | undefined): StopTargetOption[] {
   const out: StopTargetOption[] = [{ label: 'cette commande', target: { kind: 'command', callId: call.callId } }]
@@ -48,7 +55,7 @@ export function stopTargetOptions(call: CommandRec, agentName: string | undefine
     const name = clipText(oneLine(agentName ?? call.agentId), NAME_MAX)
     out.push({ label: `les commandes du sous-agent ${name}`, target: { kind: 'subagent', agentId: call.agentId } })
   }
-  out.push({ label: `l'agent entier (${AGENT_WARNING})`, target: { kind: 'agent' } })
+  out.push(AGENT_OPTION)
   return out
 }
 

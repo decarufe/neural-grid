@@ -111,6 +111,7 @@ export const KEY_HELP: [string, string][] = [
   ['n', 'notifications'],
   ['x', 'commandes de la session (texte complet et sortie)'],
   ['s', 'arrêter une commande, un sous-agent ou l’agent (confirmation o)'],
+  ['s (session sans commande)', 'arrêter l’agent entier, depuis le détail ou la liste vide'],
   ['a', 'acquitter les alertes et les notifications'],
   ['d', 'basculer entre le live et la démo'],
   ['u', 'unité : tokens → AIU → $'],
