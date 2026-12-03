@@ -15,6 +15,7 @@ import { NeuralScene } from './net/scene'
 import { Hud } from './hud/hud'
 import { EventLog } from './hud/log'
 import { closeCommandPanel, renderCommandLoading, renderCommandPanel } from './hud/command-panel'
+import { overlayKeyAction } from './overlay-keys'
 import { renderStopLoading, renderStopPanel, renderStopReport, stopAvailable } from './hud/stop-panel'
 import { isCandidatesResult, isCommandDetail, isStopReport } from '../shared/command-text'
 import type { StopTarget } from '../shared/types'
@@ -310,9 +311,12 @@ window.addEventListener('keydown', (e) => {
     noticesUi.close()
     return
   }
-  if (cmdIsOpen() && e.key === 'Escape') {
-    e.preventDefault()
-    closeCommand()
+  if (cmdIsOpen()) {
+    // Panneau Commande ou Arrêt ouvert : Échap le ferme, le reste (Tab, Espace, Entrée…) est laissé au navigateur
+    if (overlayKeyAction(e) === 'close') {
+      e.preventDefault()
+      closeCommand()
+    }
     return
   }
   if (settingsPanel.isOpen) {
