@@ -1,46 +1,45 @@
-# Publication de la TUI sur GitHub Packages : design
+# Publication de la TUI sur le registre npm public : design
 
-Date : 2026-12-03
+Date : 2026-12-03. Révisé le même jour : le dépôt est passé en public, la cible devient le registre npm public, sous licence MIT.
 
 ## Intention
 
-L'auteur veut que ses collègues installent la TUI neural-grid d'une seule commande pnpm et la lancent sans cloner le dépôt. Le dépôt `decarufe/neural-grid` doit rester **privé**. Le paquet l'est donc aussi : seules les personnes qui ont accès au dépôt peuvent l'installer.
-
-Résultat attendu pour un collègue, après une configuration unique :
+L'auteur veut que ses collègues installent la TUI neural-grid d'une seule commande pnpm et la lancent sans cloner le dépôt. Le dépôt `decarufe/neural-grid` est maintenant **public**. L'auteur a choisi le **registre npm public** (npmjs.org) et la **licence MIT**. N'importe qui peut donc installer la TUI, sans jeton et sans accès au dépôt :
 
 ```
-pnpm add -g @decarufe/neural-tui
-neural-tui            # ou neural-tui --demo
-pnpm update -g @decarufe/neural-tui
+pnpm add -g neural-tui        # installer
+neural-tui                    # ou neural-tui --demo
+pnpm update -g neural-tui     # mettre à jour
+pnpm dlx neural-tui --demo    # essayer sans installer
 ```
 
 ## Objectifs
 
-- La commande `neural-tui` est installable globalement avec `pnpm add -g @decarufe/neural-tui` depuis le registre npm de GitHub Packages (`https://npm.pkg.github.com`).
-- Une release se publie en poussant un tag `tui-vX.Y.Z`. Une action GitHub compile, vérifie, publie le paquet, puis crée la release GitHub.
-- Le README explique pas à pas la configuration unique d'un collègue et la façon de publier une version.
+- Le paquet `neural-tui` est publié sur `https://registry.npmjs.org`. Il fournit la commande `neural-tui` et a la licence MIT.
+- Une release se publie en poussant un tag `tui-vX.Y.Z`. Une action GitHub compile, vérifie, publie le paquet avec la publication de confiance (OIDC, avec provenance, sans secret stocké), puis crée la release GitHub.
+- Le dépôt contient un fichier `LICENSE` (MIT).
+- Le README explique comment installer la TUI et comment publier une version.
 
 ## Non-objectifs
 
 - Le dashboard Electron n'est pas distribué de cette façon.
-- Pas de publication sur le registre npm public.
 - Pas d'installation sans Node : il faut Node ≥ 20, exigé par Ink 6.
 - Pas de mise à jour automatique dans la TUI, ni d'avis « nouvelle version disponible ».
+- GitHub Packages n'est plus utilisé.
 
 ## Anti-objectifs (échec même si « ça marche »)
 
-- Le code devient public : dépôt rendu public, paquet publié sur npmjs.org, ou visibilité du paquet passée à public.
 - `pnpm tui`, `pnpm dev`, `pnpm build`, `pnpm dist`, `pnpm test` ou `pnpm typecheck` changent de comportement pour le développement.
 - L'installation télécharge Electron, three ou toute autre dépendance de développement.
-- Un secret part dans le paquet ou dans le dépôt. Le seul jeton utilisé par l'action est le `GITHUB_TOKEN` fourni par GitHub.
+- Un secret part dans le paquet ou dans le dépôt. Aucun jeton npm n'est stocké dans GitHub : la CI publie par OIDC.
+- Le paquet contient autre chose que le fichier compilé, le README, la LICENSE et le manifeste (pas de sources, pas de tests, pas de config locale).
 
 ## Contraintes
 
-- **pnpm seulement**, jamais npm ni npx (`pnpm dlx` au besoin). Cela vaut aussi dans le workflow GitHub Actions, avec `pnpm/action-setup`, et dans la documentation donnée aux collègues.
-- Le dépôt appartient au compte personnel `decarufe`. Le scope du paquet est donc forcément `@decarufe`, comme l'exige GitHub Packages. Chaque collègue doit être collaborateur du dépôt.
-- Le registre npm de GitHub Packages exige un jeton pour lire, même pour installer.
+- **pnpm seulement**, jamais npm ni npx (`pnpm dlx` au besoin), y compris dans le workflow et la documentation. La publication se fait avec `pnpm publish`.
+- La publication de confiance de npm ne se configure que sur un paquet qui existe déjà. La **première version est donc publiée à la main** par l'auteur, depuis son poste et avec son compte npmjs.com. Ensuite, l'auteur relie le paquet au workflow sur npmjs.com.
 - La TUI est en TypeScript avec de l'ESM, utilise un `await` de premier niveau dans `tui/main.tsx`, et `jsx: react-jsx`. Elle n'importe jamais Electron : seuls `electron/main.ts` et `preload.ts` le font. Elle ne lit aucun fichier placé à côté de son code, seulement des fichiers du dossier personnel.
-- Les dépendances d'exécution sont `ink` et `react`. Tout le reste est du code du dépôt (`tui/`, `src/`, `shared/`, `electron/*.ts` sans Electron) et des modules `node:`.
+- Les dépendances d'exécution sont `ink` et `react`. Tout le reste est du code du dépôt et des modules `node:`.
 - Les dossiers `out/` (electron-vite) et `dist/` (electron-builder) sont déjà pris.
 - Conventions du dépôt : texte de l'interface en français, Conventional Commits en français, TDD avec Vitest.
 
@@ -48,11 +47,11 @@ pnpm update -g @decarufe/neural-tui
 
 | Approche | Pour | Contre |
 |---|---|---|
-| **A. GitHub Packages (choisie)** | Une commande pour installer, une pour mettre à jour. Versions propres. Publication automatique sur tag. | Chaque collègue met une fois un jeton `read:packages` dans `~/.npmrc`. |
-| B. Installation depuis Git (`github:decarufe/neural-grid#tag`) | Aucun jeton : les identifiants Git suffisent. | Il faut maintenir une branche compilée. pnpm est capricieux avec les dépôts privés. `update -g` fonctionne mal. |
-| C. Archive `.tgz` jointe à une release | Simple, aucun registre. | Installation en deux étapes, mise à jour entièrement manuelle. |
+| **Registre npm public (choisie)** | Aucune configuration chez les collègues. `pnpm dlx` fonctionne. Publication OIDC sans secret, avec provenance. | Code et paquet publics, ce que l'auteur a accepté en rendant le dépôt public. Il faut un compte npmjs.com et une première publication à la main. |
+| GitHub Packages | Rattaché au dépôt. | Exige un jeton `read:packages` même pour installer un paquet public. |
+| Installation depuis Git ou archive de release | Pas de registre. | Mise à jour difficile ou manuelle. |
 
-L'auteur a choisi **A**.
+À l'origine, l'auteur avait choisi GitHub Packages pour garder le code privé. Une fois le dépôt rendu public, il a choisi le registre npm public.
 
 ## Le design
 
@@ -62,74 +61,70 @@ L'auteur a choisi **A**.
   - `platform: node`, `format: esm`, `target: node20` ;
   - bannière `#!/usr/bin/env node` ;
   - JSX automatique.
-- `ink` et `react` restent **externes**. Ce sont les `dependencies` du paquet publié, installées par pnpm chez le collègue, et le paquet n'embarque pas une copie de React.
-- Les modules `node:` sont externes.
-- Tout le reste est inclus dans le fichier.
+- `ink` et `react` restent externes : ce sont les `dependencies` du paquet. Les modules `node:` sont externes aussi.
+- Le build échoue si une autre importation externe apparaît, par exemple `electron` ou `three`.
 - La version du paquet est injectée dans le fichier par un `define`.
-- Le script écrit aussi `dist-tui/package.json`, le manifeste de publication. Son contenu vient d'une fonction pure et testée (`releaseManifest`) :
-  - `name: "@decarufe/neural-tui"`, avec la version reçue ;
-  - `description` reprise de la racine ;
+- `dist-tui/package.json` vient d'une fonction pure et testée (`releaseManifest`) :
+  - `name: "neural-tui"`, avec la version reçue et la `description` de la racine ;
+  - `license: "MIT"` et `author: "Eric De Carufel"` ;
+  - `keywords` : `copilot`, `claude-code`, `tui`, `agents`, `monitoring` ;
   - `type: "module"` et `bin: { "neural-tui": "neural-tui.mjs" }` ;
-  - `files: ["neural-tui.mjs", "README.md"]` et `engines: { node: ">=20" }` ;
+  - `files: ["neural-tui.mjs", "README.md", "LICENSE"]` et `engines: { node: ">=20" }` ;
   - `dependencies` : `ink` et `react`, avec les plages du `package.json` racine ;
-  - `repository: { type: "git", url: "git+https://github.com/decarufe/neural-grid.git" }`. GitHub s'en sert pour rattacher le paquet au dépôt, et le paquet hérite ainsi de sa visibilité privée ;
-  - `publishConfig: { registry: "https://npm.pkg.github.com" }`.
+  - `repository: { type: "git", url: "git+https://github.com/decarufe/neural-grid.git" }`. La provenance OIDC exige qu'il corresponde au dépôt qui publie ;
+  - `homepage: "https://github.com/decarufe/neural-grid#readme"` et `bugs: { url: "https://github.com/decarufe/neural-grid/issues" }` ;
+  - `publishConfig: { access: "public", registry: "https://registry.npmjs.org/" }`.
   - Pas de `scripts`, pas de `devDependencies`.
-- Un `README.md` court est copié dans `dist-tui/` : il dit quoi lancer et renvoie au README du dépôt.
+- Le build copie dans `dist-tui/` :
+  - `scripts/tui-readme.md`, sous le nom `README.md`. C'est la page npm, donc il présente l'outil, l'installation, les options et le lien vers le dépôt ;
+  - `LICENSE`.
 - `dist-tui/` est ajouté au `.gitignore`.
-- **Origine de la version :** l'argument `--version X.Y.Z` du script de build quand il est donné (c'est le cas dans la CI, à partir du tag). Sinon, la `version` du `package.json` racine suivie de `-dev`. Une version qui n'est pas du semver fait échouer le build.
+- **Origine de la version :** `--version X.Y.Z` passé au script, sinon la version racine suivie de `-dev`. Une version qui n'est pas du semver fait échouer le build. Une version `-dev` est refusée en CI.
 
 ### 2. La commande installée
 
 - `USAGE` devient `Usage : neural-tui [options]`.
-- Une nouvelle option `-v, --version` affiche la version injectée. Elle affiche `dev` sous `pnpm tui` sans build.
-- Le reste du comportement est identique à `pnpm tui`.
+- Une nouvelle option `-v, --version` affiche la version. Elle affiche `dev` sous `pnpm tui`.
+- `--version` et `--help` répondent même sans terminal interactif.
 
-### 3. Publication : `.github/workflows/release-tui.yml`
+### 3. Licence
+
+- `LICENSE` à la racine, texte MIT standard : `Copyright (c) 2026 Eric De Carufel`.
+- `"license": "MIT"` dans le `package.json` racine. C'est un champ informatif, qui ne change pas le développement.
+
+### 4. Publication : `.github/workflows/release-tui.yml`
 
 - **Déclencheur :** push d'un tag `tui-v*`.
-- **Permissions :** `contents: write` (pour la release), `packages: write`.
+- **Runner :** `windows-latest`, avec `shell: bash`.
+- **Permissions :** `contents: write` (release), `id-token: write` (OIDC).
 - **Étapes :**
   1. checkout ;
-  2. `pnpm/action-setup` ;
-  3. `actions/setup-node` (Node 22, `registry-url: https://npm.pkg.github.com`, `scope: @decarufe`) ;
-  4. `pnpm install --frozen-lockfile`, avec `ELECTRON_SKIP_BINARY_DOWNLOAD=1` pour ne pas télécharger le binaire Electron ;
+  2. `pnpm/action-setup` (version 12) ;
+  3. `actions/setup-node` (`lts/*`, `registry-url: https://registry.npmjs.org`) ;
+  4. `pnpm install --frozen-lockfile`, avec `ELECTRON_SKIP_BINARY_DOWNLOAD=1` ;
   5. `pnpm typecheck` et `pnpm test` ;
-  6. extraction de la version depuis le tag (`tui-v1.0.0` donne `1.0.0`) ;
+  6. version tirée du tag ;
   7. `pnpm build:tui --version <v>` ;
-  8. test de fumée : `node dist-tui/neural-tui.mjs --version` doit afficher exactement `<v>`, et `--help` doit réussir ;
-  9. `pnpm publish dist-tui --no-git-checks`, avec `NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` ;
-  10. `gh release create <tag> --generate-notes --title "neural-tui <v>"`.
-- Un échec à n'importe quelle étape arrête tout : rien n'est publié.
+  8. test de fumée dans un dossier vide : `pnpm pack`, `pnpm add` de l'archive, `neural-tui --version` doit afficher exactement `<v>`, et `--help` doit réussir ;
+  9. **publication seulement si la version n'existe pas déjà** sur le registre (vérifiée avec `pnpm view neural-tui@<v> version`) : `pnpm publish dist-tui --no-git-checks --provenance`, authentifiée par OIDC, sans `NODE_AUTH_TOKEN` ;
+  10. `gh release create <tag> --generate-notes --title "neural-tui <v>"`, sautée si la release existe déjà.
+- Ce test d'existence rend le workflow relançable. Il permet aussi de pousser le tag `tui-v1.0.0` après une première publication manuelle : l'action ne crée alors que la release.
 
-### 4. Documentation (README)
+### 5. Première release (1.0.0)
 
-Section **« Installer la TUI (collègues) »** :
-- **Prérequis :**
-  - Node ≥ 20 et pnpm ;
-  - `pnpm setup`, une seule fois, pour que les commandes globales soient dans le PATH ;
-  - être collaborateur du dépôt.
-- **Configuration unique avec le CLI `gh` :**
-  - `gh auth refresh -s read:packages`, puis
-  - `pnpm config set @decarufe:registry https://npm.pkg.github.com`, puis
-  - `pnpm config set //npm.pkg.github.com/:_authToken <jeton>`, où le jeton vient de `gh auth token`.
-  - Les variantes PowerShell et bash sont données.
-- **Sans `gh` :** créer un jeton classique avec le droit `read:packages` et le mettre à la place.
-- **Commandes :** installer, lancer, mettre à jour, désinstaller.
-- **Problèmes fréquents :**
-  - `401` / `403` : jeton manquant ou pas collaborateur ;
-  - `404` : scope mal configuré ;
-  - commande introuvable : PATH, refaire `pnpm setup`.
+Ces étapes sont faites par l'auteur, avec l'aide de Claude, parce qu'elles demandent son compte :
 
-Section **« Publier une version de la TUI »** (pour l'auteur) :
-- `git tag tui-vX.Y.Z` puis `git push origin tui-vX.Y.Z` ;
-- où suivre l'action ;
-- comment vérifier le paquet ;
-- ajouter un collègue comme collaborateur.
+1. Créer un compte sur npmjs.com, avec 2FA, s'il n'en a pas.
+2. Lancer `pnpm login` sur son poste.
+3. Lancer `pnpm build:tui --version 1.0.0`, puis `pnpm publish dist-tui`.
+4. Sur npmjs.com, dans le paquet `neural-tui`, aller dans Settings → Trusted Publisher → GitHub Actions et renseigner :
+   - propriétaire `decarufe` ;
+   - dépôt `neural-grid` ;
+   - workflow `release-tui.yml`.
+5. Pousser `main` et le tag `tui-v1.0.0`. L'action vérifie tout, voit que `1.0.0` existe déjà et crée seulement la release.
+6. Les versions suivantes passent uniquement par un tag.
 
-### 5. Première release
-
-La première version est `1.0.0`. Le tag `tui-v1.0.0` n'est poussé qu'avec l'accord explicite de l'auteur, parce qu'une version publiée ne se réutilise pas.
+Si npm refuse le nom `neural-tui`, parce qu'il est jugé trop proche d'un paquet existant, on prend `@decarufe/neural-tui`, publié en accès public. Le design reste le même, seul le nom change.
 
 ## Tests
 
@@ -138,27 +133,26 @@ La première version est `1.0.0`. Le tag `tui-v1.0.0` n'est poussé qu'avec l'ac
   - les plages de `ink` et `react` reprises de la racine ;
   - aucun `scripts` ni `devDependencies` ;
   - une version non semver est refusée.
-- **`parseTuiArgs`** : `--version` et `-v` donnent un résultat « afficher la version », et `USAGE` commence par `Usage : neural-tui`.
-- **Contrôle local de bout en bout, avant le premier tag :**
+- **`disallowedExternals`** : seuls `ink`, `react` et les modules intégrés de Node passent.
+- **`parseTuiArgs`** : `--version` et `-v` ; `USAGE` commence par `Usage : neural-tui`.
+- **Contrôle local :**
   - `pnpm build:tui` ;
-  - `pnpm pack` dans `dist-tui/` ;
-  - `pnpm add -g ./decarufe-neural-tui-*.tgz` ;
-  - `neural-tui --version` puis `neural-tui --demo` dans un vrai terminal ;
-  - `pnpm remove -g @decarufe/neural-tui`.
+  - `pnpm pack` et `pnpm add` de l'archive dans un dossier vide ;
+  - `neural-tui --version`.
 
-## Décisions prises par Claude (après relecture)
+## Décisions prises par Claude
 
 L'auteur ne les a pas validées. Chacune est corrigeable :
 
-- **Système de la CI : `windows-latest`.** La suite de tests contient beaucoup de cas propres à Windows, et l'auteur développe sous Windows. Sous Linux, rien ne garantit que `pnpm test` passe. Les étapes du workflow utilisent `shell: bash`, disponible sur les runners Windows. Le coût : les minutes Windows comptent double sur un dépôt privé, ce qui reste modeste pour quelques releases par mois.
-- **Version de pnpm dans la CI : fixée dans le workflow seulement** (`pnpm/action-setup` avec `version: 12`, la version majeure locale). On n'ajoute pas de champ `packageManager` à la racine, pour ne rien changer au développement.
-- **Le tag est la seule source de vérité pour la version publiée.** La `version` du `package.json` racine reste celle de l'application Electron et n'est pas comparée au tag.
-- **Ordre des étapes en fin de workflow : publication, puis release GitHub.** Si la publication échoue, il n'y a pas de release. Si la release échoue après une publication réussie, le job échoue visiblement, mais le paquet reste publié. Le README explique comment créer la release à la main avec `gh release create`. On ne republie jamais.
-- **Vérifier que le paquet est privé fait partie de la première release.** Juste après la publication de `1.0.0`, Claude vérifie la visibilité du paquet avec `gh api` (`/user/packages/npm/neural-tui`), avant d'annoncer quoi que ce soit aux collègues. Si le paquet est public, on le passe en privé ou on le supprime tout de suite.
-- **La configuration pnpm des collègues est vérifiée en conditions réelles.** Le README utilise des commandes `pnpm config set` (scope et jeton) plutôt que l'édition directe d'un fichier. On vérifie avec `pnpm config get`. Le constructeur valide ces commandes avec pnpm 12, la version locale qui a un format de registres nommés, et indique la variante pnpm 10 si elle diffère. Si `minimumReleaseAge` gêne l'installation depuis GitHub Packages, le README donne le contournement. L'auteur n'a pas ce réglage.
+- **Nom sans scope, `neural-tui`.** C'est la commande la plus courte à taper, et le nom est libre. Repli possible : `@decarufe/neural-tui`.
+- **CI sous `windows-latest`.** Beaucoup de tests sont propres à Windows. C'est gratuit maintenant que le dépôt est public.
+- **pnpm fixé à la version 12 dans le workflow seulement**, sans champ `packageManager` à la racine. pnpm 12 gère l'OIDC pour `pnpm publish`. Si la première publication par la CI échoue sur l'authentification, on corrige la configuration OIDC. On ne stocke pas de jeton npm sans en parler avec l'auteur.
+- **Le tag est la seule source de vérité pour la version publiée.** La `version` racine reste celle d'Electron.
+- **Ordre en fin de workflow : publication, puis release**, chacune sautée si elle existe déjà. Une version publiée n'est jamais republiée.
+- **Le README du paquet est en français**, comme le reste du projet.
 
 ## Laissé au constructeur
 
-- Le nom et l'emplacement exacts du script de build (par exemple `scripts/build-tui.ts`, lancé par `tsx`) et de la fonction `releaseManifest`.
-- La forme de l'injection de version : constante globale déclarée pour TypeScript, avec un repli `dev` quand elle n'est pas définie.
-- Le libellé exact des textes du README, en français.
+- Le nom et l'emplacement exacts des scripts, par exemple `scripts/build-tui.ts` lancé par `tsx`, et `scripts/tui-release.ts` pour les fonctions pures.
+- La forme de l'injection de version : constante globale déclarée pour TypeScript, avec un repli `dev`.
+- Le libellé des textes du README.
