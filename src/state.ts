@@ -265,9 +265,15 @@ export class SessionState {
       while (this.buckets.length && this.buckets[0].t < cut)
         this.buckets.shift();
     } else if (b.t > t) {
-      // événement en retard (rejeu) : on cherche le bon seau
-      const found = this.buckets.find((x) => x.t === t);
-      if (found) return found;
+      // Événement en retard (rejeu des sous-agents après le fil principal) : rangé dans le seau de son heure, créé à
+      // sa place s'il manque ; plus ancien que la fenêtre conservée → hors des seaux (les totaux le comptent déjà).
+      if (t < b.t - WINDOW_MS * 3) return { t, input: 0, output: 0, cache: 0, reasoning: 0 };
+      let i = this.buckets.length - 1;
+      while (i >= 0 && this.buckets[i].t > t) i--;
+      if (i >= 0 && this.buckets[i].t === t) return this.buckets[i];
+      const fresh = { t, input: 0, output: 0, cache: 0, reasoning: 0 };
+      this.buckets.splice(i + 1, 0, fresh);
+      return fresh;
     }
     return b;
   }

@@ -148,6 +148,19 @@ describe('flux de tokens', () => {
     expect(r[59]).toBe((600 + 400 + 100 + 50) * 6)
     expect(r[0]).toBe(0)
   })
+  it('relevés en retard (sous-agents rejoués après le fil principal) : rangés à leur heure, jamais dans le dernier seau', () => {
+    const st = store(info('a'))
+    const s = st.get('a')
+    s.apply(usage('a', NOW - 5_000))
+    s.apply(usage('a', NOW - 125_000)) // dans la fenêtre, sans seau existant
+    s.apply(usage('a', NOW - 3 * 3_600_000)) // bien plus ancien que la fenêtre
+    const r = tokenRate([s], NOW)
+    expect(r[59]).toBe(1150 * 6)
+    expect(r[47]).toBe(1150 * 6)
+    expect(r.reduce((a, v) => a + v, 0)).toBe(2 * 1150 * 6)
+    expect(s.buckets.map((b) => b.t)).toEqual([...s.buckets.map((b) => b.t)].sort((a, b) => a - b))
+    expect(s.tokens.input).toBe(3000) // les totaux de la session gardent tout
+  })
   it('tokenTotals : totaux et part du cache', () => {
     const st = store(info('a'), info('b'))
     st.get('a').apply(usage('a', NOW))
