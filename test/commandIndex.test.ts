@@ -47,7 +47,7 @@ describe('CommandIndex', () => {
     indexCopilotRaw(idx, { type: 'tool.execution_start', data: { toolCallId: 'r1', toolName: 'read_powershell', arguments: { shellId: 's1', delay: 5 } } }, ref(30), reads)
     indexCopilotRaw(idx, { type: 'tool.execution_complete', data: { toolCallId: 'r1' } }, ref(60), reads)
     indexCopilotRaw(idx, { type: 'tool.execution_complete', data: { toolCallId: 'zz' } }, ref(90), reads)
-    expect(idx.get('c1')).toMatchObject({ shellId: 's1', shellOutput: ref(60) })
+    expect(idx.get('c1')).toMatchObject({ shellId: 's1', shellOutput: ref(60), shellReadId: 'r1' })
   })
 
   it('indexCopilotRaw : commande synchrone ou entrée illisible, rien n’est noté', () => {
@@ -112,7 +112,7 @@ describe('CommandIndex', () => {
     indexCopilotRaw(idx, { type: 'tool.execution_complete', data: { toolCallId: 'r1' } }, ref(60), reads)
     indexEvents(idx, { text: '"r1"', offset: 60, length: 4 }, 'f', [tool('r1', 'read_powershell', 'end', 3)])
     expect(idx.get('r1')).toBeUndefined()
-    expect(idx.get('c1')).toMatchObject({ shellId: 's1', shellOutput: ref(60) })
+    expect(idx.get('c1')).toMatchObject({ shellId: 's1', shellOutput: ref(60), shellReadId: 'r1' })
   })
 
   it('indexEvents : une ligne qui ne porte pas l’appel (fin forcée VS Code) donne endTs sans emplacement', () => {

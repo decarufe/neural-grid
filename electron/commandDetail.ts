@@ -207,7 +207,13 @@ function isStart(source: CommandRef['source'], callId: string, line: unknown): b
 function isEnd(source: CommandRef['source'], callId: string, line: unknown): boolean {
   if (source === 'claude') return !!claudeBlock(line, 'user', 'tool_result', 'tool_use_id', callId)
   if (source === 'copilot') return !!copilotData(line, 'tool.execution_complete', callId)
-  return !!vsInvocation(line, callId)
+  // Fin forcée sans emplacement : l'invocation retrouvée doit être terminée, sinon il n'y a pas de résultat à montrer
+  return vsInvocation(line, callId)?.isComplete === true
+}
+
+/** Ligne reconnue comme appartenant à l'appel (début, fin, ou invocation VS Code même non terminée). */
+function isKnown(source: CommandRef['source'], callId: string, line: unknown): boolean {
+  return source === 'vscode' ? !!vsInvocation(line, callId) : isStart(source, callId, line) || isEnd(source, callId, line)
 }
 
 /** Texte, ou blocs `text` d'une liste ; une image devient `[image]`. */
@@ -250,7 +256,8 @@ export function extract(
   callId: string,
   startObj: unknown,
   endObj: unknown,
-  shellObj?: unknown
+  shellObj?: unknown,
+  shellReadId?: string
 ): Extracted {
   const x: Extracted = {}
   const set = <K extends keyof Extracted>(k: K, v: Extracted[K] | undefined) => {
@@ -274,9 +281,9 @@ export function extract(
       if (d.success === false) x.failed = true
       set('exitCode', num(obj(d.shellExecution)?.exitCode))
     }
-    // Shell asynchrone : la ligne du dernier `read_*` porte l'identifiant de la lecture, pas celui de la commande
-    const shell = obj(shellObj)
-    if (shell?.type === 'tool.execution_complete') set('output', copilotOutput(obj(shell.data)))
+    // Shell asynchrone : la ligne du dernier `read_*` porte l'identifiant de cette lecture, pas celui de la commande
+    const shell = shellReadId ? copilotData(shellObj, 'tool.execution_complete', shellReadId) : undefined
+    if (shell) set('output', copilotOutput(shell))
   } else {
     const startData = obj(vsInvocation(startObj, callId)?.toolSpecificData)
     set('command', str(obj(startData?.commandLine)?.original))
@@ -304,10 +311,16 @@ type Loaded = unknown | null | 'trop volumineux' | 'format inconnu'
 
 /**
  * Lit la ligne notée ; si elle ne contient pas l'identifiant, ne se lit pas en JSON ou n'a pas le rôle attendu,
- * recherche de secours à rebours. Une ligne qui porte l'identifiant mais dont la forme est inconnue, sans secours
- * trouvé, rend `'format inconnu'`.
+ * recherche de secours à rebours. Une ligne qui porte l'identifiant mais qui n'est pas reconnue (`known`), sans
+ * secours trouvé, rend `'format inconnu'`.
  */
-async function load(ref: LineRef | undefined, file: string, needle: string, accept: (o: unknown) => boolean): Promise<Loaded> {
+async function load(
+  ref: LineRef | undefined,
+  file: string,
+  needle: string,
+  accept: (o: unknown) => boolean,
+  known: (o: unknown) => boolean = accept
+): Promise<Loaded> {
   let odd = false
   if (ref) {
     const text = await readLineAt(ref)
@@ -316,7 +329,7 @@ async function load(ref: LineRef | undefined, file: string, needle: string, acce
       const o = parse(text)
       if (o !== undefined) {
         if (accept(o)) return o
-        odd = true
+        odd = !known(o)
       }
     }
   }
@@ -339,7 +352,8 @@ export async function readCommandDetail(
   const file = ref.start?.file ?? ref.end?.file
   if (!file) return unavailable('introuvable')
 
-  const startObj = await load(ref.start, file, needle, (o) => isStart(ref.source, id, o))
+  const known = (o: unknown) => isKnown(ref.source, id, o)
+  const startObj = await load(ref.start, file, needle, (o) => isStart(ref.source, id, o), known)
   if (isReason(startObj)) return unavailable(startObj)
   if (startObj === null) return unavailable('introuvable')
 
@@ -347,18 +361,25 @@ export async function readCommandDetail(
   let endObj: unknown
   let shellObj: unknown
   if (done) {
-    endObj = await load(ref.end, ref.end?.file ?? file, needle, (o) => isEnd(ref.source, id, o))
+    endObj = await load(ref.end, ref.end?.file ?? file, needle, (o) => isEnd(ref.source, id, o), known)
     if (isReason(endObj)) return unavailable(endObj)
     if (endObj === null) return unavailable('introuvable')
-    if (ref.shellOutput) {
-      const text = await readLineAt(ref.shellOutput)
-      if (text === 'trop volumineux') return unavailable(text)
-      if (text !== null) shellObj = parse(text)
+    const readId = ref.shellReadId
+    if (ref.shellOutput && readId) {
+      // Même validation que les autres lignes, par l'identifiant de la lecture ; à défaut, sortie de la ligne de fin
+      const shell = await load(ref.shellOutput, ref.shellOutput.file, JSON.stringify(readId), (o) =>
+        !!copilotData(o, 'tool.execution_complete', readId)
+      )
+      if (shell === 'trop volumineux') return unavailable(shell)
+      if (shell !== null && shell !== 'format inconnu') shellObj = shell
     }
   }
 
-  const x = extract(ref.source, id, startObj, endObj, shellObj)
+  const x = extract(ref.source, id, startObj, endObj, shellObj, ref.shellReadId)
   if (x.command === undefined) return unavailable('introuvable')
+  // Fin reconnue mais aucun champ de fin lu : ne pas afficher « ok » avec une sortie vide
+  if (done && x.output === undefined && x.exitCode === undefined && !x.failed && !x.interrupted)
+    return unavailable('format inconnu')
 
   const cmd = splitLines(cleanText(x.command))
   const kept = cmd.slice(0, COMMAND_MAX_LINES)

@@ -12,8 +12,8 @@ export const COMMAND_INDEX_MAX = 2000
 export class CommandIndex {
   /** Ordre d'insertion = ordre d'arrivée : la première entrée est la plus ancienne. */
   private readonly entries = new Map<string, CommandRef>()
-  /** shellId → dernier résultat `read_*` de ce shell */
-  private readonly shellOutputs = new Map<string, LineRef>()
+  /** shellId → dernier résultat `read_*` de ce shell, avec l'identifiant de cette lecture */
+  private readonly shellOutputs = new Map<string, { ref: LineRef; readId: string }>()
   /** appels dont le début a été vu (avec ou sans emplacement) */
   private readonly started = new Set<string>()
 
@@ -44,15 +44,15 @@ export class CommandIndex {
     this.entry(callId, 0).shellId = shellId
   }
 
-  shellRead(shellId: string, ref: LineRef): void {
-    this.shellOutputs.set(shellId, ref)
+  shellRead(shellId: string, ref: LineRef, readCallId: string): void {
+    this.shellOutputs.set(shellId, { ref, readId: readCallId })
   }
 
   get(callId: string): CommandRef | undefined {
     const e = this.entries.get(callId)
     if (!e) return undefined
     const out = this.shellOutputs.get(e.shellId ?? '')
-    return { ...e, ...(out ? { shellOutput: out } : {}) }
+    return { ...e, ...(out ? { shellOutput: out.ref, shellReadId: out.readId } : {}) }
   }
 
   /** Commandes dont le début est connu et pas la fin, de la plus ancienne à la plus récente. */
@@ -112,6 +112,6 @@ export function indexCopilotRaw(idx: CommandIndex, raw: unknown, ref: LineRef, r
     const shellId = readCalls.get(callId)
     if (shellId === undefined) return
     readCalls.delete(callId)
-    idx.shellRead(shellId, ref)
+    idx.shellRead(shellId, ref, callId)
   }
 }

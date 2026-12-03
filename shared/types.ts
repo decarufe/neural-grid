@@ -122,6 +122,8 @@ export interface CommandRef {
   shellId?: string
   /** Copilot CLI : dernier résultat `read_*` de ce shell */
   shellOutput?: LineRef
+  /** Copilot CLI : identifiant de l'appel `read_*` dont `shellOutput` est la complétion (validation à la lecture) */
+  shellReadId?: string
 }
 
 /** Raison pour laquelle la sortie d'une commande ne peut pas être montrée. */

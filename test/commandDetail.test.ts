@@ -156,8 +156,40 @@ describe('lecture à la demande', () => {
     const shellFile = join(dir, 'shell.jsonl')
     const read = JSON.stringify({ type: 'tool.execution_complete', data: { toolCallId: 'rd-1', success: true, result: { content: 'prêt sur :5173' } } })
     writeFileSync(shellFile, read + '\n')
-    const withShell = { ...ref, shellId: 'sh1', shellOutput: { file: shellFile, offset: 0, length: Buffer.byteLength(read) } }
+    const withShell = { ...ref, shellId: 'sh1', shellOutput: { file: shellFile, offset: 0, length: Buffer.byteLength(read) }, shellReadId: 'rd-1' }
     expect(await readCommandDetail(withShell, CTX)).toMatchObject({ command: 'pnpm dev', lines: ['prêt sur :5173'] })
+  })
+
+  it('Copilot : position du shell périmée sur la complétion d’un autre appel, jamais sa sortie', async () => {
+    const ref = writeLines(dir, 'copilot', 'c1',
+      { type: 'tool.execution_start', data: { toolCallId: 'c1', arguments: { command: 'pnpm dev', mode: 'async', shellId: 'sh1' } } },
+      { type: 'tool.execution_complete', data: { toolCallId: 'c1', success: true, result: { content: 'shell lancé' } } })
+    const shellFile = join(dir, 'shell.jsonl')
+    const other = JSON.stringify({ type: 'tool.execution_complete', data: { toolCallId: 'zz-9', success: true, result: { content: 'sortie de zz' } } })
+    const read = JSON.stringify({ type: 'tool.execution_complete', data: { toolCallId: 'rd-1', success: true, result: { content: 'prêt sur :5173' } } })
+    const stale = { ...ref, shellId: 'sh1', shellOutput: { file: shellFile, offset: 0, length: Buffer.byteLength(other) }, shellReadId: 'rd-1' }
+    // Réécrit : la position tombe sur la complétion d'un autre appel, la bonne lecture est plus loin
+    writeFileSync(shellFile, [other, read].join('\n') + '\n')
+    expect(await readCommandDetail(stale, CTX)).toMatchObject({ lines: ['prêt sur :5173'] })
+    // Bonne lecture disparue : retour à la sortie de la ligne de fin de la commande
+    writeFileSync(shellFile, other + '\n')
+    expect(await readCommandDetail(stale, CTX)).toMatchObject({ lines: ['shell lancé'] })
+    // Sans identifiant de lecture, la ligne du shell n'est jamais prise
+    expect(await readCommandDetail({ ...stale, shellReadId: undefined }, CTX)).toMatchObject({ lines: ['shell lancé'] })
+  })
+
+  it('fin reconnue sans aucun champ de fin : format inconnu (Copilot sans result)', async () => {
+    const ref = writeLines(dir, 'copilot', 'c3',
+      { type: 'tool.execution_start', data: { toolCallId: 'c3', arguments: { command: 'x' } } },
+      { type: 'tool.execution_complete', data: { toolCallId: 'c3', success: true } })
+    expect(await readCommandDetail(ref, CTX)).toEqual({ unavailable: 'format inconnu' })
+  })
+
+  it('VS Code : fin forcée sans emplacement, invocation non terminée dans le journal → introuvable', async () => {
+    const inv = { kind: 'toolInvocationSerialized', toolCallId: 'v3', isComplete: false, toolSpecificData: { commandLine: { original: 'pnpm watch' } } }
+    const line = { kind: 2, v: [{ response: [inv] }] }
+    const ref = { ...writeLines(dir, 'vscode', 'v3', line, null), end: undefined, endTs: SINCE + 4000 }
+    expect(await readCommandDetail(ref, CTX)).toEqual({ unavailable: 'introuvable' })
   })
 
   it('VS Code : invocation retrouvée par son toolCallId, sortie et code de sortie', async () => {
@@ -168,7 +200,7 @@ describe('lecture à la demande', () => {
   })
 
   it('VS Code : sinon les éléments texte de resultDetails.output', async () => {
-    const inv = { kind: 'toolInvocationSerialized', toolCallId: 'v2', toolSpecificData: { commandLine: { original: 'ls' } }, resultDetails: { output: [{ type: 'embed', isText: true, value: 'a.txt' }, { type: 'embed', isText: false, value: 'AAAA' }] } }
+    const inv = { kind: 'toolInvocationSerialized', toolCallId: 'v2', isComplete: true, toolSpecificData: { commandLine: { original: 'ls' } }, resultDetails: { output: [{ type: 'embed', isText: true, value: 'a.txt' }, { type: 'embed', isText: false, value: 'AAAA' }] } }
     const line = { kind: 1, k: ['requests', 0, 'response'], v: [inv] }
     expect(await readCommandDetail(writeLines(dir, 'vscode', 'v2', line, line), CTX)).toMatchObject({ command: 'ls', state: 'ok', lines: ['a.txt'] })
   })
