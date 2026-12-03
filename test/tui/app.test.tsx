@@ -237,7 +237,7 @@ describe('App : détail et surcouches', () => {
     await tick()
     stdin.write('1')
     await tick()
-    expect(lastFrame()).toContain('Aucun plan.md détecté')
+    expect(lastFrame()).toContain('SOUS-AGENTS')
     stdin.write('\t')
     await tick()
     expect(lastFrame()).toContain('APPELS')

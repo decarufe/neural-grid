@@ -1,5 +1,5 @@
 // Lignes de texte stylées : ce que les fonctions de rendu pures produisent et que LineView affiche.
-import { fmt } from '../../shared/format'
+import { compact } from '../../shared/format'
 import type { SessionStatus } from '../../src/derive'
 
 export interface Seg {
@@ -93,8 +93,7 @@ export function clipLine(line: Line, width: number): Line {
   return out
 }
 
-/** Nombre compact : 1.2M, 80k, 312k (sans « .0 »). */
-export const compact = (n: number): string => fmt(Math.round(n)).replace(/\.0(?=[kMG])/, '')
+export { compact }
 
 /** Segments « LIBELLÉ valeur » : libellé atténué, valeur en gras. */
 export function kv(label: string, value: string, color: string = C.text): Seg[] {

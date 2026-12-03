@@ -6,6 +6,9 @@ import { fmt, fmtDur, sparkline } from '../hud/charts'
 import { focusTexture, glowTexture, ringTexture } from './fx'
 import type { Settings } from '../settings'
 import { isAbsolutePath } from '../../shared/links'
+import { subagentList } from '../derive'
+import { esc, pathAttrs } from '../hud/html'
+import { subagentsHtml } from '../hud/subagents'
 
 type NodeKind = 'hub' | 'core' | 'input' | 'model' | 'group' | 'leaf' | 'agent' | 'machine' | 'run'
 
@@ -155,16 +158,6 @@ function jitterDir(base: THREE.Vector3, key: string, spread: number): THREE.Vect
   const b = hash(key + '#') * 2 - 1
   const j = new THREE.Vector3(Math.cos(a) * Math.sqrt(1 - b * b), b, Math.sin(a) * Math.sqrt(1 - b * b))
   return base.clone().normalize().add(j.multiplyScalar(spread)).normalize()
-}
-
-function esc(s: string) {
-  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
-}
-
-/** Attributs `data-path` / `data-line` (échappés) d'un élément cliquable vers un fichier. */
-function pathAttrs(path: string | undefined, line?: number): string {
-  if (!path) return ''
-  return ` data-path="${esc(path)}"${line != null ? ` data-line="${esc(String(line))}"` : ''}`
 }
 
 function ago(ts: number): string {
@@ -557,7 +550,7 @@ export class NeuralGraph {
         const g = this.group(c, e.category, e.group)
         const color = new THREE.Color(CAT_COLOR[e.category])
         // Émetteur réel : l'agent qui a fait l'appel, sinon le modèle déclaré par l'événement
-        const agentNode = e.agentId ? c.agents.get(e.agentId) ?? this.agent(c, e.agentId, s.agents.get(e.agentId) ?? 'agent') : null
+        const agentNode = e.agentId ? c.agents.get(e.agentId) ?? this.agent(c, e.agentId, s.agents.get(e.agentId)?.name ?? 'agent') : null
         const modelNode = e.model ? this.model(c, e.model) : c.currentModel ?? c.core
         const src = agentNode ?? modelNode
         const runNode = e.run ? this.runNodes.get(e.run) : undefined
@@ -931,7 +924,7 @@ export class NeuralGraph {
       case 'leaf':
         return s.tools.get(n.parent!.key)?.subs.get(n.key) ?? 0
       case 'agent':
-        return s.agentCalls.get(n.key) ?? 0
+        return s.agents.get(n.key)?.calls ?? 0
       default:
         return 1
     }
@@ -970,7 +963,8 @@ export class NeuralGraph {
           row('Appels d’outils', String(s.calls)) +
           row('Contexte', s.contextMax ? `${fmt(s.contextUsed)} / ${fmt(s.contextMax, 0)} (${Math.round((s.contextUsed / s.contextMax) * 100)}%)` : '—') +
           row('Fichiers / lignes', `${s.fileCount()} · +${s.linesAdded} −${s.linesRemoved}`) +
-          row('Progression', s.progress ? `${Math.round(s.progress.ratio * 100)}% · ETA ${fmtDur(s.progress.etaMs)}` : '—')
+          row('Progression', s.progress ? `${Math.round(s.progress.ratio * 100)}% · ETA ${fmtDur(s.progress.etaMs)}` : '—') +
+          subagentsHtml(subagentList(s, Date.now()), Date.now())
         )
       case 'input':
         return head('INPUT', 'messages de l’utilisateur', '#dfefff') + row('Prompts', String(s.userMessages)) + row('Tours', String(s.turns))
@@ -1003,7 +997,7 @@ export class NeuralGraph {
       case 'leaf':
         return head(n.key, n.parent?.title ?? '', color, '', n.path) + row('Appels', String(this.weight(n, s))) + row('Dernier', ago(n.last))
       case 'agent':
-        return head(n.title, 'sous-agent', color) + row('Appels d’outils', String(s.agentCalls.get(n.key) ?? 0)) + row('Dernière activité', ago(n.last))
+        return head(n.title, 'sous-agent', color) + row('Appels d’outils', String(s.agents.get(n.key)?.calls ?? 0)) + row('Dernière activité', ago(n.last))
     }
     return head(n.title, '', color)
   }

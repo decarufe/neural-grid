@@ -139,6 +139,24 @@ export interface SkillStat {
   sessions: Set<string>;
 }
 
+/** Un sous-agent de la session : en cours (`end === null`) ou terminé. */
+export interface SubagentRec {
+  id: string;
+  name: string;
+  model: string;
+  start: number;
+  end: number | null;
+  /** tokens d'entrée + sortie de ses réponses */
+  tokens: number;
+  /** appels d'outils lancés */
+  calls: number;
+  /** horodatage du dernier événement qui le concerne */
+  last: number;
+}
+
+/** Au-delà, le plus ancien sous-agent terminé est oublié. */
+export const MAX_SUBAGENTS = 200;
+
 export class SessionState {
   project = "";
   cwd = "";
@@ -174,8 +192,7 @@ export class SessionState {
   todos: TodoItem[] = [];
   lastTs = 0;
   firstTs = 0;
-  agents = new Map<string, string>();
-  agentCalls = new Map<string, number>();
+  agents = new Map<string, SubagentRec>();
   userMessages = 0;
   pendingCalls = new Map<
     string,
@@ -255,6 +272,30 @@ export class SessionState {
     return { skill: this.window ?? NO_SKILL, estimated: this.window !== null };
   }
 
+  /** Enregistrement d'un sous-agent, créé (nom `agent`) s'il est vu avant son démarrage ; `last` suit l'événement. */
+  private agentRec(id: string, ts: number): SubagentRec {
+    let r = this.agents.get(id);
+    if (!r) {
+      r = { id, name: "agent", model: "", start: ts, end: null, tokens: 0, calls: 0, last: ts };
+      this.agents.set(id, r);
+      if (this.agents.size > MAX_SUBAGENTS) this.dropOldestAgent(id);
+    }
+    r.last = Math.max(r.last, ts);
+    return r;
+  }
+
+  /** Oublie le sous-agent terminé le plus ancien (à défaut, le plus ancien tout court), jamais `keep`. */
+  private dropOldestAgent(keep: string) {
+    let victim: SubagentRec | undefined;
+    for (const r of this.agents.values()) {
+      if (r.id === keep) continue;
+      if (!victim) victim = r;
+      else if (r.end !== null && victim.end === null) victim = r;
+      else if ((r.end !== null) === (victim.end !== null) && (r.end ?? r.start) < (victim.end ?? victim.start)) victim = r;
+    }
+    if (victim) this.agents.delete(victim.id);
+  }
+
   private bucket(ts: number): TokenBucket {
     const t = Math.floor(ts / BUCKET_MS) * BUCKET_MS;
     let b = this.buckets[this.buckets.length - 1];
@@ -313,6 +354,10 @@ export class SessionState {
         if (!e.agentId) {
           this.contextUsed = e.input;
           if (e.maxPrompt) this.contextMax = e.maxPrompt;
+        } else {
+          const r = this.agentRec(e.agentId, e.ts);
+          r.tokens += e.input + e.output;
+          if (!r.model) r.model = e.model;
         }
         if (!this.model) this.model = e.model;
         const m = this.models.get(e.model) ?? { nano: 0, calls: 0, tokens: 0 };
@@ -388,12 +433,10 @@ export class SessionState {
             st.subs.set(k, (st.subs.get(k) ?? 0) + 1);
             if (st.subs.size > 60) st.subs.delete(st.subs.keys().next().value!);
           }
-          if (e.agentId)
-            this.agentCalls.set(
-              e.agentId,
-              (this.agentCalls.get(e.agentId) ?? 0) + 1,
-            );
+          if (e.agentId) this.agentRec(e.agentId, e.ts).calls++;
         } else {
+          const r = e.agentId ? this.agents.get(e.agentId) : undefined;
+          if (r) r.last = Math.max(r.last, e.ts);
           if (e.success === false) st.fails++;
           const p = this.pendingCalls.get(e.callId);
           if (p) {
@@ -426,9 +469,17 @@ export class SessionState {
       case "todos":
         this.todos = e.items;
         break;
-      case "subagent":
-        if (e.phase === "start") this.agents.set(e.agentId, e.name);
+      case "subagent": {
+        if (!e.agentId) break;
+        const r = this.agentRec(e.agentId, e.ts);
+        r.name = e.name || r.name;
+        if (e.phase === "start") {
+          if (e.model) r.model = e.model;
+          r.start = Math.min(r.start, e.ts);
+          r.end = null;
+        } else r.end = e.ts;
         break;
+      }
     }
   }
 

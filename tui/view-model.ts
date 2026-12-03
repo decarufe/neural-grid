@@ -6,8 +6,8 @@ import type { WaitReason } from '../src/alerts'
 import type { ChartRows } from '../src/settings'
 import { BUCKET_MS, RUN_KINDS, RUN_META, type SessionState } from '../src/state'
 import {
-  aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, tokenRate, tokenTotals,
-  type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type TokenTotals, type ToolAgg
+  aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, subagentList, tokenRate, tokenTotals,
+  type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type SubagentRow, type TokenTotals, type ToolAgg
 } from '../src/derive'
 import type { EventText } from '../src/event-text'
 import { aiuPriceMissing, costTotals, sessionAmount, type Amount, type CostTotals, type Unit } from '../src/cost'
@@ -108,6 +108,8 @@ export interface DetailVM {
   } | null
   estimate: EstimateInfo | null
   running: RunningItem[]
+  /** sous-agents en cours puis terminés (8 lignes au plus, les actifs jamais masqués) */
+  subagents: { rows: SubagentRow[]; hiddenDone: number }
   todos: TodoItem[]
   plan: { text: string; state: 'done' | 'cur' | 'todo' }[]
   /** cachePct : part des tokens d'entrée lus depuis le cache, en pourcentage (0..100) */
@@ -254,6 +256,7 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number, unit: Unit
       : null,
     estimate: snap.store.estimates.get(id) ?? null,
     running: s.info?.dormant ? [] : s.activity.list(now),
+    subagents: subagentList(s, now),
     todos: s.todos,
     plan: (p?.items ?? []).map((it, i) => ({ text: it.text, state: it.done ? 'done' : i === cur ? 'cur' : 'todo' })),
     tokens: {

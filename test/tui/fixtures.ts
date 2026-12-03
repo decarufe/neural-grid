@@ -110,6 +110,7 @@ export function detail(over: Partial<DetailVM> = {}): DetailVM {
     events: [],
     series: SERIES,
     skills: [skill({ name: 'tdd', user: 1, agent: 2, read: 3 })],
+    subagents: { rows: [], hiddenDone: 0 },
     ...over
   }
 }

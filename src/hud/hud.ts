@@ -55,7 +55,7 @@ function runningList(s: SessionState, now: number): string {
   const rows = items
     .slice(0, 6)
     .map((i) => {
-      const via = i.agentId && i.kind !== 'subagent' ? `<em>${esc(s.agents.get(i.agentId) ?? 'agent')} ▸</em> ` : ''
+      const via = i.agentId && i.kind !== 'subagent' ? `<em>${esc(s.agents.get(i.agentId)?.name ?? 'agent')} ▸</em> ` : ''
       const what = i.kind === 'subagent' ? 'AGENT' : i.kind === 'command' ? 'CMD' : 'OUTIL'
       return `<div class="ritem" style="--k:${CAT_COLOR[i.category]}">
         <span class="ri">${ICON[i.category] ?? '·'}</span><span class="rk">${what}</span>

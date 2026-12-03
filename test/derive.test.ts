@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { sourceOf } from '../shared/types'
 import { SessionState, Store } from '../src/state'
-import { aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, NO_SKILL, projectedCost, sessionStatus, tokenFlux, tokenRate, tokenTotals, tokensPerExecMin } from '../src/derive'
+import { aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, NO_SKILL, projectedCost, sessionStatus, subagentList, tokenFlux, tokenRate, tokenTotals, tokensPerExecMin } from '../src/derive'
 
 const NOW = 1_000_000_000
 const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW, active: true, dormant: false, demo: false, source: sourceOf(id), ...over })
@@ -288,5 +288,90 @@ describe('attribution aux skills', () => {
     // l'agrégat ne modifie pas l'état des sessions
     expect(a.skills.get('tdd')!.cost.byModel.get('m')).toMatchObject({ input: 400, output: 100 })
     expect([...a.skills.get('tdd')!.sessions]).toEqual(['cc:1'])
+  })
+})
+
+describe('sous-agents', () => {
+  const T = NOW - 600_000
+  const agentTool = (callId: string, over: Partial<ToolEvent>, ts: number, id = 'cc:1'): ToolEvent => toolStart(id, callId, { ts, ...over })
+  const agentUsage = (over: Partial<UsageEvent>, ts: number, id = 'cc:1'): UsageEvent => usage(id, ts, { input: 0, output: 0, ...over })
+  const subStart = (id: string, agentId: string, ts: number, name = agentId): NeuralEvent => ({ kind: 'subagent', sessionId: id, ts, phase: 'start', agentId, name })
+
+  /** `running` actifs (début échelonné, une commande ouverte dans le plus récent) et `done` terminés, début le plus ancien d'abord. */
+  function sessionWith({ running, done, now }: { running: number; done: number; now: number }): SessionState {
+    const s = new SessionState('cc:1', 0)
+    for (let i = 0; i < done; i++) {
+      s.apply(subStart('cc:1', `d${i}`, now - 7_200_000 + i * 60_000))
+      s.apply({ kind: 'subagent', sessionId: 'cc:1', ts: now - 7_200_000 + i * 60_000 + 30_000, phase: 'end', agentId: `d${i}`, name: `d${i}` })
+    }
+    for (let i = 0; i < running; i++) s.apply(subStart('cc:1', `r${i}`, now - 600_000 + i * 60_000))
+    s.apply(agentTool('cmd', { agentId: `r${running - 1}` }, now - 10_000))
+    return s
+  }
+
+  it('enregistrement : nom, modèle, appels, tokens, début et fin', () => {
+    const s = new SessionState('cc:1', 0)
+    s.apply({ kind: 'subagent', sessionId: 'cc:1', ts: T, phase: 'start', agentId: 'a1', name: 'explore', model: 'claude-haiku-4-5' })
+    s.apply(agentTool('c1', { agentId: 'a1' }, T + 1000)); s.apply(agentTool('c2', { agentId: 'a1' }, T + 2000))
+    s.apply(agentUsage({ input: 1000, output: 200, agentId: 'a1' }, T + 3000))
+    s.apply(agentUsage({ input: 50, output: 5 }, T + 3000))
+    s.apply({ kind: 'subagent', sessionId: 'cc:1', ts: T + 134_000, phase: 'end', agentId: 'a1', name: 'explore' })
+    expect(s.agents.get('a1')).toMatchObject({ name: 'explore', model: 'claude-haiku-4-5', calls: 2, tokens: 1200, start: T, end: T + 134_000 })
+  })
+  it('agentId vu avant son démarrage : créé puis complété, début le plus ancien', () => {
+    const s = new SessionState('abc', 0)
+    s.apply(agentTool('c1', { agentId: 'zz' }, T, 'abc'))
+    expect(s.agents.get('zz')).toMatchObject({ name: 'agent', start: T, calls: 1 })
+    s.apply({ kind: 'subagent', sessionId: 'abc', ts: T + 5000, phase: 'start', agentId: 'zz', name: 'review' })
+    expect(s.agents.get('zz')).toMatchObject({ name: 'review', start: T })
+  })
+  it('modèle repris de l’usage s’il manque, jamais écrasé ensuite ; dernière activité = plus grand horodatage', () => {
+    const s = new SessionState('cc:1', 0)
+    s.apply(subStart('cc:1', 'a1', T))
+    s.apply(agentUsage({ agentId: 'a1', model: 'm1' }, T + 9000))
+    s.apply(agentUsage({ agentId: 'a1', model: 'm2' }, T + 2000))
+    expect(s.agents.get('a1')).toMatchObject({ model: 'm1', last: T + 9000 })
+  })
+  it('un sous-agent relancé après sa fin redevient actif', () => {
+    const s = new SessionState('cc:1', 0)
+    s.apply(subStart('cc:1', 'a1', T))
+    s.apply({ kind: 'subagent', sessionId: 'cc:1', ts: T + 1000, phase: 'end', agentId: 'a1', name: 'a1' })
+    s.apply(subStart('cc:1', 'a1', T + 2000))
+    expect(s.agents.get('a1')).toMatchObject({ start: T, end: null })
+  })
+  it('200 enregistrements au plus : le plus ancien terminé est retiré, les actifs restent', () => {
+    const s = new SessionState('cc:1', 0)
+    s.apply(subStart('cc:1', 'actif', T))
+    for (let i = 0; i < 250; i++) {
+      s.apply(subStart('cc:1', `d${i}`, T + 1 + i))
+      s.apply({ kind: 'subagent', sessionId: 'cc:1', ts: T + 1 + i, phase: 'end', agentId: `d${i}`, name: 'x' })
+    }
+    expect(s.agents.size).toBe(200)
+    expect(s.agents.has('actif')).toBe(true)
+    expect(s.agents.has('d0')).toBe(false)
+    expect(s.agents.has('d249')).toBe(true)
+  })
+  it('liste : actifs d’abord, terminés les plus récents, reste résumé, élément en cours', () => {
+    const s = sessionWith({ running: 3, done: 10, now: NOW }) // un appel de commande ouvert dans le plus récent actif
+    const { rows, hiddenDone } = subagentList(s, NOW)
+    expect(rows).toHaveLength(8); expect(hiddenDone).toBe(5)
+    expect(rows.slice(0, 3).every((r) => r.running)).toBe(true)
+    expect(rows[0].durationMs).toBeLessThanOrEqual(rows[1].durationMs) // actifs : début le plus récent d'abord
+    expect(rows[0].current).toMatchObject({ kind: 'command', label: 'pnpm test' })
+    expect(rows[1].current).toBeNull()
+    expect(rows.slice(3).map((r) => r.id)).toEqual(['d9', 'd8', 'd7', 'd6', 'd5']) // terminés : fin la plus récente d'abord
+    expect(rows[3]).toMatchObject({ running: false, durationMs: 30_000, current: null })
+  })
+  it('liste : tous les actifs sont montrés même au-delà du maximum, aucun terminé alors', () => {
+    const s = sessionWith({ running: 10, done: 2, now: NOW })
+    const { rows, hiddenDone } = subagentList(s, NOW)
+    expect(rows).toHaveLength(10); expect(rows.every((r) => r.running)).toBe(true); expect(hiddenDone).toBe(2)
+    expect(subagentList(s, NOW, 12).rows).toHaveLength(12)
+  })
+  it('liste : session dormante, plus aucun actif ; sans sous-agent, liste vide', () => {
+    const s = sessionWith({ running: 2, done: 1, now: NOW })
+    s.info = info('cc:1', { dormant: true })
+    expect(subagentList(s, NOW).rows.every((r) => !r.running && r.current === null)).toBe(true)
+    expect(subagentList(new SessionState('x', 0), NOW)).toEqual({ rows: [], hiddenDone: 0 })
   })
 })

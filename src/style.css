@@ -447,3 +447,16 @@ label { font-size: 9px; letter-spacing: 1.5px; color: var(--dim); }
 .erow.done .en::after { content: ' ✓'; color: var(--green); }
 .erow.waiting .en { opacity: 0.6; }
 .est-empty { color: var(--dim); font-size: 11px; line-height: 1.6; }
+
+/* Sous-agents d'une session (Node Inspector) */
+.subs { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 5px; }
+.subs h3 { margin: 0 0 4px; font: 600 10px var(--display); letter-spacing: 1.5px; color: var(--amber); }
+.sa { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) auto auto auto; column-gap: 8px; align-items: baseline; font-size: 10px; padding: 1px 0; }
+.sa .sa-n { color: #fff; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sa .sa-m, .sa .sa-k { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa .sa-k { text-align: right; }
+.sa.run .sa-s { color: var(--green); }
+.sa .sa-c { grid-column: 1 / -1; color: #bcd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sa .sa-c:empty { display: none; }
+.sa.done > * { color: var(--dim); font-weight: 400; }
+.sa-more { color: var(--dim); font-size: 10px; padding-top: 2px; }

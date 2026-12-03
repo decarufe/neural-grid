@@ -13,6 +13,9 @@ export const SHOW_AFTER_MS = 2_000
 
 export type RunningKind = 'subagent' | 'command' | 'tool'
 
+/** Icône d'un travail en cours, partagée par la TUI et le dashboard. */
+export const RUN_ICON: Record<RunningKind, string> = { subagent: '◈', command: '❯', tool: '⚙' }
+
 export interface RunningItem {
   /** callId de l'outil ou agentId du sous-agent */
   id: string

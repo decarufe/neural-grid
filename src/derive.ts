@@ -1,7 +1,8 @@
 // Dérivations pures sur l'état des sessions : état affiché, coûts, agrégats. Partagées par le dashboard et la TUI.
 import type { Category, EstimateInfo, ProgressInfo } from '../shared/types'
+import type { RunningItem } from '../shared/activity'
 import type { WaitReason } from './alerts'
-import { BUCKET_MS, NO_SKILL, WINDOW_MS, type CostAcc, type SessionState, type SkillStat } from './state'
+import { BUCKET_MS, NO_SKILL, WINDOW_MS, type CostAcc, type SessionState, type SkillStat, type SubagentRec } from './state'
 
 export { LONG_SCRIPT_MS, NO_SKILL } from './state'
 
@@ -243,4 +244,41 @@ export function aggregateSkills(sessions: SessionState[]): SkillAgg[] {
 /** Tokens par minute d'exécution, `null` sans exécution. */
 export function tokensPerExecMin(k: SkillAgg): number | null {
   return k.execMs === 0 ? null : k.tokens / (k.execMs / 60_000)
+}
+
+/** Lignes de sous-agents montrées au plus (les actifs ne sont jamais masqués). */
+export const SUBAGENT_ROWS = 8
+
+export interface SubagentRow {
+  id: string
+  name: string
+  model: string
+  running: boolean
+  durationMs: number
+  calls: number
+  tokens: number
+  /** élément en cours le plus récent de ce sous-agent (hors lui-même) */
+  current: RunningItem | null
+}
+
+/**
+ * Sous-agents d'une session : les actifs (début le plus récent d'abord), puis les terminés (fin la plus récente d'abord)
+ * jusqu'à `max` lignes ; `hiddenDone` compte les terminés non montrés. Une session dormante n'a plus d'actif.
+ */
+export function subagentList(s: SessionState, now: number, max = SUBAGENT_ROWS): { rows: SubagentRow[]; hiddenDone: number } {
+  const dormant = !!s.info?.dormant
+  const items = dormant ? [] : s.activity.list(now)
+  const current = (id: string): RunningItem | null => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].agentId === id && items[i].kind !== 'subagent') return items[i]
+    return null
+  }
+  const row = (r: SubagentRec): SubagentRow => {
+    const running = r.end === null && !dormant
+    return { id: r.id, name: r.name, model: r.model, running, durationMs: (r.end ?? (dormant ? r.last : now)) - r.start, calls: r.calls, tokens: r.tokens, current: running ? current(r.id) : null }
+  }
+  const all = [...s.agents.values()]
+  const active = all.filter((r) => r.end === null && !dormant).sort((a, b) => b.start - a.start)
+  const done = all.filter((r) => r.end !== null || dormant).sort((a, b) => (b.end ?? b.last) - (a.end ?? a.last))
+  const shown = done.slice(0, Math.max(0, max - active.length))
+  return { rows: [...active, ...shown].map(row), hiddenDone: done.length - shown.length }
 }

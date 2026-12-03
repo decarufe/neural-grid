@@ -5,10 +5,65 @@ import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } fro
 import { helpLines, notificationLines } from '../../tui/ui/overlay-lines'
 import { C, lineWidth } from '../../tui/ui/lines'
 import { NO_SKILL } from '../../src/state'
-import type { SkillRowVM } from '../../tui/view-model'
+import type { DetailVM, SkillRowVM } from '../../tui/view-model'
 import { detail, ev, flat, graphRows, model, NOW, row, skill, text, tool } from './fixtures'
 
 describe('détail d’une session', () => {
+  const agentRows = (): DetailVM['subagents'] => ({ rows: [
+    { id: 'a1', name: 'explore', model: 'claude-haiku-4-5', running: true, durationMs: 134_000, calls: 38, tokens: 1_200_000, current: { id: 'c1', kind: 'command', category: 'command', label: 'pnpm test', since: NOW - 5000, agentId: 'a1' } },
+    { id: 'a2', name: 'review', model: 'claude-opus-5-5', running: false, durationMs: 302_000, calls: 12, tokens: 300_000, current: null }
+  ], hiddenDone: 5 })
+
+  it('section SOUS-AGENTS après EN EXÉCUTION : actif, terminé atténué, reste résumé', () => {
+    const vm = detail({ subagents: agentRows() })
+    const lines = summaryLines(vm, NOW, 120)
+    const t = lines.map((l) => l.map((s) => s.text).join(''))
+    const i = t.indexOf('SOUS-AGENTS')
+    expect(i).toBeGreaterThan(t.indexOf('EN EXÉCUTION'))
+    expect(t[i + 1]).toMatch(/^◈ explore\s+claude-haiku-4-5\s+en cours 2m 14s\s+38 appels\s+1\.2M tokens\s+❯ pnpm test$/)
+    expect(t[i + 2]).toMatch(/^◈ review\s+claude-opus-5-5\s+terminé 5m 02s\s+12 appels\s+300k tokens/)
+    expect(lines[i + 2].every((s) => s.dim)).toBe(true)
+    expect(t[i + 3]).toBe('+5 terminés')
+    for (const w of [60, 80, 120]) for (const l of summaryLines(vm, NOW, w).slice(i, i + 3)) expect(lineWidth(l)).toBeLessThanOrEqual(w)
+  })
+
+  it('sous-agents : actif en gras, état en C.working ; sans sous-agent « (aucun) »', () => {
+    const lines = summaryLines(detail({ subagents: agentRows() }), NOW, 120)
+    const i = flat(lines).indexOf('SOUS-AGENTS')
+    expect(lines[i + 1].find((s) => s.text.startsWith('explore'))).toMatchObject({ bold: true })
+    expect(lines[i + 1].find((s) => s.text.startsWith('en cours'))).toMatchObject({ color: C.working })
+    const none = summaryLines(detail(), NOW, 120)
+    const j = flat(none).indexOf('SOUS-AGENTS')
+    expect(flat(none)[j + 1]).toBe('(aucun)')
+  })
+
+  it('sous-agents : modèle masqué sous 100 colonnes, élément en cours omis faute de place, lien vers son fichier', () => {
+    const vm = detail({ subagents: agentRows() })
+    const narrow = flat(summaryLines(vm, NOW, 99))
+    const i = narrow.indexOf('SOUS-AGENTS')
+    expect(narrow[i + 1]).not.toContain('claude-haiku-4-5')
+    expect(narrow[i + 1]).toContain('❯ pnpm test')
+    // sans modèle : 67 colonnes fixes, il faut au moins 10 caractères de plus pour montrer l'élément en cours
+    expect(flat(summaryLines(vm, NOW, 76))[i + 1]).not.toContain('❯')
+    expect(flat(summaryLines(vm, NOW, 77))[i + 1]).toMatch(/❯ pnpm te…$/)
+    const withPath = agentRows()
+    withPath.rows[0].current = { ...withPath.rows[0].current!, path: 'C:/p/src/a.ts', line: 7 }
+    const lines = summaryLines(detail({ subagents: withPath }), NOW, 120)
+    const seg = lines[flat(lines).indexOf('SOUS-AGENTS') + 1].find((s) => s.text === 'pnpm test')
+    expect(seg?.link).toBe('vscode://file/C:/p/src/a.ts:7')
+  })
+
+  it('sous-agents : le nom rétrécit sous 64 colonnes, aucune ligne ne dépasse la largeur', () => {
+    const vm = detail({ subagents: agentRows() })
+    for (const w of [50, 56, 60, 63, 64]) {
+      const lines = summaryLines(vm, NOW, w)
+      const i = flat(lines).indexOf('SOUS-AGENTS')
+      for (const l of lines.slice(i, i + 4)) expect(lineWidth(l)).toBeLessThanOrEqual(w)
+    }
+    const t = flat(summaryLines(vm, NOW, 60))
+    expect(t[t.indexOf('SOUS-AGENTS') + 1]).toContain('en cours 2m 14s')
+  })
+
   it('session Claude Code sans plan : progression et ETA affichent —', () => {
     const lines = summaryLines(detail({ row: row({ source: 'claude', ratio: 0, etaMs: null }), progress: null }), NOW, 100)
     expect(lines.map((l) => l.map((s) => s.text).join('')).join('\n')).toMatch(/PROGRESSION\s+—/)

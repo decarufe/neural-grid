@@ -1,6 +1,6 @@
 // Détail d'une session : en-tête fixe et trois onglets (résumé, outils, journal), en lignes stylées.
 import { fmt, fmtDur, hmDay, hms } from '../../shared/format'
-import type { RunningKind } from '../../shared/activity'
+import { RUN_ICON } from '../../shared/activity'
 import type { TodoStatus } from '../../shared/types'
 import { CAT_COLOR, NO_SKILL } from '../../src/state'
 import { execText, perExecText, skillTokensText, skillUsdText } from '../../src/skills'
@@ -9,8 +9,9 @@ import { formatAmount, unitLabel } from '../../src/cost'
 import type { ChartRows } from '../../src/settings'
 import type { DetailTab } from '../nav'
 import { eventLink, type DetailVM } from '../view-model'
+import type { SubagentRow } from '../../src/derive'
 import { vscodeUrl } from '../../shared/links'
-import { bar, C, clipLine, fit, fitStart, flexWidth, kv, pct, STATUS_STYLE, type Line, type Seg } from './lines'
+import { bar, C, clipLine, compact, fit, fitStart, flexWidth, kv, lineWidth, pct, STATUS_STYLE, type Line, type Seg } from './lines'
 import { tokenGraph } from './overview-lines'
 
 const TABS: { id: DetailTab; label: string }[] = [
@@ -18,7 +19,6 @@ const TABS: { id: DetailTab; label: string }[] = [
   { id: 'tools', label: 'OUTILS' },
   { id: 'log', label: 'JOURNAL' }
 ]
-const RUN_ICON: Record<RunningKind, string> = { subagent: '◈', command: '❯', tool: '⚙' }
 const TODO_ICON: Record<TodoStatus, string> = { pending: '○', in_progress: '◐', done: '✔', blocked: '✖' }
 const TODO_COLOR: Record<TodoStatus, string> = { pending: C.label, in_progress: C.working, done: C.done, blocked: C.alert }
 
@@ -96,6 +96,34 @@ export function detailChartRows(setting: ChartRows, termRows: number): number {
   return setting === 'auto' ? Math.min(10, Math.max(4, Math.floor(termRows / 5))) : setting
 }
 
+/** Colonnes d'une ligne de sous-agent : nom (jusqu'à 20), modèle (dès 100 colonnes), état, appels, tokens. */
+const AW = { name: 20, model: 18, state: 17, calls: 11, tokens: 14, gap: 3, minCurrent: 10 }
+/** Part fixe d'une ligne sans le nom ni le modèle : icône (2), état, appels, tokens. */
+const AGENT_FIXED = 2 + AW.state + AW.calls + AW.tokens
+
+/** Ligne d'un sous-agent ; un terminé est tout atténué. */
+function subagentLine(r: SubagentRow, width: number): Line {
+  const withModel = width >= 100
+  const nameW = Math.min(AW.name, flexWidth(width, AGENT_FIXED, 8))
+  const state = `${r.running ? 'en cours' : 'terminé'} ${fmtDur(r.durationMs)}`
+  const cols: Seg[] = [
+    { text: fit(r.name, nameW), color: C.text, bold: r.running },
+    ...(withModel ? [{ text: fit(r.model, AW.model), color: C.label }] : []),
+    { text: fit(state, AW.state), color: r.running ? C.working : C.label },
+    { text: fit(`${r.calls} appels`, AW.calls, 'right'), color: C.text },
+    { text: fit(`${compact(r.tokens)} tokens`, AW.tokens, 'right'), color: C.text }
+  ]
+  const line: Line = [{ text: '◈ ', color: r.running ? CAT_COLOR.subagent : C.label }, ...cols]
+  const room = width - lineWidth(line) - AW.gap
+  if (r.current && room >= AW.minCurrent)
+    line.push(...clipLine([
+      { text: ' '.repeat(AW.gap) },
+      { text: RUN_ICON[r.current.kind] + ' ', color: CAT_COLOR[r.current.category] },
+      { text: r.current.label, color: CAT_COLOR[r.current.category], link: vscodeUrl(r.current.path, r.current.line) ?? undefined }
+    ], AW.gap + room))
+  return clipLine(r.running ? line : line.map((s) => ({ text: s.text, color: C.label, dim: true })), width)
+}
+
 export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 4): Line[] {
   const out: Line[] = [title('PROGRESSION')]
   const p = vm.progress
@@ -136,6 +164,12 @@ export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 
       ])
     }
   else out.push([{ text: '(rien)', color: C.label }])
+
+  out.push([], title('SOUS-AGENTS'))
+  if (vm.subagents.rows.length) {
+    for (const r of vm.subagents.rows) out.push(subagentLine(r, width))
+    if (vm.subagents.hiddenDone) out.push([{ text: `+${vm.subagents.hiddenDone} terminés`, color: C.label }])
+  } else out.push([{ text: '(aucun)', color: C.label }])
 
   out.push([], title('SKILLS'), ...skillTable(vm, width))
 

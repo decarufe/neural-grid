@@ -10,6 +10,9 @@ export function fmt(n: number, d = 1): string {
   return n.toFixed(a < 10 && d > 0 ? d : 0)
 }
 
+/** Nombre compact : 1.2M, 80k, 312k (sans « .0 »). */
+export const compact = (n: number): string => fmt(Math.round(n)).replace(/\.0(?=[kMG])/, '')
+
 /** Requêtes premium : arrondies à 2 décimales (les sommes de fractions produisent des restes comme 0.30000000000000004). */
 export function fmtPremium(n: number): string {
   return Number.isFinite(n) ? n.toFixed(2) : '—'
