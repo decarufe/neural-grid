@@ -1,12 +1,12 @@
 // Page de configuration de la TUI : les réglages partagés avec le dashboard (config.json), un par ligne.
 import { UNITS } from '../../src/cost'
-import { CLAUDE_MODES, RETENTION_STEPS, nearestRetention, retentionText, type Settings } from '../../src/settings'
+import { CLAUDE_MODES, RETENTION_STEPS, nearestRetention, retentionText, type GanttLayout, type Settings } from '../../src/settings'
 import type { OverridePath } from '../args'
 import { C, SELECTED_BG, clipLine, fit, type Line } from './lines'
 
 export type ConfigPath =
   | OverridePath
-  | 'sessions.autoDiscover' | 'cost.unit' | 'display.chartRows' | 'display.links' | 'display.logKeep'
+  | 'sessions.autoDiscover' | 'cost.unit' | 'display.chartRows' | 'display.ganttLayout' | 'display.links' | 'display.logKeep'
   | 'commands.details' | 'commands.maxLines' | 'commands.stop'
 
 export type ConfigGroup = 'SESSIONS' | 'CLAUDE' | 'AFFICHAGE' | 'JOURNAL' | 'COMMANDES'
@@ -36,6 +36,8 @@ const yesNo = (v: boolean) => (v ? 'oui' : 'non')
 
 const SESSION_COUNTS = range(1, 30, 1)
 const CHART_ROWS: ('auto' | number)[] = ['auto', ...range(2, 16, 1)]
+const GANTT_LAYOUTS: readonly GanttLayout[] = ['activities', 'lanes']
+const GANTT_LAYOUT_TEXT = { activities: 'une ligne par activité', lanes: 'un couloir par catégorie' } as const
 const LOG_KEEPS = range(100, 2000, 100)
 const COMMAND_LINES = range(20, 2000, 20)
 const MODE_TEXT = { auto: 'auto', api: 'API', subscription: 'abonnement' } as const
@@ -76,6 +78,11 @@ export const CONFIG_ITEMS: ConfigItem[] = [
     path: 'display.chartRows', group: 'AFFICHAGE', label: 'Hauteur du graphique', kind: 'choice',
     text: (s) => (s.display.chartRows === 'auto' ? 'auto' : `${s.display.chartRows} lignes`),
     step: (s, dir, wrap) => { s.display.chartRows = neighbor(CHART_ROWS, s.display.chartRows, dir, wrap) }
+  },
+  {
+    path: 'display.ganttLayout', group: 'AFFICHAGE', label: 'Disposition du Gantt', kind: 'choice',
+    text: (s) => GANTT_LAYOUT_TEXT[s.display.ganttLayout],
+    step: (s, dir, wrap) => { s.display.ganttLayout = neighbor(GANTT_LAYOUTS, s.display.ganttLayout, dir, wrap) }
   },
   {
     path: 'display.links', group: 'AFFICHAGE', label: 'Liens vers les fichiers', kind: 'bool',

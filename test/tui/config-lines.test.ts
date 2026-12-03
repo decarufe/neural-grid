@@ -43,8 +43,8 @@ describe('page de configuration', () => {
     s.commands.maxLines = 2000; item('commands.maxLines').step(s, 1, false); expect(s.commands.maxLines).toBe(2000)
     s.commands.maxLines = 20; item('commands.maxLines').step(s, -1, false); expect(s.commands.maxLines).toBe(20)
     expect(CONFIG_ITEMS.filter((i) => i.group === 'COMMANDES').map((i) => i.path)).toEqual(['commands.details', 'commands.maxLines', 'commands.stop'])
-    const t = configLines(defaultSettings(), {}, 11, 100, 'f').map((l) => l.map((x) => x.text).join(''))
-    expect(t[configItemLine(11)]).toMatch(/^ ▸ Lignes de sortie/)
+    const t = configLines(defaultSettings(), {}, 12, 100, 'f').map((l) => l.map((x) => x.text).join(''))
+    expect(t[configItemLine(12)]).toMatch(/^ ▸ Lignes de sortie/)
   })
 
   it('un réglage par ligne, dans l’ordre de la fiche, repérable par configItemLine', () => {
@@ -54,7 +54,7 @@ describe('page de configuration', () => {
     expect(t[configItemLine(0)].startsWith('   Suivi automatique')).toBe(true)
     expect(CONFIG_ITEMS.map((i) => i.path)).toEqual([
       'sessions.autoDiscover', 'sessions.maxSessions', 'sessions.retentionMin', 'claude.enabled', 'claude.mode', 'claude.online',
-      'cost.unit', 'display.chartRows', 'display.links', 'display.logKeep', 'commands.details', 'commands.maxLines', 'commands.stop'
+      'cost.unit', 'display.chartRows', 'display.ganttLayout', 'display.links', 'display.logKeep', 'commands.details', 'commands.maxLines', 'commands.stop'
     ])
   })
 
@@ -76,6 +76,8 @@ describe('page de configuration', () => {
     expect(text('cost.unit')).toBe('$')
     expect(text('display.links')).toBe('désactivés')
     expect(text('display.chartRows')).toBe('8 lignes')
+    expect(text('display.ganttLayout')).toBe('une ligne par activité')
+    s.display.ganttLayout = 'lanes'; expect(text('display.ganttLayout')).toBe('un couloir par catégorie')
     expect(text('claude.online')).toBe('non')
     s.claude.mode = 'api'; expect(text('claude.mode')).toBe('API')
   })
@@ -88,6 +90,9 @@ describe('page de configuration', () => {
     item('display.chartRows').step(s, 1, false); expect(s.display.chartRows).toBe(2)
     s.display.chartRows = 16; item('display.chartRows').step(s, 1, false); expect(s.display.chartRows).toBe(16)
     item('display.chartRows').step(s, 1, true); expect(s.display.chartRows).toBe('auto')
+    item('display.ganttLayout').step(s, 1, false); expect(s.display.ganttLayout).toBe('lanes')
+    item('display.ganttLayout').step(s, 1, false); expect(s.display.ganttLayout).toBe('lanes')
+    item('display.ganttLayout').step(s, 1, true); expect(s.display.ganttLayout).toBe('activities')
     item('display.logKeep').step(s, 1, false); expect(s.display.logKeep).toBe(600)
     s.display.logKeep = 2000; item('display.logKeep').step(s, 1, false); expect(s.display.logKeep).toBe(2000)
     s.display.logKeep = 100; item('display.logKeep').step(s, -1, false); expect(s.display.logKeep).toBe(100)

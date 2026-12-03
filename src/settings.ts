@@ -188,6 +188,8 @@ export interface Settings {
     links: boolean
     /** nombre maximal de lignes de journal conservées par la TUI (100..2000, par centaines) */
     logKeep: number
+    /** disposition du Gantt du temps par activité : une ligne par activité ou un couloir par catégorie */
+    ganttLayout: GanttLayout
   }
   commands: {
     /** vue d'une commande (texte complet et sortie lus à l'ouverture) ; désactivée : aucune lecture de transcript */
@@ -246,7 +248,7 @@ export function defaultSettings(): Settings {
     ai: { estimate: true },
     claude: { enabled: true, mode: 'auto', online: true },
     cost: { unit: 'aiu' },
-    display: { chartRows: 'auto', links: true, logKeep: 500 },
+    display: { chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities' },
     commands: { details: true, maxLines: 200, stop: true }
   }
 }
@@ -367,6 +369,7 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.display.chartRows = typeof dp.chartRows === 'number' && Number.isFinite(dp.chartRows) ? Math.round(clamp(dp.chartRows, 2, 16)) : 'auto'
   s.display.links = bool(dp.links, s.display.links)
   s.display.logKeep = typeof dp.logKeep === 'number' && Number.isFinite(dp.logKeep) ? clamp(Math.round(dp.logKeep / 100) * 100, 100, 2000) : s.display.logKeep
+  s.display.ganttLayout = dp.ganttLayout === 'lanes' ? 'lanes' : 'activities'
 
   const cm = obj(r.commands)
   s.commands.details = bool(cm.details, s.commands.details)
