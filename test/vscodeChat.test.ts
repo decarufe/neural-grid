@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { NeuralEvent, SessionInfo } from '../shared/types'
-import { VsChatParser, vsToolName } from '../electron/vscodeChat'
+import { VsChatParser, vsToolName, vsToolPath } from '../electron/vscodeChat'
 import { SessionManager, type WatcherSink } from '../electron/watcher'
 import { ModelEstimator } from '../electron/estimator'
 
@@ -66,5 +66,41 @@ describe('sessions Copilot Chat de VS Code', () => {
     expect((await m.listAvailable())[0]).toMatchObject({ id: 'vsc:abc', project: 'mon-projet', state: 'auto' })
     await (m as any).poll()
     expect(events.some((e) => e.kind === 'tool' && e.sessionId === 'vsc:abc')).toBe(true)
+  })
+})
+
+describe('vsToolPath', () => {
+  it('URI de lecture avec ligne, édition, recherche sans chemin', () => {
+    expect(vsToolPath({ toolId: 'copilot_readFile', invocationMessage: { uris: { 'file:///c%3A/r/a%20b.ts#12-40': {} } } })).toEqual({ path: 'c:/r/a b.ts', line: 12 })
+    expect(vsToolPath({ toolId: 'copilot_applyPatch', pastTenseMessage: { uris: { 'file:///home/u/a.ts': {} } } })).toEqual({ path: '/home/u/a.ts' })
+    expect(vsToolPath({ toolId: 'copilot_readFile', invocationMessage: { uris: { 'file:///c%3A/s/SKILL.md?vscodeLinkType%3Dskill': {} } } })).toEqual({ path: 'c:/s/SKILL.md' })
+    expect(vsToolPath({ toolId: 'copilot_findTextInFiles', invocationMessage: { uris: { 'file:///c%3A/r/a.ts': {} } } })).toEqual({})
+  })
+  it('hôte UNC, schéma autre que file, entrée invalide', () => {
+    expect(vsToolPath({ toolId: 'copilot_readFile', invocationMessage: { uris: { 'file://srv/share/a.ts': {} } } })).toEqual({ path: '//srv/share/a.ts' })
+    expect(vsToolPath({ toolId: 'copilot_readFile', invocationMessage: { uris: { 'vscode-userdata:/x/a.ts': {} } } })).toEqual({})
+    expect(vsToolPath({ toolId: 'copilot_readFile', invocationMessage: { uris: { 'file:///a.ts': {} } }, pastTenseMessage: { uris: { 'file:///b.ts': {} } } })).toEqual({ path: '/a.ts' })
+    expect(vsToolPath(null)).toEqual({})
+    expect(vsToolPath({ toolId: 'readFile', invocationMessage: 'x' })).toEqual({})
+  })
+  it('VsChatParser : le chemin est sur les événements, les fichiers ne sont pas comptés', () => {
+    const p = new VsChatParser('vsc:x', 'C:\\r')
+    const part = { kind: 'toolInvocationSerialized', toolCallId: 'c1', toolId: 'copilot_replaceString', invocationMessage: { value: 'x', uris: { 'file:///c%3A/r/a.ts': {} } }, isComplete: true, startedAt: T0, completedAt: T0 + 5 }
+    const ev = p.parse(JSON.stringify({ kind: 0, v: { creationDate: T0, requests: [{ timestamp: T0, modelId: 'm', response: [part] }] } }))
+    const tools = ev.filter((e) => e.kind === 'tool')
+    expect(tools).toHaveLength(2)
+    for (const t of tools) expect(t).toMatchObject({ path: 'c:/r/a.ts', category: 'edit' })
+    for (const t of tools) expect((t as any).files).toEqual([])
+  })
+})
+
+describe('VsChatParser : chemin tardif', () => {
+  it('le chemin du pastTenseMessage reprend à la fin de l’appel si le début n’en avait pas', () => {
+    const p = new VsChatParser('vsc:x', 'C:\\r')
+    const base = { kind: 'toolInvocationSerialized', toolCallId: 'c1', toolId: 'copilot_readFile', startedAt: T0 }
+    const first = p.parse(JSON.stringify({ kind: 0, v: { creationDate: T0, requests: [{ timestamp: T0, modelId: 'm', response: [base] }] } }))
+    expect(first.find((e) => e.kind === 'tool')).not.toHaveProperty('path')
+    const done = p.parse(JSON.stringify({ kind: 1, k: ['requests', 0, 'response'], v: [{ ...base, isComplete: true, completedAt: T0 + 5, pastTenseMessage: { uris: { 'file:///c%3A/r/a.ts#7': {} } } }] }))
+    expect(done.find((e) => e.kind === 'tool' && e.phase === 'end')).toMatchObject({ path: 'c:/r/a.ts', line: 7 })
   })
 })

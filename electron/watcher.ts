@@ -443,7 +443,7 @@ export class SessionManager {
       if (t.cc) t.cc = new ClaudeParser(t.info.id);
       t.agents = new Map();
       t.agentScan = 0;
-      t.ctx = createContext(t.info.id, this.mcpServers);
+      t.ctx = createContext(t.info.id, this.mcpServers, t.info.cwd);
       t.progress = new ProgressEstimator(t.info.id);
       t.planMtime = 0;
       t.mission = new MissionTracker();
@@ -538,7 +538,7 @@ export class SessionManager {
               source: sourceOf(id),
             },
             tailer: new LineTailer(f.file),
-            ctx: createContext(id, this.mcpServers),
+            ctx: createContext(id, this.mcpServers, cwd),
             progress: new ProgressEstimator(id),
             planMtime: 0,
             mission: new MissionTracker(),

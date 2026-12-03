@@ -71,6 +71,10 @@ export type NeuralEvent =
       label: string
       /** Fichiers touchés (éditions) */
       files?: string[]
+      /** Chemin absolu du fichier principal de l'appel (lecture comprise) ; jamais son contenu */
+      path?: string
+      /** Ligne de départ (entier ≥ 1) quand l'outil en donne une */
+      line?: number
       /** Compilation / tests détectés dans la commande (jamais le contenu de la commande) */
       run?: RunKind
       agentId?: string

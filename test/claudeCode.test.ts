@@ -237,3 +237,29 @@ describe('fichiers Claude Code', () => {
     expect(await readClaudeMeta(file)).toEqual({ cwd: 'C:\\w\\demo', title: 'Refonte du parseur' })
   })
 })
+
+describe('ClaudeParser : chemin et ligne', () => {
+  const ISO = '2026-12-02T10:00:02.000Z'
+  it('Read relatif : chemin absolu sur le cwd et ligne de départ', () => {
+    const p = new ClaudeParser('cc:1')
+    p.parse(JSON.stringify({ type: 'user', cwd: '/home/u/r', message: { content: 'go' }, timestamp: ISO }))
+    const out = p.parse(JSON.stringify({ type: 'assistant', message: { id: 'm1', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'src/x.ts', offset: 5 } }] }, timestamp: ISO }))
+    expect(out.find((e) => e.kind === 'tool')).toMatchObject({ path: '/home/u/r/src/x.ts', line: 5 })
+  })
+  it('chemin repris à la fin de l’appel ; sans cwd connu, un chemin relatif est omis', () => {
+    const p = new ClaudeParser('cc:2')
+    const start = p.parse(JSON.stringify({ type: 'assistant', message: { id: 'm1', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: 'a.ts' } }] }, timestamp: ISO }))
+    expect(start.find((e) => e.kind === 'tool')).not.toHaveProperty('path')
+    const q = new ClaudeParser('cc:3')
+    q.parse(JSON.stringify({ type: 'user', cwd: '/r', message: { content: 'go' }, timestamp: ISO }))
+    q.parse(JSON.stringify({ type: 'assistant', message: { id: 'm1', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: '/r/a.ts' } }] }, timestamp: ISO }))
+    const end = q.parse(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1' }] }, timestamp: ISO }))
+    expect(end.find((e) => e.kind === 'tool')).toMatchObject({ phase: 'end', path: '/r/a.ts' })
+  })
+  it('le cwd d’un sous-agent est retenu s’il vient en premier', () => {
+    const p = new ClaudeParser('cc:4')
+    p.parse(JSON.stringify({ type: 'user', cwd: '/sub', isSidechain: true, agentId: 'ag1', message: { content: 'go' }, timestamp: ISO }), 'ag1')
+    const out = p.parse(JSON.stringify({ type: 'assistant', message: { id: 'm1', model: 'x', content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'a.ts' } }] }, timestamp: ISO }), 'ag1')
+    expect(out.find((e) => e.kind === 'tool')).toMatchObject({ path: '/sub/a.ts' })
+  })
+})

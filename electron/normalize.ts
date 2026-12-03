@@ -1,5 +1,5 @@
 import type { NeuralEvent, RunKind } from '../shared/types'
-import { classifyTool, truncate } from './classify'
+import { classifyTool, truncate, withPaths } from './classify'
 
 type Raw = { type?: string; data?: any; timestamp?: string; agentId?: string }
 
@@ -15,12 +15,14 @@ export function projectName(cwd: string): string {
 export interface NormalizeContext {
   sessionId: string
   mcpServers: string[]
+  /** Dossier de travail de la session, pour résoudre les chemins relatifs des outils */
+  cwd: string
   /** toolCallId → infos du start, pour enrichir l'événement de fin */
-  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[]; run?: RunKind; model?: string; skill?: string }>
+  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[]; path?: string; line?: number; run?: RunKind; model?: string; skill?: string }>
 }
 
-export function createContext(sessionId: string, mcpServers: string[]): NormalizeContext {
-  return { sessionId, mcpServers, pending: new Map() }
+export function createContext(sessionId: string, mcpServers: string[], cwd = ''): NormalizeContext {
+  return { sessionId, mcpServers, cwd, pending: new Map() }
 }
 
 /**
@@ -38,6 +40,7 @@ export function normalize(raw: Raw, ctx: NormalizeContext): NeuralEvent | null {
     case 'session.start':
     case 'session.resume': {
       const cwd = String(d.context?.cwd ?? d.cwd ?? '')
+      if (cwd) ctx.cwd = cwd
       return { kind: 'session', sessionId, ts, cwd, project: projectName(cwd), version: String(d.copilotVersion ?? '') }
     }
     case 'session.model_change':
@@ -96,7 +99,7 @@ export function normalize(raw: Raw, ctx: NormalizeContext): NeuralEvent | null {
       }
     }
     case 'tool.execution_start': {
-      const c = classifyTool(String(d.toolName ?? ''), d.arguments, ctx.mcpServers)
+      const c = withPaths(classifyTool(String(d.toolName ?? ''), d.arguments, ctx.mcpServers), ctx.cwd)
       const callId = String(d.toolCallId ?? '')
       const info = { tool: String(d.toolName ?? ''), ...c, model: d.model ? String(d.model) : undefined }
       if (callId) ctx.pending.set(callId, info)

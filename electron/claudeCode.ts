@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { CLAUDE_PREFIX, type NeuralEvent } from '../shared/types'
-import { classifyTool, truncate, type Classified } from './classify'
+import { classifyTool, truncate, withPaths, type Classified } from './classify'
 import { projectName } from './normalize'
 import { todosFromList } from './todos'
 
@@ -153,6 +153,8 @@ const COMMAND_NAME = /<command-name>\/?([^<]+)<\/command-name>/
 /** Convertit les lignes d'un transcript Claude Code (session et sous-agents) en NeuralEvent (métadonnées uniquement). */
 export class ClaudeParser {
   private started = false
+  /** Premier dossier de travail vu (fil principal ou sous-agent) : base des chemins relatifs des outils */
+  private cwd = ''
   private model = ''
   /** `message.id` dont les tokens ont déjà été comptés (une réponse s'étale sur plusieurs lignes) */
   private seen = new Set<string>()
@@ -173,6 +175,7 @@ export class ClaudeParser {
     const o = parseObject(line)
     if (!o || (o.type !== 'user' && o.type !== 'assistant')) return []
     const out: NeuralEvent[] = []
+    if (!this.cwd && typeof o.cwd === 'string') this.cwd = o.cwd
     const ts = (typeof o.timestamp === 'string' && Date.parse(o.timestamp)) || Date.now()
     const agent = agentId ?? (o.isSidechain === true ? str(o.agentId) : undefined)
     const msg = o.message && typeof o.message === 'object' ? (o.message as Record<string, unknown>) : {}
@@ -266,7 +269,7 @@ export class ClaudeParser {
       const callId = str(b.id)
       const name = str(b.name)
       if (!callId || !name) continue
-      const info: ToolInfo = { tool: name, ...classifyTool(name, b.input), model: model || undefined, bySkill }
+      const info: ToolInfo = { tool: name, ...withPaths(classifyTool(name, b.input), this.cwd), model: model || undefined, bySkill }
       this.calls.set(callId, info)
       out.push({ kind: 'tool', sessionId, ts, phase: 'start', callId, ...info, ...withAgent })
       const input = isObject(b.input) ? b.input : {}

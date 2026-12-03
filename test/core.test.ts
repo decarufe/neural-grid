@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, writeFileSync, appendFileSync, promises } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { classifyRun, classifyTool, patchFiles } from '../electron/classify'
+import { classifyRun, classifyTool, patchFiles, resolvePath, withPaths } from '../electron/classify'
 import { cpuUsage } from '../electron/sysmon'
 import { selectSessions } from '../electron/watcher'
 import { Machine } from '../src/state'
@@ -483,5 +483,50 @@ describe('réglages : unité et tarifs', () => {
     expect(parsePrice('abc')).toBeUndefined()
     expect(parsePrice('1.2.3')).toBeUndefined()
     expect(parsePrice('Infinity')).toBeUndefined()
+  })
+})
+
+describe('chemin principal et ligne des appels d’outils', () => {
+  it('resolvePath : absolus, relatifs sur le cwd, sans cwd ou ~ ignorés', () => {
+    expect(resolvePath('src/a.ts', 'C:\\repo')).toBe('C:\\repo\\src\\a.ts')
+    expect(resolvePath('./src/a.ts', '/home/u/repo')).toBe('/home/u/repo/src/a.ts')
+    expect(resolvePath('../b.ts', '/r/x')).toBe('/r/b.ts')
+    expect(resolvePath('C:/x/y.ts', '/z')).toBe('C:/x/y.ts')
+    expect(resolvePath('\\\\srv\\share\\a.ts', '')).toBe('\\\\srv\\share\\a.ts')
+    expect(resolvePath('a.ts', '')).toBeUndefined()
+    expect(resolvePath('~/a.ts', '/r')).toBeUndefined()
+  })
+  it('classifyTool : chemin principal et ligne', () => {
+    expect(classifyTool('view', { path: 'C:\\r\\a.ts', view_range: [12, 40] })).toMatchObject({ path: 'C:\\r\\a.ts', line: 12 })
+    expect(classifyTool('Read', { file_path: '/r/a.ts', offset: 30 })).toMatchObject({ path: '/r/a.ts', line: 30 })
+    expect(classifyTool('Read', { file_path: '/r/a.ts', offset: 0 }).line).toBeUndefined()
+    expect(classifyTool('Edit', { file_path: '/r/a.ts' })).toMatchObject({ path: '/r/a.ts', files: ['/r/a.ts'] })
+    expect(classifyTool('apply_patch', '*** Update File: a.ts\n*** Add File: b.ts').path).toBe('a.ts')
+    expect(classifyTool('grep', { path: '/r/src', pattern: 'x' }).path).toBeUndefined()
+    expect(classifyTool('glob', { pattern: '**/*.ts' }).path).toBeUndefined()
+    expect(classifyTool('bash', { command: 'cat a.ts' }).path).toBeUndefined()
+  })
+  it('classifyTool : str_replace_based_edit_tool, view_range invalide, outils sans chemin', () => {
+    expect(classifyTool('str_replace_based_edit_tool', { command: 'view', path: '/r/a.ts', view_range: [7, 9] })).toMatchObject({ path: '/r/a.ts', line: 7 })
+    expect(classifyTool('str_replace_based_edit_tool', { command: 'str_replace', path: '/r/a.ts' })).toMatchObject({ path: '/r/a.ts', files: ['/r/a.ts'] })
+    expect(classifyTool('view', { path: '/r/a.ts', view_range: [0, 3] }).line).toBeUndefined()
+    expect(classifyTool('read_file', { file_path: '/r/a.ts' }).path).toBe('/r/a.ts')
+    expect(classifyTool('WebFetch', { url: 'https://x.y/a.ts' }).path).toBeUndefined()
+  })
+  it('withPaths : résout path et files, laisse files tel quel s’il ne se résout pas', () => {
+    expect(withPaths(classifyTool('apply_patch', '*** Update File: src/a.ts\n*** Add File: ~/b.ts'), '/r')).toMatchObject({ path: '/r/src/a.ts', files: ['/r/src/a.ts', '~/b.ts'] })
+    expect(withPaths(classifyTool('Read', { file_path: 'a.ts' }), '').path).toBeUndefined()
+  })
+  it('normalize : chemin relatif d’un patch résolu sur le cwd de la session, aussi à la fin de l’appel', () => {
+    const ctx = createContext('s', [])
+    normalize({ type: 'session.start', data: { context: { cwd: 'C:\\repo' } } }, ctx)
+    const start = normalize({ type: 'tool.execution_start', data: { toolName: 'apply_patch', toolCallId: 'c1', arguments: '*** Update File: src/a.ts' } }, ctx)
+    expect(start).toMatchObject({ path: 'C:\\repo\\src\\a.ts', files: ['C:\\repo\\src\\a.ts'] })
+    expect(normalize({ type: 'tool.execution_complete', data: { toolCallId: 'c1' } }, ctx)).toMatchObject({ path: 'C:\\repo\\src\\a.ts' })
+  })
+  it('createContext : cwd initial du suivi', () => {
+    const ctx = createContext('s', [], '/home/u/r')
+    const start = normalize({ type: 'tool.execution_start', data: { toolName: 'view', toolCallId: 'c1', arguments: { path: 'a.ts', view_range: [3, 9] } } }, ctx)
+    expect(start).toMatchObject({ path: '/home/u/r/a.ts', line: 3 })
   })
 })

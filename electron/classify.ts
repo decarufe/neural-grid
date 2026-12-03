@@ -1,10 +1,15 @@
 import type { Category, RunKind } from '../shared/types'
+import { isAbsolutePath } from '../shared/links'
 
 export interface Classified {
   category: Category
   group: string
   label: string
   files?: string[]
+  /** Fichier principal de l'appel, tel que donné par l'outil (peut être relatif ; voir `withPaths`) */
+  path?: string
+  /** Ligne de départ (entier ≥ 1) */
+  line?: number
   run?: RunKind
   /** Skill dont le `SKILL.md` est lu directement */
   skill?: string
@@ -110,6 +115,8 @@ const COMMAND = /^(powershell|pwsh|bash|shell|sh|cmd|run_in_terminal|terminal|ex
 const COMMAND_AUX = /^(read|stop|list)_(powershell|bash|shell)$/i
 const EDIT = /^(edit|create|write|apply_patch|str_replace|str_replace_editor|insert|multi_edit|edit_file|create_file|notebookedit)$/i
 const READ = /^(view|read|read_file|grep|rg|glob|ls|list_dir|find|semantic_code_search|code_search|tool_search_tool)$/i
+/** Lectures d'un fichier précis (les recherches et listages de dossier n'ont pas de fichier principal). */
+const OPENS_FILE = /^(view|read|read_file)$/i
 const WEB = /^(web_fetch|web_search|fetch|webfetch|websearch)$/i
 const SUBAGENT = /^(task|read_agent|write_agent|list_agents|agent)$/i
 
@@ -138,6 +145,47 @@ export function patchFiles(patch: string): string[] {
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' ? v : undefined
+}
+
+/** Entier ≥ 1, sinon `undefined`. */
+function lineNo(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : undefined
+}
+
+/** Ligne de départ d'une lecture : `offset` (Claude `Read`), sinon début de `view_range` (Copilot `view`). */
+function startLine(a: Record<string, unknown>): number | undefined {
+  return lineNo(a.offset) ?? lineNo(Array.isArray(a.view_range) ? a.view_range[0] : undefined)
+}
+
+/**
+ * Chemin absolu de `p` : déjà absolu → tel quel ; `~…` ou relatif sans `cwd` absolu → `undefined` ;
+ * sinon joint à `cwd` avec son séparateur (« \ » s'il en contient un), `.` retirés et `..` résolus.
+ */
+export function resolvePath(p: string, cwd: string): string | undefined {
+  if (!p || p.startsWith('~')) return undefined
+  if (isAbsolutePath(p)) return p
+  if (!cwd || !isAbsolutePath(cwd)) return undefined
+  const sep = cwd.includes('\\') ? '\\' : '/'
+  const m = /^([A-Za-z]:[\\/]+|[\\/]{2}|[\\/])(.*)$/.exec(cwd)!
+  const root = /^[A-Za-z]:/.test(m[1]) ? m[1].slice(0, 2) + sep : sep.repeat(m[1].length === 2 ? 2 : 1)
+  const segs: string[] = []
+  for (const s of [...m[2].split(/[\\/]+/), ...p.split(/[\\/]+/)]) {
+    if (!s || s === '.') continue
+    if (s === '..') segs.pop()
+    else segs.push(s)
+  }
+  return root + segs.join(sep)
+}
+
+/** Résout `path` et `files` sur `cwd` : `path` est retiré s'il ne se résout pas, une entrée de `files` est gardée telle quelle. */
+export function withPaths(c: Classified, cwd: string): Classified {
+  const { path, ...rest } = c
+  const abs = path ? resolvePath(path, cwd) : undefined
+  return {
+    ...rest,
+    ...(abs ? { path: abs } : {}),
+    ...(c.files ? { files: c.files.map((f) => resolvePath(f, cwd) ?? f) } : {})
+  }
 }
 
 /**
@@ -175,7 +223,8 @@ export function classifyTool(toolName: string, args: unknown, mcpServers: string
       category: 'edit',
       group: name.toLowerCase(),
       label: files.length ? files.map(shortPath).join(', ') : name,
-      files
+      files,
+      ...(files.length ? { path: files[0] } : {})
     }
   }
 
@@ -188,7 +237,9 @@ export function classifyTool(toolName: string, args: unknown, mcpServers: string
       group: isRead ? 'view' : 'edit',
       label: p ? shortPath(p) : name,
       files: !isRead && p ? [p] : undefined,
-      ...(isRead ? skillOf(p) : {})
+      ...(p ? { path: p } : {}),
+      ...(isRead ? skillOf(p) : {}),
+      ...(isRead && startLine(a) ? { line: startLine(a) } : {})
     }
   }
 
@@ -199,6 +250,8 @@ export function classifyTool(toolName: string, args: unknown, mcpServers: string
       category: 'read',
       group: name.toLowerCase(),
       label: truncate(p ? `${name} ${shortPath(p)}` : name, 60),
+      ...(file && OPENS_FILE.test(name) ? { path: file } : {}),
+      ...(file && OPENS_FILE.test(name) && startLine(a) ? { line: startLine(a) } : {}),
       ...skillOf(file)
     }
   }

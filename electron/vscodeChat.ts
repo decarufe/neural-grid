@@ -128,6 +128,37 @@ export function vsToolName(toolId: string, source?: { type?: string; label?: str
   return n
 }
 
+/** Outils VS Code dont la cible est un fichier précis (les recherches et listages n'en ont pas). */
+const VS_FILE_TOOL = /^(readFile|readNotebook|viewImage|replaceString|multiReplaceString|applyPatch|insertEdit|editFile|editNotebook|createFile)/
+
+/** Premier URI `file:` des `uris` d'un message d'invocation. */
+function firstFileUri(msg: any): string | undefined {
+  const uris = msg && typeof msg === 'object' ? msg.uris : undefined
+  if (!uris || typeof uris !== 'object') return undefined
+  return Object.keys(uris).find((k) => k.startsWith('file:'))
+}
+
+/**
+ * Chemin et ligne du fichier principal d'une invocation d'outil VS Code (métadonnées seulement).
+ * Le chemin vient du premier URI `file:` de `invocationMessage.uris`, sinon de `pastTenseMessage.uris` ; la ligne, du fragment (`#12-40`).
+ */
+export function vsToolPath(p: unknown): { path?: string; line?: number } {
+  const part = p && typeof p === 'object' ? (p as any) : {}
+  if (!VS_FILE_TOOL.test(String(part.toolId ?? '').replace(/^copilot_/, ''))) return {}
+  const raw = firstFileUri(part.invocationMessage) ?? firstFileUri(part.pastTenseMessage)
+  if (!raw) return {}
+  try {
+    const url = new URL(raw)
+    let path = decodeURIComponent(url.pathname)
+    if (url.hostname) path = `//${url.hostname}${path}`
+    else path = path.replace(/^\/(?=[A-Za-z]:)/, '')
+    const line = Number(/^#(\d+)/.exec(url.hash)?.[1])
+    return { path, ...(Number.isInteger(line) && line >= 1 ? { line } : {}) }
+  } catch {
+    return {}
+  }
+}
+
 type ToolInfo = ReturnType<typeof classifyTool> & { tool: string; model?: string }
 type Req = { model: string; tools: Map<string, { done: boolean; info: ToolInfo }>; ended: boolean; prompt: number; completion: number; credits: number; ts: number }
 
@@ -211,7 +242,7 @@ export class VsChatParser {
         }
       }
       const tool = vsToolName(String(p.toolId ?? ''), p.source)
-      const info = { tool, ...classifyTool(tool, undefined, this.mcpServers()), model: r.model || undefined }
+      const info = { tool, ...classifyTool(tool, undefined, this.mcpServers()), ...vsToolPath(p), model: r.model || undefined }
       const sessionId = this.sessionId
       if (!r.tools.has(callId)) {
         r.tools.set(callId, { done: false, info })
@@ -220,8 +251,10 @@ export class VsChatParser {
       const t = r.tools.get(callId)!
       if (p.isComplete && !t.done) {
         t.done = true
+        // Le message au passé (`pastTenseMessage`) n'arrive parfois qu'à la fin : il peut apporter le chemin.
+        if (!t.info.path) t.info = { ...t.info, ...vsToolPath(p) }
         const success = !(p.isConfirmed && p.isConfirmed.type === 0) && p.resultDetails?.isError !== true
-        out.push({ kind: 'tool', sessionId, ts: num(p.completedAt) || Date.now(), phase: 'end', callId, success, ...info })
+        out.push({ kind: 'tool', sessionId, ts: num(p.completedAt) || Date.now(), phase: 'end', callId, success, ...t.info })
       }
     }
   }
