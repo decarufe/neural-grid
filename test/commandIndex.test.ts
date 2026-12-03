@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LineRef, NeuralEvent } from '../shared/types'
 import { CommandIndex, COMMAND_INDEX_MAX, indexCopilotRaw, indexEvents } from '../electron/commandIndex'
+import { isCommandCall } from '../shared/command-kind'
 
 const ref = (offset: number, length = 10): LineRef => ({ file: 'f', offset, length })
 
@@ -64,7 +65,7 @@ describe('CommandIndex', () => {
 
   it('indexEvents : seules les commandes, position de la ligne', () => {
     const idx = new CommandIndex('copilot')
-    indexEvents(idx, { text: '…', offset: 120, length: 33 }, 'C:/s/events.jsonl', [
+    indexEvents(idx, { text: '{"toolCallId":"c1","v1"}', offset: 120, length: 33 }, 'C:/s/events.jsonl', [
       { kind: 'tool', sessionId: 's', ts: 7, phase: 'start', callId: 'c1', tool: 'powershell', category: 'command', group: 'pnpm', label: 'pnpm test' },
       { kind: 'tool', sessionId: 's', ts: 7, phase: 'start', callId: 'v1', tool: 'view', category: 'read', group: 'view', label: 'a.ts' }
     ] as NeuralEvent[])
@@ -75,10 +76,10 @@ describe('CommandIndex', () => {
 
   it('indexEvents : la fin d’une commande, avec l’identifiant du sous-agent au début', () => {
     const idx = new CommandIndex('claude')
-    indexEvents(idx, { text: '…', offset: 0, length: 5 }, 'a.jsonl', [
+    indexEvents(idx, { text: '{"id":"c1"}', offset: 0, length: 5 }, 'a.jsonl', [
       { kind: 'tool', sessionId: 's', ts: 1, phase: 'start', callId: 'c1', tool: 'Bash', category: 'command', group: 'bash', label: 'ls', agentId: 'ag1' }
     ] as NeuralEvent[])
-    indexEvents(idx, { text: '…', offset: 5, length: 7 }, 'a.jsonl', [
+    indexEvents(idx, { text: '{"tool_use_id":"c1"}', offset: 5, length: 7 }, 'a.jsonl', [
       { kind: 'tool', sessionId: 's', ts: 9, phase: 'end', callId: 'c1', tool: 'Bash', category: 'command', group: 'bash', label: 'ls', agentId: 'ag1', success: true }
     ] as NeuralEvent[])
     expect(idx.get('c1')).toEqual({
@@ -86,5 +87,45 @@ describe('CommandIndex', () => {
       start: { file: 'a.jsonl', offset: 0, length: 5 }, end: { file: 'a.jsonl', offset: 5, length: 7 }
     })
     expect(idx.running()).toEqual([])
+  })
+
+  it('isCommandCall : les commandes, pas les appels auxiliaires de shell', () => {
+    expect(isCommandCall({ category: 'command', tool: 'powershell' })).toBe(true)
+    expect(isCommandCall({ category: 'command', tool: 'Bash' })).toBe(true)
+    expect(isCommandCall({ category: 'command', tool: 'run_in_terminal' })).toBe(true)
+    for (const tool of ['read_powershell', 'stop_bash', 'list_shell', 'write_powershell', 'WRITE_BASH'])
+      expect(isCommandCall({ category: 'command', tool })).toBe(false)
+    expect(isCommandCall({ category: 'read', tool: 'view' })).toBe(false)
+  })
+
+  it('indexEvents : un read_powershell n’est ni indexé ni en cours ; le shell garde sa sortie', () => {
+    const idx = new CommandIndex('copilot')
+    const reads = new Map<string, string>()
+    const tool = (callId: string, name: string, phase: 'start' | 'end', ts: number) =>
+      ({ kind: 'tool', sessionId: 's', ts, phase, callId, tool: name, category: 'command', group: 'powershell', label: name }) as NeuralEvent
+    indexCopilotRaw(idx, { type: 'tool.execution_start', data: { toolCallId: 'c1', toolName: 'powershell', arguments: { command: 'x', mode: 'async', shellId: 's1' } } }, ref(0), reads)
+    indexEvents(idx, { text: '"c1"', offset: 0, length: 4 }, 'f', [tool('c1', 'powershell', 'start', 1)])
+    indexCopilotRaw(idx, { type: 'tool.execution_start', data: { toolCallId: 'r1', toolName: 'read_powershell', arguments: { shellId: 's1' } } }, ref(30), reads)
+    indexEvents(idx, { text: '"r1"', offset: 30, length: 4 }, 'f', [tool('r1', 'read_powershell', 'start', 2)])
+    expect(idx.running().map((r) => r.callId)).toEqual(['c1'])
+    expect(idx.get('r1')).toBeUndefined()
+    indexCopilotRaw(idx, { type: 'tool.execution_complete', data: { toolCallId: 'r1' } }, ref(60), reads)
+    indexEvents(idx, { text: '"r1"', offset: 60, length: 4 }, 'f', [tool('r1', 'read_powershell', 'end', 3)])
+    expect(idx.get('r1')).toBeUndefined()
+    expect(idx.get('c1')).toMatchObject({ shellId: 's1', shellOutput: ref(60) })
+  })
+
+  it('indexEvents : une ligne qui ne porte pas l’appel (fin forcée VS Code) donne endTs sans emplacement', () => {
+    const idx = new CommandIndex('vscode')
+    const ev = (phase: 'start' | 'end', ts: number) =>
+      ({ kind: 'tool', sessionId: 's', ts, phase, callId: 'c2', tool: 'run_in_terminal', category: 'command', group: 'run_in_terminal', label: 'x' }) as NeuralEvent
+    indexEvents(idx, { text: '{"toolCallId":"c2"}', offset: 0, length: 19 }, 'f', [ev('start', 1)])
+    indexEvents(idx, { text: '{"k":["requests",0,"modelState"]}', offset: 19, length: 33 }, 'f', [ev('end', 9)])
+    expect(idx.get('c2')).toEqual({ callId: 'c2', source: 'vscode', label: 'x', since: 1, endTs: 9, start: { file: 'f', offset: 0, length: 19 } })
+    expect(idx.running()).toEqual([])
+    // Début sans l'identifiant dans la ligne : entrée sans emplacement de début
+    indexEvents(idx, { text: '{}', offset: 52, length: 2 }, 'f', [{ ...ev('start', 5), callId: 'c3' } as NeuralEvent])
+    expect(idx.get('c3')).toMatchObject({ callId: 'c3', since: 5 })
+    expect(idx.get('c3')?.start).toBeUndefined()
   })
 })

@@ -1,4 +1,5 @@
 import type { CommandRef, LineRef, NeuralEvent } from '../shared/types'
+import { isCommandCall } from '../shared/command-kind'
 import type { TailLine } from './tail'
 
 /** Nombre maximal de commandes gardées par session : au-delà, la plus ancienne sort. */
@@ -13,24 +14,28 @@ export class CommandIndex {
   private readonly entries = new Map<string, CommandRef>()
   /** shellId → dernier résultat `read_*` de ce shell */
   private readonly shellOutputs = new Map<string, LineRef>()
+  /** appels dont le début a été vu (avec ou sans emplacement) */
+  private readonly started = new Set<string>()
 
   constructor(
     private readonly source: CommandRef['source'],
     private readonly max = COMMAND_INDEX_MAX
   ) {}
 
-  start(callId: string, ref: LineRef, since: number, agentId?: string, label?: string): void {
+  /** `ref` absent : la ligne ne porte pas l'appel, seule la date est notée. */
+  start(callId: string, ref: LineRef | undefined, since: number, agentId?: string, label?: string): void {
     const e = this.entry(callId, since)
     e.since = since
-    e.start = ref
+    if (ref) e.start = ref
+    this.started.add(callId)
     if (agentId) e.agentId = agentId
     if (label) e.label = label
   }
 
   /** Crée l'entrée si le début n'a pas été vu (journal rejoué à partir du milieu). */
-  end(callId: string, ref: LineRef, ts: number): void {
+  end(callId: string, ref: LineRef | undefined, ts: number): void {
     const e = this.entry(callId, ts)
-    e.end = ref
+    if (ref) e.end = ref
     e.endTs = ts
   }
 
@@ -54,7 +59,7 @@ export class CommandIndex {
   running(): CommandRef[] {
     return [...this.entries.keys()]
       .map((id) => this.get(id)!)
-      .filter((e) => e.start && e.endTs === undefined)
+      .filter((e) => this.started.has(e.callId) && e.endTs === undefined)
       .sort((a, b) => a.since - b.since)
   }
 
@@ -63,19 +68,27 @@ export class CommandIndex {
     if (!e) {
       e = { callId, source: this.source, since }
       this.entries.set(callId, e)
-      if (this.entries.size > this.max) this.entries.delete(this.entries.keys().next().value as string)
+      if (this.entries.size > this.max) {
+        const oldest = this.entries.keys().next().value as string
+        this.entries.delete(oldest)
+        this.started.delete(oldest)
+      }
     }
     return e
   }
 }
 
-/** Note la position de la ligne pour chaque événement `tool` de catégorie `command` qu'elle a produit. */
+/**
+ * Note la position de la ligne pour chaque commande (`isCommandCall`) qu'elle a produite. Une ligne qui ne contient pas
+ * l'identifiant de l'appel (fin forcée d'un outil resté ouvert sous VS Code) ne donne que la date, sans emplacement.
+ */
 export function indexEvents(idx: CommandIndex, line: TailLine, file: string, events: readonly NeuralEvent[]): void {
   const ref: LineRef = { file, offset: line.offset, length: line.length }
   for (const e of events) {
-    if (e.kind !== 'tool' || e.category !== 'command' || !e.callId) continue
-    if (e.phase === 'start') idx.start(e.callId, ref, e.ts, e.agentId, e.label)
-    else idx.end(e.callId, ref, e.ts)
+    if (e.kind !== 'tool' || !e.callId || !isCommandCall(e)) continue
+    const at = line.text.includes(e.callId) ? ref : undefined
+    if (e.phase === 'start') idx.start(e.callId, at, e.ts, e.agentId, e.label)
+    else idx.end(e.callId, at, e.ts)
   }
 }
 

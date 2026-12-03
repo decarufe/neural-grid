@@ -388,6 +388,16 @@ describe('historique des commandes', () => {
     expect(running[0]).toMatchObject({ agentId: 'ag1', end: null, success: null })
     expect(done).toEqual([{ callId: 'c1', label: 'pnpm test', since: NOW - 9000, end: NOW - 1000, success: false }])
   })
+  it('les appels auxiliaires de shell (read_powershell…) ne sont pas des commandes, ni au début ni à la fin', () => {
+    const s = store(info('a')).get('a')
+    s.apply(toolStart('a', 'c1', { ts: NOW - 9000, tool: 'powershell', label: 'pnpm test' }))
+    s.apply(toolStart('a', 'r1', { ts: NOW - 8000, tool: 'read_powershell', group: 'powershell', label: 'read_powershell' }))
+    s.apply(toolStart('a', 'r2', { ts: NOW - 7000, tool: 'stop_bash', label: 'stop_bash' }))
+    s.apply({ sessionId: 'a', ts: NOW - 1000, kind: 'tool', phase: 'end', callId: 'r2', tool: 'stop_bash', category: 'command', group: 'bash', label: 'stop_bash', success: true })
+    const { running, done } = commandList(s)
+    expect(running.map((c) => c.callId)).toEqual(['c1'])
+    expect(done).toEqual([])
+  })
   it('au plus 50 terminées, les plus récentes ; les en cours toujours gardées', () => {
     const s = store(info('a')).get('a')
     s.apply(toolStart('a', 'run', { ts: NOW - 999_000 }))

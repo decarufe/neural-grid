@@ -462,6 +462,8 @@ describe("SessionManager : index des commandes Copilot CLI", () => {
     expect(async2.shellId).toBe("sh1");
     expect(slice(async2.shellOutput!)).toContain('"toolCallId":"rd-1"');
     expect(mgr.commandRef(id, "absent")).toBeUndefined();
+    // Le sondage du shell n'est pas une commande : pas d'entrée, mais sa sortie reste liée à la commande asynchrone
+    expect(mgr.commandRef(id, "rd-1")).toBeUndefined();
 
     mgr.resend();
     expect(mgr.commandRef(id, "call-1")).toBeUndefined();

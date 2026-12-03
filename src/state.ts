@@ -9,6 +9,7 @@ import type {
   TodoItem,
 } from "../shared/types";
 import { ActivityTracker } from "../shared/activity";
+import { isCommandCall } from "../shared/command-kind";
 
 export const PALETTE = [
   "#00f0ff",
@@ -466,13 +467,13 @@ export class SessionState {
             if (st.subs.size > 60) st.subs.delete(st.subs.keys().next().value!);
           }
           if (e.agentId) this.agentRec(e.agentId, e.ts).calls++;
-          if (e.category === "command") {
+          if (isCommandCall(e)) {
             const rec: CommandRec = { callId: e.callId, label: e.label, since: e.ts, end: null, success: null };
             if (e.agentId) rec.agentId = e.agentId;
             this.commandLog.push(rec);
           }
         } else {
-          if (e.category === "command") this.endCommand(e.callId, e.ts, e.success ?? true);
+          if (isCommandCall(e)) this.endCommand(e.callId, e.ts, e.success ?? true);
           const r = e.agentId ? this.agents.get(e.agentId) : undefined;
           if (r) r.last = Math.max(r.last, e.ts);
           if (e.success === false) st.fails++;
