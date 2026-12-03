@@ -125,15 +125,19 @@ pnpm tui          # sessions réelles
 pnpm tui --demo   # simulation
 ```
 
+**Réglages.** La TUI lit ses réglages dans `~/.neural-grid/config.json` (`$NEURAL_GRID_HOME` pour changer de dossier), le fichier que partage le dashboard : nombre de sessions, rétention, sessions Claude Code, mode Claude, jauge en ligne, unité de consommation, taille du journal (`display.logKeep`). Une modification faite dans le dashboard (ou dans le fichier) est appliquée à chaud, en moins de 2 s ; la touche `u` écrit l'unité dans le fichier, donc le dashboard la suit. Chaque client n'écrit que les clés qu'il modifie. Un fichier illisible ou de version inconnue donne les valeurs par défaut en mémoire et reste intact jusqu'au premier réglage modifié (il est alors copié en `config.json.bak`). Sans option, le nombre maximal de sessions vient du fichier (5 par défaut).
+
+Les options de réglage ci-dessous sont **prioritaires sur `config.json` pour cette exécution** et ne sont jamais écrites dans le fichier.
+
 | Option | Défaut | Effet |
 |---|---|---|
 | `--demo` | non | démarre en simulation |
-| `--max <n>` | 10 | nombre maximal de sessions suivies (1 à 50) |
-| `--retention <min>` | 60 | durée de rétention en minutes (15 à 10080) |
+| `--max <n>` | fichier | nombre maximal de sessions suivies (1 à 50), prioritaire sur `config.json` |
+| `--retention <min>` | fichier | durée de rétention en minutes (15 à 10080), prioritaire sur `config.json` |
 | `--no-vscode` | — | ignore les sessions Copilot Chat de VS Code |
-| `--no-claude` | — | ignore les sessions Claude Code (`~/.claude/projects` ou `$CLAUDE_CONFIG_DIR`) |
-| `--claude-mode <m>` | `auto` | facturation Claude Code : `auto` (détectée), `api` ou `abonnement` |
-| `--no-claude-online` | — | jauge Claude lue dans le cache local seulement (aucun appel réseau) |
+| `--no-claude` / `--claude` | fichier | ignore (ou suit) les sessions Claude Code (`~/.claude/projects` ou `$CLAUDE_CONFIG_DIR`), prioritaire sur `config.json` |
+| `--claude-mode <m>` | fichier | facturation Claude Code : `auto` (détectée), `api` ou `abonnement`, prioritaire sur `config.json` |
+| `--no-claude-online` / `--claude-online` | fichier | jauge Claude lue dans le cache local seulement (aucun appel réseau), prioritaire sur `config.json` |
 | `--ai-estimate` | non | active l'estimation de fin par le modèle |
 | `--no-bell` | — | pas de cloche du terminal pour les alertes critiques |
 | `--home <dossier>` | — | dossier de Copilot CLI, prioritaire sur `COPILOT_HOME` |
@@ -152,10 +156,10 @@ pnpm tui --demo   # simulation
 | `n` | notifications |
 | `a` | acquitter les alertes et les notifications |
 | `d` | basculer entre le live et la démo |
-| `u` | unité de consommation : tokens → AIU → $ (AIU au démarrage, non mémorisée) |
+| `u` | unité de consommation : tokens → AIU → $ (écrite dans `config.json` : le dashboard la suit) |
 | `q` (ou `Ctrl+C`) | quitter |
 
-**Vue globale** : consommation (crédits AIU par défaut, ou tokens, ou $ avec la touche `u`), premium, rythme et projection ; jauge d'abonnement Claude (voir « Mode Claude et jauge d'abonnement ») ; consommation de tokens (entrée, sortie, part du cache, raisonnement, tokens des 10 dernières minutes et pic par minute) ; graphique des tokens par minute sur les 10 dernières minutes (une barre par 10 s) ; alertes de permission ou de question ; une ligne par session, avec sa propre courbe de tokens sur 10 minutes (colonne `TOKENS 10M`, à partir de 80 colonnes) ; skills utilisés ; estimation globale autopilot ; CPU et RAM ; durées de compilation et de tests ; journal combiné de toutes les sessions, la ligne la plus récente en haut, chaque ligne préfixée par le nom de sa session. `Tab` donne le focus au journal (titre `▶ JOURNAL`, `Échap` ou `Tab` le rend aux sessions et revient au plus récent) : `↑` `↓`, `PgPréc` et `PgSuiv` y remontent les 500 dernières lignes, avec la position `lignes a–b / n` sur la ligne de titre ; pendant le défilement, les lignes affichées ne bougent pas quand de nouvelles arrivent, signalées par `+N nouvelles`, et `Début` y revient. `Entrée` et `1`–`9` restent actifs. Quand le terminal est bas, l'en-tête, les alertes et quelques sessions restent visibles ; le graphique se réduit à une ligne, puis le journal prend la place restante ; focalisé, le journal garde son titre et 5 lignes avant les lignes de tokens, skills, estimation et durées et avant le graphique. **Détail** : progression, ETA et coût projeté, graphique des tokens de la session sur 10 minutes, travaux en exécution, skills de la session, todos, plan et journal récent (10 dernières lignes) (Résumé) ; outils, modèles, tokens, contexte, opérations et fichiers édités (Outils) ; journal complet des événements (Journal).
+**Vue globale** : consommation (crédits AIU par défaut, ou tokens, ou $ avec la touche `u`), premium, rythme et projection ; jauge d'abonnement Claude (voir « Mode Claude et jauge d'abonnement ») ; consommation de tokens (entrée, sortie, part du cache, raisonnement, tokens des 10 dernières minutes et pic par minute) ; graphique des tokens par minute sur les 10 dernières minutes (une barre par 10 s) ; alertes de permission ou de question ; une ligne par session, avec sa propre courbe de tokens sur 10 minutes (colonne `TOKENS 10M`, à partir de 80 colonnes) ; skills utilisés ; estimation globale autopilot ; CPU et RAM ; durées de compilation et de tests ; journal combiné de toutes les sessions, la ligne la plus récente en haut, chaque ligne préfixée par le nom de sa session. `Tab` donne le focus au journal (titre `▶ JOURNAL`, `Échap` ou `Tab` le rend aux sessions et revient au plus récent) : `↑` `↓`, `PgPréc` et `PgSuiv` y remontent les dernières lignes conservées (`display.logKeep`, 500 par défaut), avec la position `lignes a–b / n` sur la ligne de titre ; pendant le défilement, les lignes affichées ne bougent pas quand de nouvelles arrivent, signalées par `+N nouvelles`, et `Début` y revient. `Entrée` et `1`–`9` restent actifs. Quand le terminal est bas, l'en-tête, les alertes et quelques sessions restent visibles ; le graphique se réduit à une ligne, puis le journal prend la place restante ; focalisé, le journal garde son titre et 5 lignes avant les lignes de tokens, skills, estimation et durées et avant le graphique. **Détail** : progression, ETA et coût projeté, graphique des tokens de la session sur 10 minutes, travaux en exécution, skills de la session, todos, plan et journal récent (10 dernières lignes) (Résumé) ; outils, modèles, tokens, contexte, opérations et fichiers édités (Outils) ; journal complet des événements (Journal).
 
 **Unité** (`u`) : la ligne du haut et la colonne de chaque session (titrée `TOKENS`, `AIU` ou `$`) passent de l'une à l'autre. En AIU entièrement mesurés, la ligne reste `CRÉDITS 12.40 AIU` ; sinon elle devient `CONSOMMATION`. Toute valeur estimée ou convertie (prix Claude Code hors facturation à l'API, AIU convertis en $, requêtes premium converties, projection) est précédée de `≈`. Une session dont un prix manque affiche `—`, jamais 0, et le total est alors suivi de `incomplet · n sessions sans tarif`. Les tarifs viennent de `pricing.json` dans le dossier de Neural Grid (`$NEURAL_GRID_HOME`, sinon `~/.neural-grid`), relu quand le fichier change.
 

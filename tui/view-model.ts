@@ -79,7 +79,7 @@ export interface OverviewVM {
   tokens: TokenTotals & { series: number[]; last10: number; peakPerMin: number }
   /** une ligne par skill ($ toujours ≈), `(aucun skill)` en dernier */
   skills: SkillRowVM[]
-  /** MAX_LOG dernières lignes, toutes sessions, les plus récentes à la fin */
+  /** `display.logKeep` dernières lignes, toutes sessions, les plus récentes à la fin */
   log: LogLine[]
   /** numéro de séquence du journal du Feed (lignes ajoutées depuis le démarrage) */
   logSeq: number
@@ -123,8 +123,6 @@ export interface DetailVM {
 const RANK: Record<SessionStatus, number> = { permission: 0, question: 0, working: 1, waiting: 2, idle: 3, done: 4, dormant: 5 }
 const NO_RUNNING: RunningCounts = { subagents: 0, commands: 0, tools: 0 }
 export const MAX_FILES = 15
-export const MAX_EVENTS = 200
-export const MAX_LOG = 500
 /** couleur d'une ligne de journal dont la session n'est plus suivie */
 const GONE_COLOR = '#7f8c99'
 
@@ -212,7 +210,7 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
       peakPerMin: Math.max(0, ...series)
     },
     skills: skillRows(sessions, snap.pricing, snap.claudeMode),
-    log: snap.events(undefined, MAX_LOG).map((l) => {
+    log: snap.events(undefined, snap.settings.display.logKeep).map((l) => {
       const s = snap.store.sessions.get(l.sessionId)
       return { ts: l.ts, sessionId: l.sessionId, name: s?.name ?? l.sessionId.slice(0, 8), color: s?.color ?? GONE_COLOR, text: l.text }
     }),
@@ -264,7 +262,7 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number, unit: Unit
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .slice(0, MAX_FILES)
       .map(([path, edits]) => ({ path, edits })),
-    events: snap.events(id, MAX_EVENTS),
+    events: snap.events(id, snap.settings.display.logKeep),
     series: tokenRate([s], now),
     skills: skillRows([s], snap.pricing, snap.claudeMode)
   }

@@ -3,6 +3,7 @@ import { render, cleanup } from 'ink-testing-library'
 import type { SessionInfo } from '../../shared/types'
 import { sourceOf } from '../../shared/types'
 import { Store } from '../../src/state'
+import { defaultSettings } from '../../src/settings'
 import { DEFAULT_PRICING } from '../../shared/pricing'
 import type { FeedSnapshot } from '../../tui/feed'
 import { App, type FeedLike } from '../../tui/ui/app'
@@ -10,17 +11,17 @@ import { LineView, stripControls } from '../../tui/ui/line-view'
 
 const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false, source: sourceOf(id) })
 
-function fakeFeed(): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn> } {
+function fakeFeed(): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn>; updateSettings: ReturnType<typeof vi.fn> } {
   const store = new Store()
   const now = Date.now()
   store.setInfos([info('alpha-svc', now), info('beta-app', now - 60_000)])
   const snap: FeedSnapshot = {
-    mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null,
+    mode: 'live', settings: defaultSettings(), forced: {}, configFile: '/c/config.json', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null,
     source: { home: '/h', retentionMin: 60, claudeRoot: null },
     eventSeq: 0,
     events: () => []
   }
-  return { mode: 'live', snapshot: () => snap, onChange: () => () => {}, ack: vi.fn(), setMode: vi.fn() }
+  return { mode: 'live', snapshot: () => snap, onChange: () => () => {}, ack: vi.fn(), setMode: vi.fn(), updateSettings: vi.fn() }
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 60))
@@ -65,8 +66,19 @@ describe('App', () => {
     expect(lastFrame()).toContain('alpha-svc')
   })
 
+  it('u écrit l’unité suivante dans les réglages', () => {
+    const feed = fakeFeed(); const { stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    stdin.write('u')
+    const s = defaultSettings(); feed.updateSettings.mock.calls[0][0](s)
+    expect(s.cost.unit).toBe('usd')
+  })
+
   it('u fait défiler l’unité : AIU → $ → TOKENS → AIU, dans la vue globale comme dans le détail', async () => {
-    const { lastFrame, stdin } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
+    // le Feed réel applique la modification aux réglages puis prévient la vue : on le simule
+    const base = fakeFeed()
+    const cbs = new Set<() => void>()
+    const feed: FeedLike = { ...base, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), updateSettings: (m) => { m(base.snapshot().settings); cbs.forEach((cb) => cb()) } }
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
     await tick()
     const header = () => lastFrame()!.split('\n').find((l) => l.includes('SESSION'))!
     const credits = () => lastFrame()!.split('\n')[1]
@@ -213,8 +225,8 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     const both = [info('alpha-svc', now), info('beta-app', now - 60_000)]
     store.setInfos(both)
     const cbs = new Set<() => void>()
-    const snap: FeedSnapshot = { mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null, source: { home: '/h', retentionMin: 60, claudeRoot: null }, eventSeq: 0, events: () => [] }
-    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {} }
+    const snap: FeedSnapshot = { mode: 'live', settings: defaultSettings(), forced: {}, configFile: '/c/config.json', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null, source: { home: '/h', retentionMin: 60, claudeRoot: null }, eventSeq: 0, events: () => [] }
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {} }
     const changed = () => cbs.forEach((cb) => cb())
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
     await tick()
@@ -238,11 +250,11 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     const lines = Array.from({ length: 80 }, (_, i) => ({ ts: now - 100_000 + i * 1000, sessionId: 'alpha-svc', text: { icon: '·', tone: 'system' as const, text: `evt-${i}.`, error: false } }))
     const cbs = new Set<() => void>()
     const snap: FeedSnapshot = {
-      mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null, source: { home: '/h', retentionMin: 60, claudeRoot: null },
+      mode: 'live', settings: defaultSettings(), forced: {}, configFile: '/c/config.json', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null, source: { home: '/h', retentionMin: 60, claudeRoot: null },
       eventSeq: lines.length,
       events: (id, limit) => (limit != null ? lines.slice(-limit) : lines).filter((l) => !id || l.sessionId === id)
     }
-    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {} }
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings: () => {} }
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
     await tick()
     expect(lastFrame()).toContain('JOURNAL · toutes les sessions  Tab journal')

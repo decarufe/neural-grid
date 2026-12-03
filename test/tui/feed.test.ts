@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ClaudeUsageView, NeuralEvent, SessionInfo } from "../../shared/types";
@@ -7,6 +7,9 @@ import { sourceOf } from "../../shared/types";
 import type { WatcherSink } from "../../electron/watcher";
 import { claudeRoot } from "../../electron/claudeCode";
 import { DEFAULT_PRICING } from "../../shared/pricing";
+import { sanitizeSettings } from "../../src/settings";
+import { readConfig, writeConfig } from "../../electron/config";
+import type { Override } from "../../tui/args";
 import {
   EVENT_RING,
   Feed,
@@ -16,16 +19,25 @@ import {
   type Source,
 } from "../../tui/feed";
 
+const NO_CLAUDE: Override = { path: "claude.enabled", value: false, flag: "--no-claude" };
+
 const OPTS: FeedOptions = {
   mode: "live",
   home: "/nulle-part",
   vscode: false,
-  claude: false,
-  maxSessions: 5,
-  retentionMin: 60,
+  overrides: [NO_CLAUDE],
   aiEstimate: false,
   sys: false,
 };
+
+/** Dossier de config.json : temporaire, jamais le vrai ~/.neural-grid. */
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "ng-tui-config-"));
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
 
 /** Tarifs introuvables : jamais ~/.neural-grid ni ~/.claude.json pendant les tests. */
 const NO_PRICING = { dir: join(tmpdir(), "ng-tui-sans-tarifs"), claudeJson: join(tmpdir(), "ng-tui-sans-tarifs", "claude.json") };
@@ -33,6 +45,7 @@ const NO_PRICING = { dir: join(tmpdir(), "ng-tui-sans-tarifs"), claudeJson: join
 class FakeSource implements Source {
   sink!: WatcherSink;
   claudeDir?: string | null;
+  setConfig = vi.fn();
   started = 0;
   stopped = 0;
   resent = 0;
@@ -80,6 +93,7 @@ function setup(opts: Partial<FeedOptions> = {}, usage = new FakeUsage()) {
       createDemo: (sink) => ((demo.sink = sink), demo),
       createClaudeUsage: () => usage,
       pricing: NO_PRICING,
+      config: { dir, intervalMs: 20 },
     },
   );
   feed.start();
@@ -242,19 +256,21 @@ describe("Feed", () => {
     feed.stop();
   });
 
-  it("createLive reçoit la racine Claude Code, ou null avec claude: false", () => {
-    const on = setup({ claude: true });
+  it("createLive reçoit toujours la racine Claude Code ; setConfig porte claude.enabled", () => {
+    const on = setup({ overrides: [] });
     expect(on.live.claudeDir).toBe(claudeRoot());
+    expect(on.live.setConfig).toHaveBeenLastCalledWith(expect.objectContaining({ claude: expect.objectContaining({ enabled: true }) }));
     expect(on.feed.snapshot().source.claudeRoot).toBe(claudeRoot());
     on.feed.stop();
-    const off = setup({ claude: false });
-    expect(off.live.claudeDir).toBeNull();
+    const off = setup({ overrides: [NO_CLAUDE] });
+    expect(off.live.claudeDir).toBe(claudeRoot());
+    expect(off.live.setConfig).toHaveBeenLastCalledWith(expect.objectContaining({ claude: expect.objectContaining({ enabled: false }) }));
     expect(off.feed.snapshot().source.claudeRoot).toBeNull();
     off.feed.stop();
   });
 
   it("le Feed publie la vue d’utilisation Claude sans jamais exposer le jeton", async () => {
-    const { feed, usage } = setup({ claude: true, claudeMode: "subscription", claudeOnline: true });
+    const { feed, usage } = setup({ overrides: [{ path: "claude.mode", value: "subscription", flag: "--claude-mode" }] });
     expect(feed.snapshot().claude).toBeNull();
     expect(feed.snapshot().claudeMode).toBe("unknown");
     await vi.advanceTimersByTimeAsync(0);
@@ -267,7 +283,7 @@ describe("Feed", () => {
   });
 
   it("tick() toutes les 15 s ; wanted suit les sessions cc: suivies ; mode et accès réseau transmis", async () => {
-    const { feed, live, usage } = setup({ claude: true, claudeMode: "api", claudeOnline: false });
+    const { feed, live, usage } = setup({ overrides: [{ path: "claude.mode", value: "api", flag: "--claude-mode" }, { path: "claude.online", value: false, flag: "--no-claude-online" }] });
     await vi.advanceTimersByTimeAsync(0);
     expect(usage.options.at(-1)).toEqual({ online: false, override: "api", wanted: false });
     live.sink.sessions([info("cc:1")]);
@@ -284,20 +300,21 @@ describe("Feed", () => {
     expect(usage.ticks).toBe(3);
   });
 
-  it("défauts : mode auto, aucun appel en ligne sans claudeOnline", async () => {
-    const { feed, usage } = setup({ claude: true });
+  it("défauts du fichier : mode auto, appel en ligne autorisé", async () => {
+    const { feed, usage } = setup({ overrides: [] });
     await vi.advanceTimersByTimeAsync(0);
-    expect(usage.options.at(-1)).toEqual({ online: false, override: "auto", wanted: false });
+    expect(usage.options.at(-1)).toEqual({ online: true, override: "auto", wanted: false });
     feed.stop();
   });
 
-  it("avec claude: false, aucun client d’utilisation ni jauge", async () => {
+  it("avec claude.enabled faux, aucun client d’utilisation ni jauge", async () => {
     let created = 0;
     const feed = new Feed(OPTS, {
       createLive: () => new FakeSource(),
       createDemo: () => new FakeSource(),
       createClaudeUsage: () => (created++, new FakeUsage()),
       pricing: NO_PRICING,
+      config: { dir },
     });
     feed.start();
     await vi.advanceTimersByTimeAsync(30_000);
@@ -308,7 +325,7 @@ describe("Feed", () => {
 
   it("une erreur seule (jamais connecté à Claude) est publiée telle quelle, mode inconnu", async () => {
     const never: ClaudeUsageView = { mode: "unknown", five: null, seven: null, extra: null, fetchedAt: null, source: null, error: "jeton expiré" };
-    const { feed } = setup({ claude: true }, new FakeUsage(never));
+    const { feed } = setup({ overrides: [] }, new FakeUsage(never));
     await vi.advanceTimersByTimeAsync(0);
     expect(feed.snapshot().claude).toEqual(never);
     expect(feed.snapshot().claudeMode).toBe("unknown");
@@ -345,12 +362,10 @@ describe("Feed : intégration avec SessionManager", () => {
       mode: "live",
       home,
       vscode: false,
-      claude: false,
-      maxSessions: 5,
-      retentionMin: 60,
+      overrides: [NO_CLAUDE],
       aiEstimate: false,
       sys: false,
-    }, { pricing: NO_PRICING });
+    }, { pricing: NO_PRICING, config: { dir } });
     try {
       const ids = await new Promise<string[]>((resolve, reject) => {
         const timer = setTimeout(
@@ -376,7 +391,7 @@ describe("Feed : intégration avec SessionManager", () => {
     }
   }, 10_000);
 
-  it("avec claude: true, une session Claude Code de $CLAUDE_CONFIG_DIR apparaît dans le store", async () => {
+  it("avec claude.enabled vrai, une session Claude Code de $CLAUDE_CONFIG_DIR apparaît dans le store", async () => {
     // Racine synthétique dans un dossier temporaire : jamais ~/.claude.
     const home = mkdtempSync(join(tmpdir(), "ng-tui-"));
     const cc = mkdtempSync(join(tmpdir(), "ng-tui-cc-"));
@@ -388,7 +403,7 @@ describe("Feed : intégration avec SessionManager", () => {
     );
     const saved = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = cc;
-    const feed = new Feed({ ...OPTS, home, claude: true }, { pricing: NO_PRICING, createClaudeUsage: () => new FakeUsage() });
+    const feed = new Feed({ ...OPTS, home, overrides: [] }, { pricing: NO_PRICING, config: { dir }, createClaudeUsage: () => new FakeUsage() });
     try {
       expect(feed.snapshot().source.claudeRoot).toBe(cc);
       const ids = await new Promise<string[]>((resolve, reject) => {
@@ -430,7 +445,7 @@ describe("Feed : tarifs", () => {
   };
 
   it("tarifs par défaut et mode Claude inconnu avant tout chargement", () => {
-    const feed = new Feed(OPTS, { createLive: () => new FakeSource(), createDemo: () => new FakeSource(), pricing: NO_PRICING });
+    const feed = new Feed(OPTS, { createLive: () => new FakeSource(), createDemo: () => new FakeSource(), pricing: NO_PRICING, config: { dir } });
     expect(feed.snapshot().pricing).toEqual(DEFAULT_PRICING);
     expect(feed.snapshot().claudeMode).toBe("unknown");
   });
@@ -443,6 +458,7 @@ describe("Feed : tarifs", () => {
       createLive: () => new FakeSource(),
       createDemo: () => new FakeSource(),
       pricing: { dir, claudeJson: join(dir, "absent.json"), intervalMs: 20 },
+      config: { dir },
     });
     const changed = vi.fn();
     feed.onChange(changed);
@@ -458,5 +474,63 @@ describe("Feed : tarifs", () => {
       feed.stop();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Feed : réglages de config.json", () => {
+  it("applique à chaud les réglages du fichier", async () => {
+    const { feed, live } = setup({ settings: sanitizeSettings({ sessions: { maxSessions: 7 } }), overrides: [] });
+    expect(live.setConfig).toHaveBeenLastCalledWith(expect.objectContaining({ maxSessions: 7, retentionMin: 60, autoDiscover: true, claude: expect.objectContaining({ enabled: true }) }));
+    await writeConfig([{ op: "set", path: "sessions.retentionMin", value: 240 }], dir);
+    await vi.waitFor(() => expect(live.setConfig).toHaveBeenLastCalledWith(expect.objectContaining({ retentionMin: 240 })));
+    feed.stop();
+  });
+
+  it("une option l’emporte pour l’exécution sans être écrite", async () => {
+    writeFileSync(join(dir, "config.json"), JSON.stringify({ version: 1, sessions: { retentionMin: 240 } }));
+    const { feed, live } = setup({ settings: (await readConfig(dir)).settings, overrides: [{ path: "sessions.retentionMin", value: 15, flag: "--retention" }, NO_CLAUDE] });
+    expect(live.setConfig).toHaveBeenLastCalledWith(expect.objectContaining({ retentionMin: 15 }));
+    expect(feed.snapshot().forced).toEqual({ "sessions.retentionMin": "--retention", "claude.enabled": "--no-claude" });
+    expect(feed.snapshot().settings.sessions.retentionMin).toBe(15);
+    expect(feed.snapshot().configFile).toBe(join(dir, "config.json"));
+    feed.updateSettings((s) => { s.sessions.maxSessions = 9; });
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(join(dir, "config.json"), "utf8")).sessions).toEqual({ retentionMin: 240, maxSessions: 9 }));
+    expect(live.setConfig).toHaveBeenLastCalledWith(expect.objectContaining({ maxSessions: 9, retentionMin: 15 }));
+    feed.stop();
+  });
+
+  it("updateSettings écrit seulement la clé modifiée ; un fichier invalide reste intact au démarrage", async () => {
+    writeFileSync(join(dir, "config.json"), "{cassé");
+    const { feed } = setup({ settings: (await readConfig(dir)).settings });
+    expect(feed.snapshot().settings.sessions.maxSessions).toBe(5);
+    expect(readFileSync(join(dir, "config.json"), "utf8")).toBe("{cassé");
+    feed.updateSettings((s) => { s.cost.unit = "usd"; });
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(join(dir, "config.json"), "utf8"))).toEqual({ version: 1, cost: { unit: "usd" } }));
+    feed.stop();
+  });
+
+  it("claude.enabled à chaud : le client d’utilisation s’éteint, se rallume, et les options le suivent", async () => {
+    const { feed, live, usage } = setup({ overrides: [] });
+    await vi.waitFor(() => expect(feed.snapshot().claude).toEqual(VIEW));
+    feed.updateSettings((s) => { s.claude.enabled = false; });
+    expect(live.setConfig).toHaveBeenLastCalledWith(expect.objectContaining({ claude: expect.objectContaining({ enabled: false }) }));
+    expect(feed.snapshot().claude).toBeNull();
+    expect(feed.snapshot().source.claudeRoot).toBeNull();
+    const ticks = usage.ticks;
+    feed.updateSettings((s) => { s.claude.enabled = true; s.claude.mode = "api"; });
+    await vi.waitFor(() => expect(usage.ticks).toBe(ticks + 1));
+    expect(usage.options.at(-1)).toMatchObject({ override: "api", online: true });
+    feed.updateSettings((s) => { s.claude.online = false; });
+    expect(usage.options.at(-1)).toMatchObject({ override: "api", online: false });
+    feed.stop();
+  });
+
+  it("stop arrête la surveillance du fichier", async () => {
+    const { feed, live } = setup({ overrides: [] });
+    feed.stop();
+    const calls = live.setConfig.mock.calls.length;
+    await writeConfig([{ op: "set", path: "sessions.retentionMin", value: 480 }], dir);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(live.setConfig.mock.calls.length).toBe(calls);
   });
 });

@@ -2,7 +2,7 @@
 // Reprend le câblage de electron/main.ts (sources étiquetées) et de src/main.ts (ingestion), sans DOM ni Electron.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { sourceOf, type ClaudeUsageView, type NeuralEvent } from "../shared/types";
+import { sourceOf, type AppConfig, type ClaudeUsageView, type NeuralEvent } from "../shared/types";
 import {
   copilotHome,
   SessionManager,
@@ -15,32 +15,30 @@ import { vscodeUserDirs } from "../electron/vscodeChat";
 import { claudeRoot } from "../electron/claudeCode";
 import { Store } from "../src/state";
 import { AlertManager, type AlertView, type WaitReason } from "../src/alerts";
-import { EVENT_BY_ID, SettingsStore } from "../src/settings";
+import { defaultSettings, EVENT_BY_ID, SettingsStore, type Settings } from "../src/settings";
 import { NotificationCenter, type Notice } from "../src/notifications";
 import { describeEvent, type EventText } from "../src/event-text";
 import type { ClaudeMode } from "../src/cost";
 import { DEFAULT_PRICING, type Pricing } from "../shared/pricing";
 import { loadPricing, neuralHome, watchPricing } from "../electron/pricing";
 import { ClaudeUsageClient } from "../electron/claudeUsage";
+import { CONFIG_FILE, watchConfig, writeConfig } from "../electron/config";
+import { applyOverrides, type Override, type OverridePath } from "./args";
 
 export interface FeedOptions {
   mode: "live" | "demo";
   /** dossier de Copilot CLI ; défaut : copilotHome() */
   home?: string;
   vscode: boolean;
-  /** suit aussi les sessions Claude Code (racine : claudeRoot()) */
-  claude: boolean;
-  maxSessions: number;
-  retentionMin: number;
   aiEstimate: boolean;
+  /** réglages lus dans config.json au démarrage ; défaut : defaultSettings() */
+  settings?: Settings;
+  /** options de la ligne de commande : prioritaires sur les réglages pour l'exécution, jamais écrites */
+  overrides?: Override[];
   /** délai minimal entre deux notifications onChange ; défaut 250 ms */
   throttleMs?: number;
   /** mesure CPU/RAM ; défaut true */
   sys?: boolean;
-  /** facturation Claude Code imposée ; défaut 'auto' (détectée) */
-  claudeMode?: "auto" | "api" | "subscription";
-  /** autorise l'appel en ligne de la jauge d'utilisation Claude ; défaut false (cache local seulement) */
-  claudeOnline?: boolean;
 }
 
 /** Ce que le Feed utilise du client d'utilisation Claude (voir ClaudeUsageClient) ; le jeton n'en sort jamais. */
@@ -53,16 +51,20 @@ export interface Source {
   start(): void;
   stop(): void;
   resend?(): void;
+  /** réglages effectifs (suivi des sessions, rétention, Claude Code) : appliqués à chaud */
+  setConfig?(c: AppConfig): void;
 }
 
 export interface FeedDeps {
-  /** `claudeDir` : racine de Claude Code à lire, null avec `claude: false` */
+  /** `claudeDir` : racine de Claude Code ; le réglage `claude.enabled` se règle ensuite par `setConfig` */
   createLive?: (sink: WatcherSink, claudeDir: string | null) => Source;
   createDemo?: (sink: WatcherSink) => Source;
   /** client d'utilisation Claude (défaut : ClaudeUsageClient sur claudeRoot(), ~/.claude.json et neuralHome()) */
   createClaudeUsage?: () => ClaudeUsageSource;
   /** emplacement des tarifs (défauts : neuralHome() et ~/.claude.json) ; les tests y passent un dossier temporaire */
   pricing?: { dir?: string; claudeJson?: string; intervalMs?: number };
+  /** emplacement de config.json (défaut : neuralHome()) et période de surveillance ; les tests y passent un dossier temporaire */
+  config?: { dir?: string; intervalMs?: number };
 }
 
 export interface EventLine {
@@ -85,6 +87,12 @@ export interface FeedSnapshot {
   claudeMode: ClaudeMode;
   /** utilisation de l'abonnement Claude (vue nettoyée, sans jeton) ; null avant le premier relevé ou avec claude: false */
   claude: ClaudeUsageView | null;
+  /** réglages effectifs : ceux du fichier, remplacés par les options de la ligne de commande */
+  settings: Settings;
+  /** réglages imposés par une option pour cette exécution : chemin → option telle que tapée */
+  forced: Partial<Record<OverridePath, string>>;
+  /** chemin complet de config.json */
+  configFile: string;
   /** d'où viennent les sessions (affiché quand la liste est vide) */
   source: { home: string; retentionMin: number; claudeRoot: string | null };
   /** lignes ajoutées au journal depuis le démarrage : monotone, non borné par EVENT_RING */
@@ -131,7 +139,14 @@ export class Feed {
   private changeCbs = new Set<() => void>();
   private bellCbs = new Set<() => void>();
   private readonly home: string;
-  private readonly claudeDir: string | null;
+  private readonly claudeDir: string;
+  /** réglages du fichier (partagés avec l'AlertManager) ; les options de la ligne de commande s'y superposent */
+  readonly settings: SettingsStore;
+  private effective: Settings;
+  private appConfigJson = "";
+  private stopSettings: (() => void) | null = null;
+  private stopConfig: (() => void) | null = null;
+  private usageOn = false;
   private readonly throttleMs: number;
 
   constructor(
@@ -141,11 +156,14 @@ export class Feed {
     this.current = opts.mode;
     this.store.mode = opts.mode;
     this.home = opts.home ?? copilotHome();
-    this.claudeDir = opts.claude ? claudeRoot() : null;
+    this.claudeDir = claudeRoot();
     this.throttleMs = opts.throttleMs ?? 250;
+    const dir = deps.config?.dir;
+    this.settings = new SettingsStore(opts.settings ?? defaultSettings(), (ops) => writeConfig(ops, dir));
+    this.effective = this.computeEffective();
     this.alerts = new AlertManager(
       this.store,
-      new SettingsStore(null),
+      this.settings,
       {
         playEvent: (id) => {
           if (EVENT_BY_ID[id]?.severity === "critical")
@@ -172,6 +190,12 @@ export class Feed {
     this.stopped = false;
     this.live = this.createLive(this.sink("live"));
     this.demo = this.createDemo(this.sink("demo"));
+    this.effective = this.computeEffective();
+    this.appConfigJson = "";
+    this.pushConfig();
+    this.stopSettings = this.settings.onChange(() => this.applySettings());
+    const { dir, intervalMs } = this.deps.config ?? {};
+    this.stopConfig = watchConfig((r) => this.settings.replace(r.settings), dir, intervalMs);
     this.live.start();
     if (this.current === "demo") this.demo.start();
     this.tickTimer = setInterval(() => this.alerts.tick(), TICK_MS);
@@ -183,29 +207,82 @@ export class Feed {
     this.startUsage();
   }
 
-  /** Jauge Claude : un relevé tout de suite puis toutes les 15 s, seulement si les sessions Claude Code sont suivies. */
+  private computeEffective(): Settings {
+    return applyOverrides(this.settings.value, this.opts.overrides ?? []);
+  }
+
+  /** Réglages que le processus de surveillance doit connaître, d'après les réglages effectifs. */
+  private appConfig(): AppConfig {
+    const e = this.effective;
+    return {
+      maxSessions: e.sessions.maxSessions,
+      retentionMin: e.sessions.retentionMin,
+      aiEstimate: this.opts.aiEstimate,
+      autoDiscover: e.sessions.autoDiscover,
+      pinned: e.sessions.pinned,
+      hidden: e.sessions.hidden,
+      claude: { enabled: e.claude.enabled, mode: e.claude.mode, online: e.claude.online },
+    };
+  }
+
+  /** Envoie la configuration à la source live seulement si son contenu a changé. */
+  private pushConfig(): void {
+    const cfg = this.appConfig();
+    const json = JSON.stringify(cfg);
+    if (json === this.appConfigJson) return;
+    this.appConfigJson = json;
+    this.live?.setConfig?.(cfg);
+  }
+
+  /** Un réglage a changé (écriture locale ou relecture du fichier) : tout ce qui en dépend suit à chaud. */
+  private applySettings(): void {
+    if (this.stopped) return;
+    this.effective = this.computeEffective();
+    this.pushConfig();
+    this.syncUsage();
+    this.changed();
+  }
+
+  /** Jauge Claude : un relevé tout de suite puis toutes les 15 s, tant que `claude.enabled` est vrai. */
   private startUsage(): void {
-    if (!this.claudeDir) return;
+    this.usageTimer = setInterval(() => this.tickUsage(), CLAUDE_USAGE_MS);
+    this.syncUsage();
+  }
+
+  /** Active ou désactive le client d'utilisation selon `claude.enabled`, et lui transmet les options courantes. */
+  private syncUsage(): void {
+    if (!this.effective.claude.enabled) {
+      this.usageOn = false;
+      this.claude = null;
+      return;
+    }
     this.usage ??= this.deps.createClaudeUsage
       ? this.deps.createClaudeUsage()
       : new ClaudeUsageClient({ claudeDir: this.claudeDir, claudeJson: join(homedir(), ".claude.json"), stateDir: neuralHome() });
-    this.usageTimer = setInterval(() => this.tickUsage(), CLAUDE_USAGE_MS);
-    this.tickUsage();
+    if (this.usageOn) this.pushUsageOptions();
+    else {
+      this.usageOn = true;
+      this.tickUsage();
+    }
+  }
+
+  private pushUsageOptions(): void {
+    this.usage?.setOptions({
+      online: this.effective.claude.online,
+      override: this.effective.claude.mode,
+      wanted: this.current === "live" && this.store.infos.some((i) => sourceOf(i.id) === "claude"),
+    });
   }
 
   private tickUsage(): void {
     const usage = this.usage;
-    if (!usage || this.usageBusy || this.stopped) return;
+    if (!usage || !this.usageOn || this.usageBusy || this.stopped) return;
     this.usageBusy = true;
-    usage.setOptions({
-      online: this.opts.claudeOnline === true,
-      override: this.opts.claudeMode ?? "auto",
-      wanted: this.current === "live" && this.store.infos.some((i) => sourceOf(i.id) === "claude"),
-    });
+    this.pushUsageOptions();
     usage
       .tick()
       .then((v) => {
-        if (this.stopped) return;
+        if (this.stopped || !this.usageOn) return;
         this.claude = v;
         this.changed();
       })
@@ -226,6 +303,9 @@ export class Feed {
 
   stop(): void {
     this.stopped = true;
+    this.stopSettings?.();
+    this.stopConfig?.();
+    this.stopSettings = this.stopConfig = null;
     this.stopPricing?.();
     this.stopPricing = null;
     if (this.usageTimer) clearInterval(this.usageTimer);
@@ -257,8 +337,14 @@ export class Feed {
     this.changed();
   }
 
+  /** Modifie les réglages du fichier (jamais les valeurs imposées par les options) ; seules les clés modifiées sont écrites. */
+  updateSettings(mutate: (s: Settings) => void): void {
+    this.settings.update(mutate);
+  }
+
   snapshot(): FeedSnapshot {
     const ring = this.ring;
+    const e = this.effective;
     return {
       mode: this.current,
       store: this.store,
@@ -269,10 +355,13 @@ export class Feed {
       pricing: this.pricing,
       claudeMode: this.claude?.mode ?? "unknown",
       claude: this.claude,
+      settings: e,
+      forced: Object.fromEntries((this.opts.overrides ?? []).map((o) => [o.path, o.flag])),
+      configFile: join(this.deps.config?.dir ?? neuralHome(), CONFIG_FILE),
       source: {
         home: this.home,
-        retentionMin: this.opts.retentionMin,
-        claudeRoot: this.claudeDir,
+        retentionMin: e.sessions.retentionMin,
+        claudeRoot: e.claude.enabled ? this.claudeDir : null,
       },
       eventSeq: this.eventSeq,
       events(sessionId?: string, limit?: number) {
@@ -304,22 +393,13 @@ export class Feed {
   private createLive(sink: WatcherSink): Source {
     if (this.deps.createLive) return this.deps.createLive(sink, this.claudeDir);
     const o = this.opts;
-    const m = new SessionManager(
+    return new SessionManager(
       sink,
       this.home,
       liveEstimator(o.aiEstimate),
       o.vscode ? vscodeUserDirs() : [],
       this.claudeDir,
     );
-    m.setConfig({
-      maxSessions: o.maxSessions,
-      retentionMin: o.retentionMin,
-      aiEstimate: o.aiEstimate,
-      autoDiscover: true,
-      pinned: [],
-      hidden: [],
-    });
-    return m;
   }
 
   private createDemo(sink: WatcherSink): Source {

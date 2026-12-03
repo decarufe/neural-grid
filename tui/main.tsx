@@ -1,5 +1,6 @@
 // Point d'entrée de la TUI (`pnpm tui`) : options, pipeline de données, écran alternatif, rendu Ink, sortie propre.
 import { render, type Instance } from 'ink'
+import { readConfig } from '../electron/config'
 import { parseTuiArgs, USAGE } from './args'
 import { Feed } from './feed'
 import { altScreen } from './terminal'
@@ -20,7 +21,8 @@ if (!process.stdin.isTTY) {
 }
 
 const o = parsed.options
-const feed = new Feed({ mode: o.demo ? 'demo' : 'live', home: o.home, vscode: o.vscode, claude: o.claude, claudeMode: o.claudeMode, claudeOnline: o.claudeOnline, maxSessions: o.maxSessions, retentionMin: o.retentionMin, aiEstimate: o.aiEstimate })
+const initial = await readConfig()
+const feed = new Feed({ mode: o.demo ? 'demo' : 'live', home: o.home, vscode: o.vscode, aiEstimate: o.aiEstimate, settings: initial.settings, overrides: o.overrides })
 if (o.bell) feed.onBell(() => process.stdout.write('\x07'))
 const screen = altScreen(process.stdout)
 let app: Instance | null = null

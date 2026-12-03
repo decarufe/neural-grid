@@ -5,15 +5,19 @@ import { Store } from '../../src/state'
 import type { WaitReason } from '../../src/alerts'
 import { DEFAULT_PRICING, type Pricing } from '../../shared/pricing'
 import type { EventLine, FeedSnapshot } from '../../tui/feed'
-import { detailVM, MAX_LOG, overviewVM } from '../../tui/view-model'
+import { sanitizeSettings } from '../../src/settings'
+import { detailVM, overviewVM } from '../../tui/view-model'
 
 const NOW = 1_700_000_000_000
 const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW - 1000, active: true, dormant: false, demo: false, source: sourceOf(id), ...over })
 const progress = (id: string, over: Partial<ProgressInfo> = {}): ProgressInfo => ({ sessionId: id, items: [], done: 0, total: 0, ratio: 0, etaMs: null, rough: false, state: 'working', ...over })
 
-function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: EventLine[] = [], eventSeq = lines.length, pricing: Pricing = DEFAULT_PRICING): FeedSnapshot {
+function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: EventLine[] = [], eventSeq = lines.length, pricing: Pricing = DEFAULT_PRICING, settings = sanitizeSettings(null)): FeedSnapshot {
   return {
     mode: 'live',
+    settings,
+    forced: {},
+    configFile: '/c/config.json',
     pricing,
     claudeMode: 'unknown',
     claude: null,
@@ -129,7 +133,7 @@ describe('detailVM', () => {
     expect(vm.files[0]).toEqual({ path: 'f7.ts', edits: 50 })
     expect(vm.plan.map((p) => p.state)).toEqual(['done', 'cur', 'todo'])
     expect(vm.progress).toMatchObject({ etaMs: 60_000, endTs: NOW + 60_000 })
-    expect(vm.events).toHaveLength(200)
+    expect(vm.events).toHaveLength(250)
     expect(vm.row.id).toBe('a')
   })
 })
@@ -156,8 +160,16 @@ describe('consommation, journal combiné et skills', () => {
     expect(new Set(vm.log.map((l) => l.name))).toEqual(new Set(['api-server', 'web-ui', 'gone-ses']))
   })
 
-  it('le journal de la vue globale garde 500 lignes et le numéro de séquence du Feed', () => {
-    expect(MAX_LOG).toBe(500)
+  it('le journal est borné par display.logKeep, pas par content.logLines', () => {
+    const st = new Store()
+    st.setInfos([info('a')])
+    const lines = Array.from({ length: 150 }, (_, i) => line('a', NOW - 150_000 + i * 1000, 'e' + i))
+    const s = snap(st, new Map(), lines, 150, DEFAULT_PRICING, sanitizeSettings({ display: { logKeep: 100 }, content: { logLines: 20 } }))
+    expect(overviewVM(s, NOW).log).toHaveLength(100)
+    expect(detailVM(s, st.list()[0].id, NOW)!.events).toHaveLength(100)
+  })
+
+  it('le journal de la vue globale garde le numéro de séquence du Feed', () => {
     const st = new Store()
     st.setInfos([info('a')])
     expect(overviewVM(snap(st, new Map(), [line('a', NOW, 'x')], 742), NOW).logSeq).toBe(742)
