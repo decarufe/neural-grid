@@ -225,7 +225,10 @@ export class ClaudeUsageClient {
     }
 
     const usage = await this.fetchUsage(now)
-    if (usage.kind === 'noToken') return finish({ authFailedMtime: credMtime, error: 'jeton expiré' })
+    // Pas de jeton lisible (fichier absent : trousseau macOS) → repli silencieux sur le cache, sans message ; jeton
+    // expiré → « jeton expiré ». Dans les deux cas, plus d'appel tant que `.credentials.json` ne change pas.
+    if (usage.kind === 'noToken') return finish({ authFailedMtime: credMtime, error: undefined })
+    if (usage.kind === 'expired') return finish({ authFailedMtime: credMtime, error: 'jeton expiré' })
     if (usage.kind === 'network') return finish({ error: 'réseau' })
     if (usage.kind === 'status') {
       if (usage.status === 401 || usage.status === 403) return finish({ authFailedMtime: credMtime, error: 'jeton refusé' })
@@ -246,6 +249,7 @@ export class ClaudeUsageClient {
    */
   private async fetchUsage(now: number): Promise<
     | { kind: 'noToken' }
+    | { kind: 'expired' }
     | { kind: 'network' }
     | { kind: 'status'; status: number; retryAfterMs: number }
     | { kind: 'ok'; view: Usage | null }
@@ -254,11 +258,14 @@ export class ClaudeUsageClient {
     const oauth = isObj(creds) ? creds.claudeAiOauth : undefined
     const token = isObj(oauth) && filled(oauth.accessToken) ? (oauth.accessToken as string) : null
     const expired = isObj(oauth) && num(oauth.expiresAt) && oauth.expiresAt <= now
-    if (token == null || expired) return { kind: 'noToken' }
+    if (token == null) return { kind: 'noToken' }
+    if (expired) return { kind: 'expired' }
     let res: Response
     try {
+      // `redirect: 'error'` : l'en-tête Authorization ne suit jamais une redirection (TypeError → « réseau »)
       res = await this.deps.fetch(USAGE_URL, {
         method: 'GET',
+        redirect: 'error',
         headers: { Authorization: `Bearer ${token}`, 'anthropic-beta': BETA, 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(TIMEOUT)
       })

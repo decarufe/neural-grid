@@ -147,6 +147,19 @@ describe('ClaudeUsageClient', () => {
     expect(state().backoffMs).toBe(30 * 60_000)
   })
 
+  it('redirection refusée : redirect « error », le jeton ne suit aucune redirection, erreur « réseau »', async () => {
+    const fetchImpl = (async (_u: string | URL | Request, init?: RequestInit) => {
+      // comportement de fetch : une redirection avec redirect « error » lève un TypeError
+      if (init?.redirect === 'error') throw new TypeError('fetch failed: unexpected redirect')
+      return new Response('', { status: 302, headers: { location: 'https://ailleurs.example/' } })
+    }) as typeof fetch
+    const { calls, make } = setup({ fetchImpl })
+    const v = await make().tick()
+    expect(calls[0].init.redirect).toBe('error')
+    expect(v).toMatchObject({ error: 'réseau', source: 'cache' })
+    expect(JSON.stringify(v)).not.toContain(TOKEN)
+  })
+
   it('jeton expiré : aucun appel, repli sur le cache, aucun renouvellement', async () => {
     const fetchSpy = vi.fn()
     const { make, state } = setup({
@@ -159,10 +172,29 @@ describe('ClaudeUsageClient', () => {
     expect(state().authFailedMtime).toBe(1)
   })
 
-  it('jeton absent : aucun appel, « jeton expiré »', async () => {
+  it('jeton absent du fichier : aucun appel, repli silencieux sur le cache (aucune erreur)', async () => {
     const { calls, make } = setup({ creds: { other: 1 } })
-    expect((await make().tick()).error).toBe('jeton expiré')
+    const v = await make().tick()
+    expect(v).toMatchObject({ source: 'cache', five: { pct: 12 } })
+    expect(v.error).toBeUndefined()
     expect(calls).toHaveLength(0)
+  })
+
+  it('fichier de jeton absent (trousseau macOS) : aucun appel, cache sans erreur, réessai quand le fichier apparaît', async () => {
+    const { files, calls, make, advance } = setup()
+    files.delete('/c/.credentials.json')
+    const c = make()
+    const v = await c.tick()
+    expect(v).toMatchObject({ source: 'cache', five: { pct: 12 }, fetchedAt: NOW - 300_000 })
+    expect(v.error).toBeUndefined()
+    advance(61_000)
+    expect((await c.tick()).error).toBeUndefined()
+    expect(calls).toHaveLength(0)
+    // un relevé déjà en échec ne laisse pas un ancien message à côté de la jauge
+    files.set('/c/.credentials.json', JSON.stringify({ claudeAiOauth: { accessToken: TOKEN, expiresAt: NOW + 3_600_000 } }))
+    advance(61_000)
+    expect(await c.tick()).toMatchObject({ source: 'online', five: { pct: 58 } })
+    expect(calls).toHaveLength(1)
   })
 
   it('401 : plus d’appel tant que .credentials.json ne change pas', async () => {
@@ -279,7 +311,8 @@ describe('ClaudeUsageClient', () => {
     const { files, make } = setup({ fetchImpl: status(401) })
     files.clear()
     const v = await make().tick()
-    expect(v).toMatchObject({ mode: 'unknown', five: null, seven: null, source: null, error: 'jeton expiré' })
+    expect(v).toMatchObject({ mode: 'unknown', five: null, seven: null, source: null })
+    expect(v.error).toBeUndefined()
   })
 })
 
