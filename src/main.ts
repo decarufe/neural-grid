@@ -70,7 +70,8 @@ function pushConfig() {
     aiEstimate: s.ai.estimate,
     autoDiscover: s.sessions.autoDiscover,
     pinned: s.sessions.pinned,
-    hidden: s.sessions.hidden
+    hidden: s.sessions.hidden,
+    claude: { ...s.claude }
   }
   const json = JSON.stringify(cfg)
   if (json === lastConfig) return

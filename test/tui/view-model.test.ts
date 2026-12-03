@@ -19,7 +19,7 @@ function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: Even
     waiting,
     notices: [],
     unacked: 0,
-    source: { home: '/h', retentionMin: 60 },
+    source: { home: '/h', retentionMin: 60, claudeRoot: null },
     events: (id, limit) => {
       const l = id ? lines.filter((x) => x.sessionId === id) : lines
       return limit != null ? l.slice(-limit) : l
@@ -40,7 +40,7 @@ describe('overviewVM', () => {
     expect(vm.rows[0].waitSince).toBe(NOW - 42_000)
     expect(vm.totals).toMatchObject({ sessions: 5, working: 1, waiting: 1 })
     expect(vm.alerts[0]).toMatchObject({ sessionId: 'perm', name: 'perm', reason: 'permission' })
-    expect(vm.source).toEqual({ home: '/h', retentionMin: 60 })
+    expect(vm.source).toEqual({ home: '/h', retentionMin: 60, claudeRoot: null })
   })
 
   it('à état égal : activité la plus récente d’abord, puis id', () => {

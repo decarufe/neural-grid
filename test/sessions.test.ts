@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sourceOf, type AppConfig, type SessionInfo } from "../shared/types";
+import { sourceOf, type AppConfig, type NeuralEvent, type SessionInfo } from "../shared/types";
 import {
   isEstimateCwd,
   RETENTION_MS,
@@ -139,6 +139,19 @@ describe("choix des sessions à suivre", () => {
       sanitizeSettings({ sessions: { pinned: "pas une liste" } }).sessions
         .pinned,
     ).toEqual([]);
+  });
+  it("sanitizeSettings : réglage Claude Code par défaut, valeurs invalides ignorées", () => {
+    expect(sanitizeSettings({}).claude).toEqual({ enabled: true, mode: "auto", online: true });
+    expect(sanitizeSettings({ claude: { enabled: false, mode: "subscription", online: false } }).claude).toEqual({
+      enabled: false,
+      mode: "subscription",
+      online: false,
+    });
+    expect(sanitizeSettings({ claude: { enabled: "non", mode: "gratuit", online: 1 } }).claude).toEqual({
+      enabled: true,
+      mode: "auto",
+      online: true,
+    });
   });
   it("setSessionsTracked : retirer masque et désépingle, suivre épingle et démasque", () => {
     const s = sanitizeSettings({
@@ -410,3 +423,106 @@ it('sourceOf déduit la source du préfixe de l’id', () => {
   expect(sourceOf('vsc:abcd')).toBe('vscode')
   expect(sourceOf('0f1e2d')).toBe('copilot')
 })
+
+describe("SessionManager : sessions Claude Code", () => {
+  // Transcripts synthétiques et anonymisés dans un dossier temporaire : aucune donnée réelle.
+  const first = JSON.stringify({ type: "user", sessionId: "s1", cwd: "C:\\w\\demo", version: "2.1.334", timestamp: "2026-12-02T10:00:00.000Z", message: { role: "user", content: "Bonjour" } });
+  const usage = { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 50 };
+  const reply = (blocks: unknown[]) => JSON.stringify({ type: "assistant", timestamp: "2026-12-02T10:00:02.000Z", message: { id: "msg_1", model: "claude-opus-5-5", content: blocks, usage } });
+  const title = JSON.stringify({ type: "ai-title", aiTitle: "Refonte du parseur", sessionId: "s1" });
+  const sub = JSON.stringify({ type: "assistant", isSidechain: true, timestamp: "2026-12-02T10:00:05.000Z", message: { id: "msg_sub", model: "claude-haiku-5", content: [], usage: { input_tokens: 7, output_tokens: 3 } } });
+
+  function fixture() {
+    const copilotDir = mkdtempSync(join(tmpdir(), "ng-cop-"));
+    const claudeDir = mkdtempSync(join(tmpdir(), "ng-cc-"));
+    const proj = join(claudeDir, "projects", "C--w-demo");
+    const subDir = join(proj, "s1", "subagents");
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(
+      join(proj, "s1.jsonl"),
+      [first, reply([{ type: "text", text: "x" }]), reply([{ type: "tool_use", id: "tA", name: "Agent", input: { description: "explorer" } }]), title].join("\n") + "\n",
+    );
+    writeFileSync(join(subDir, "agent-ag1.jsonl"), sub + "\n");
+    writeFileSync(join(subDir, "agent-ag1.meta.json"), JSON.stringify({ agentType: "Explore", toolUseId: "tA" }));
+    return { copilotDir, claudeDir };
+  }
+  const DISABLED_ESTIMATOR = new ModelEstimator({ enabled: false, run: async () => "" });
+  const cfg = (over: Partial<AppConfig> = {}): AppConfig => ({
+    maxSessions: 5,
+    retentionMin: 60,
+    aiEstimate: false,
+    autoDiscover: true,
+    pinned: [],
+    hidden: [],
+    ...over,
+  });
+
+  it("suit une session Claude Code récente avec son sous-agent, sans double comptage après resend", async () => {
+    const { copilotDir, claudeDir } = fixture();
+    const events: NeuralEvent[] = [];
+    let sessions: SessionInfo[] = [];
+    const m = new SessionManager(
+      { events: (e) => events.push(...e), sessions: (s) => (sessions = s), progress: () => {}, estimates: () => {} },
+      copilotDir,
+      DISABLED_ESTIMATOR,
+      [],
+      claudeDir,
+    );
+    await m["scan"]();
+    await m["poll"]();
+    await m["poll"]();
+    expect(sessions).toEqual([expect.objectContaining({ id: "cc:s1", project: "demo", source: "claude" })]);
+    expect(events.filter((e) => e.kind === "usage" && !e.agentId)).toHaveLength(1);
+    expect(events.some((e) => e.kind === "subagent" && e.phase === "start" && e.agentId === "ag1")).toBe(true);
+    expect(events.filter((e) => e.kind === "usage" && e.agentId === "ag1")).toHaveLength(1);
+    const totals = (list: NeuralEvent[]) => {
+      const store = new Store();
+      for (const e of [...list].sort((a, b) => a.ts - b.ts)) store.get(e.sessionId).apply(e);
+      return store.get("cc:s1").tokens;
+    };
+    const before = totals(events);
+    expect(before).toMatchObject({ input: 1110 + 7, output: 50 + 3 });
+
+    events.length = 0;
+    m.resend();
+    await m["poll"]();
+    expect(events.filter((e) => e.kind === "usage" && !e.agentId)).toHaveLength(1);
+    expect(events.filter((e) => e.kind === "usage" && e.agentId === "ag1")).toHaveLength(1);
+    expect(events.some((e) => e.kind === "subagent" && e.phase === "start" && e.agentId === "ag1")).toBe(true);
+    // Rejeu dans un Store remis à zéro : mêmes totaux, rien n'est compté deux fois
+    expect(totals(events)).toEqual(before);
+  });
+
+  it("claude.enabled = false : aucune session Claude Code", async () => {
+    const { copilotDir, claudeDir } = fixture();
+    let sessions: SessionInfo[] = [];
+    const m = new SessionManager(
+      { events: () => {}, sessions: (s) => (sessions = s), progress: () => {}, estimates: () => {} },
+      copilotDir,
+      DISABLED_ESTIMATOR,
+      [],
+      claudeDir,
+    );
+    m.setConfig(cfg());
+    await m.refresh();
+    expect(sessions.map((s) => s.id)).toEqual(["cc:s1"]);
+    m.setConfig(cfg({ claude: { enabled: false, mode: "auto", online: true } }));
+    await m.refresh();
+    expect(sessions).toEqual([]);
+    expect(await m.listAvailable()).toEqual([]);
+  });
+
+  it("listAvailable donne le titre aiTitle d’une session Claude Code", async () => {
+    const { copilotDir, claudeDir } = fixture();
+    const m = new SessionManager(
+      { events: () => {}, sessions: () => {}, progress: () => {}, estimates: () => {} },
+      copilotDir,
+      DISABLED_ESTIMATOR,
+      [],
+      claudeDir,
+    );
+    expect(await m.listAvailable()).toEqual([
+      expect.objectContaining({ id: "cc:s1", title: "Refonte du parseur", project: "demo", state: "auto", tracked: true }),
+    ]);
+  });
+});

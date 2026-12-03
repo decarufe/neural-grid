@@ -175,12 +175,45 @@ charge un skill en lisant son fichier, l'appel est classé comme une lecture, pa
 *Piste non implémentée* : reconnaître une lecture dont le chemin se termine par `/SKILL.md` et prendre le nom du
 dossier parent comme nom de skill. À valider sur des journaux réels avant de s'y fier.
 
-### 3.3 Adapter à un autre agent
+### 3.3 Claude Code
+
+- Racine : `$CLAUDE_CONFIG_DIR`, sinon `~/.claude`. Une session = `projects/<cwd encodé>/<uuid>.jsonl` ; identifiant
+  `cc:<uuid>`. Les sous-agents sont dans `<dossier projet>/<uuid>/subagents/agent-<id>.jsonl`, avec
+  `agent-<id>.meta.json` (`agentType` ou `description` → nom, `toolUseId` → appel `Agent` / `Task` du parent).
+- Liste des sessions : dossier de travail = premier `cwd`, titre = dernier `aiTitle` d'une ligne `ai-title` (au plus
+  256 Kio lus en tête et 64 Kio en fin de fichier).
+- Suivi : mêmes règles que les autres sources (rétention, maximum, épinglées, masquées). À chaque passage, le
+  transcript principal est lu, puis les sous-agents sont découverts (au plus une fois par balayage de 2 s) : un nouveau
+  sous-agent émet `subagent start` (horodaté par sa première ligne) et ses lignes sont lues avec son `agentId`.
+  Désactivation : option `--no-claude` (TUI) ou réglage « Sessions Claude Code » (Electron).
+- Format **interne et non documenté** : tout ce qui n'est pas reconnu est ignoré, une ligne illisible ne produit rien.
+
+Normalisation (une ligne → zéro, un ou plusieurs événements, `ts = Date.parse(timestamp)`) :
+
+| Ligne | Événements |
+| --- | --- |
+| première ligne du fil principal avec `cwd` | `session { cwd, project: projectName(cwd), version }` (une fois) |
+| `assistant` du fil principal, `message.model` différent du précédent (sauf `<synthetic>`) | `model { model, effort }` |
+| `assistant`, `message.id` jamais vu, `message.usage` | `usage` : `input = input_tokens + cache_creation_input_tokens + cache_read_input_tokens`, `cacheRead`, `cacheWrite = cache_creation_input_tokens`, `cacheWrite1h = cache_creation.ephemeral_1h_input_tokens ?? 0`, `output`, `reasoning`, `nanoAiu`, `premium`, `durationMs`, `maxPrompt` à 0, `bySkill = attributionSkill ?? ''`, `agentId` |
+| `assistant`, bloc `tool_use` | `tool start { callId, tool, ...classifyTool(name, input), model, bySkill, agentId }` ; `Skill` → aussi `skill { trigger: 'agent' }` ; `TodoWrite` → aussi `todos` |
+| `user`, bloc `tool_result` | `tool end { callId, success: !is_error }` ; appel lié à un sous-agent → `subagent end` |
+| `user` texte, sans `isMeta`, hors `tool_result` | `user` ; `<command-name>/X</command-name>` suivi d'une réponse dont `attributionSkill === X` → `skill { trigger: 'user' }` |
+| ligne d'un sous-agent (fichier séparé ou `isSidechain: true`) | événements portant son `agentId` |
+| `api-request*`, `file-history-*`, `attachment`, `system`, autres types | rien |
+
+**Une réponse du modèle s'étale sur plusieurs lignes avec la même `usage`** : les tokens ne sont comptés qu'une fois
+par `message.id`. Au rejeu (`resend()`), un nouveau parseur repart d'un ensemble d'ids vide et relit le transcript et
+les sous-agents depuis le début ; le `Store` étant remis à zéro, rien n'est compté deux fois. Aucun événement `wait` :
+une demande de permission en attente n'est pas observable dans le transcript.
+
+**Confidentialité** : seules des métadonnées sont lues. Jamais le texte des messages, le raisonnement, les arguments
+d'outils (hors ce que garde le classifieur : chemin court, commande tronquée), les résultats, les instantanés de
+fichiers ni les lignes `api-request*`. Le fichier d'identifiants de Claude Code n'est pas lu par cette source.
+
+### 3.4 Adapter à un autre agent
 
 Le classifieur ne dépend que de `(toolName, arguments)`. Pour une nouvelle source, il suffit de produire, pour chaque
-appel, un start et un end portant le même `callId`. Exemple d'adaptation (non testée dans neural-grid) : les
-transcripts de Claude Code contiennent des blocs `tool_use` `{name: "Skill", input: {skill: "…"}, id}` et des
-`tool_result` `{tool_use_id, is_error}` ; la règle `/^skill$/i` les reconnaît telle quelle.
+appel, un start et un end portant le même `callId` (voir Claude Code, §3.3, pour un exemple complet).
 
 ---
 
@@ -188,7 +221,7 @@ transcripts de Claude Code contiennent des blocs `tool_use` `{name: "Skill", inp
 
 Boucle de **balayage toutes les 2 s** :
 
-1. Lister les journaux candidats (CLI + VS Code) avec leur date de modification (`mtime`) et leur taille.
+1. Lister les journaux candidats (CLI + VS Code + Claude Code) avec leur date de modification (`mtime`) et leur taille.
 2. Calculer l'état de chaque session :
    - `hidden` (choix utilisateur) : jamais suivie ;
    - `pinned` (choix utilisateur) : toujours suivie, quel que soit son âge ;

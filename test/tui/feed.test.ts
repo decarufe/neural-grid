@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { NeuralEvent, SessionInfo } from "../../shared/types";
 import { sourceOf } from "../../shared/types";
 import type { WatcherSink } from "../../electron/watcher";
+import { claudeRoot } from "../../electron/claudeCode";
 import {
   EVENT_RING,
   Feed,
@@ -17,6 +18,7 @@ const OPTS: FeedOptions = {
   mode: "live",
   home: "/nulle-part",
   vscode: false,
+  claude: false,
   maxSessions: 5,
   retentionMin: 60,
   aiEstimate: false,
@@ -25,6 +27,7 @@ const OPTS: FeedOptions = {
 
 class FakeSource implements Source {
   sink!: WatcherSink;
+  claudeDir?: string | null;
   started = 0;
   stopped = 0;
   resent = 0;
@@ -45,7 +48,7 @@ function setup(opts: Partial<FeedOptions> = {}) {
   const feed = new Feed(
     { ...OPTS, ...opts },
     {
-      createLive: (sink) => ((live.sink = sink), live),
+      createLive: (sink, claudeDir) => ((live.sink = sink), (live.claudeDir = claudeDir), live),
       createDemo: (sink) => ((demo.sink = sink), demo),
     },
   );
@@ -97,7 +100,7 @@ describe("Feed", () => {
     expect(snap.store.list()[0].commands).toBe(1);
     const ev = snap.events("s1");
     expect(ev[ev.length - 1].text.text).toBe("COMMAND pnpm test");
-    expect(snap.source).toEqual({ home: "/nulle-part", retentionMin: 60 });
+    expect(snap.source).toEqual({ home: "/nulle-part", retentionMin: 60, claudeRoot: null });
     feed.stop();
   });
 
@@ -209,6 +212,17 @@ describe("Feed", () => {
     feed.stop();
   });
 
+  it("createLive reçoit la racine Claude Code, ou null avec claude: false", () => {
+    const on = setup({ claude: true });
+    expect(on.live.claudeDir).toBe(claudeRoot());
+    expect(on.feed.snapshot().source.claudeRoot).toBe(claudeRoot());
+    on.feed.stop();
+    const off = setup({ claude: false });
+    expect(off.live.claudeDir).toBeNull();
+    expect(off.feed.snapshot().source.claudeRoot).toBeNull();
+    off.feed.stop();
+  });
+
   it("stop arrête les sources et les minuteries", () => {
     const { feed, live } = setup();
     const cb = vi.fn();
@@ -239,6 +253,7 @@ describe("Feed : intégration avec SessionManager", () => {
       mode: "live",
       home,
       vscode: false,
+      claude: false,
       maxSessions: 5,
       retentionMin: 60,
       aiEstimate: false,
@@ -266,6 +281,42 @@ describe("Feed : intégration avec SessionManager", () => {
     } finally {
       feed.stop();
       rmSync(home, { recursive: true, force: true });
+    }
+  }, 10_000);
+
+  it("avec claude: true, une session Claude Code de $CLAUDE_CONFIG_DIR apparaît dans le store", async () => {
+    // Racine synthétique dans un dossier temporaire : jamais ~/.claude.
+    const home = mkdtempSync(join(tmpdir(), "ng-tui-"));
+    const cc = mkdtempSync(join(tmpdir(), "ng-tui-cc-"));
+    const proj = join(cc, "projects", "C--w-demo");
+    mkdirSync(proj, { recursive: true });
+    writeFileSync(
+      join(proj, "s-c.jsonl"),
+      JSON.stringify({ type: "user", cwd: "C:\\w\\demo", timestamp: new Date().toISOString(), message: { role: "user", content: "x" } }) + "\n",
+    );
+    const saved = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = cc;
+    const feed = new Feed({ ...OPTS, home, claude: true });
+    try {
+      expect(feed.snapshot().source.claudeRoot).toBe(cc);
+      const ids = await new Promise<string[]>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("aucune session reçue")), 8000);
+        feed.onChange(() => {
+          const list = feed.snapshot().store.list().map((s) => s.id);
+          if (list.includes("cc:s-c")) {
+            clearTimeout(timer);
+            resolve(list);
+          }
+        });
+        feed.start();
+      });
+      expect(ids).toContain("cc:s-c");
+    } finally {
+      feed.stop();
+      if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = saved;
+      rmSync(home, { recursive: true, force: true });
+      rmSync(cc, { recursive: true, force: true });
     }
   }, 10_000);
 });

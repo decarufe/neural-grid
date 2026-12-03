@@ -60,7 +60,7 @@ Le bouton ⟳ (ou `R`) ouvre la liste de **toutes les sessions présentes sur le
 
 - Une session **épinglée** est toujours suivie, même ancienne ; une session **masquée** ne l'est jamais et ne compte pas dans le nombre maximal de sessions affichées.
 - Désactivez le **suivi automatique** pour ne suivre que les sessions épinglées.
-- Le titre et le dossier de travail viennent de `workspace.yaml` et ne servent qu'à l'affichage local.
+- Le titre et le dossier de travail viennent de `workspace.yaml` (du transcript pour Claude Code) et ne servent qu'à l'affichage local.
 
 **Nouvelle session.** Quand une session démarre, l'application affiche une notification « Nouvelle session · nom » (cliquable : elle amène sur la session), joue un son discret et, si la fenêtre n'a pas le focus, envoie une notification du bureau (réglable, comme celle des alertes critiques).
 
@@ -69,6 +69,8 @@ Le bouton ⟳ (ou `R`) ouvre la liste de **toutes les sessions présentes sur le
 Les journaux `~/.copilot/session-state/<id>/events.jsonl` (lus en continu, en ajout seulement), `plan.md`, `workspace.yaml` et `~/.copilot/mcp-config.json`. `COPILOT_HOME` permet de pointer ailleurs.
 
 Les sessions **Copilot Chat de VS Code** (stable et Insiders) sont aussi suivies : `<User>/workspaceStorage/<hash>/chatSessions/*.jsonl` (dossier de travail lu dans `workspace.json`) et `<User>/globalStorage/emptyWindowChatSessions/*.jsonl`. Leur identifiant est préfixé `vsc:`. Le plan et l'estimation autopilot ne s'y appliquent pas. Ce format est interne à VS Code ; les lignes non reconnues sont ignorées. `NEURAL_VSCODE_CHAT=0` désactive cette source.
+
+Les sessions **Claude Code** sont aussi suivies : `~/.claude/projects/<dossier projet>/<uuid>.jsonl` (`$CLAUDE_CONFIG_DIR` permet de pointer ailleurs), avec leurs sous-agents (`<uuid>/subagents/agent-<id>.jsonl`). Leur identifiant est préfixé `cc:` ; le titre vient de la ligne `ai-title` du transcript. Elles suivent les mêmes règles de rétention, de maximum, d'épinglage et de masquage. Une réponse écrite sur plusieurs lignes n'est comptée qu'une fois (par `message.id`). Seules des métadonnées sont lues : jamais le texte des messages, le raisonnement, les arguments d'outils (hors chemin court et commande tronquée), les résultats ni les lignes `api-request*`. Ce format est interne à Claude Code ; les lignes non reconnues sont ignorées. Le réglage **Sessions Claude Code** (onglet Sessions) ou l'option `--no-claude` de la TUI désactive cette source.
 
 La **liste de todos** de l'agent vient de la table `todos` de `session.db` (outil SQL du CLI, lue en lecture seule via `node:sqlite`), de l'outil `update_todo` du CLI et de l'outil `manage_todo_list` de VS Code ; la dernière liste reçue fait foi. Les titres (tronqués à 120 caractères) ne s'affichent qu'en local, comme les cases de `plan.md`, et ne sont jamais envoyés au modèle d'estimation.
 
@@ -105,6 +107,7 @@ pnpm tui --demo   # simulation
 | `--max <n>` | 10 | nombre maximal de sessions suivies (1 à 50) |
 | `--retention <min>` | 60 | durée de rétention en minutes (15 à 10080) |
 | `--no-vscode` | — | ignore les sessions Copilot Chat de VS Code |
+| `--no-claude` | — | ignore les sessions Claude Code (`~/.claude/projects` ou `$CLAUDE_CONFIG_DIR`) |
 | `--ai-estimate` | non | active l'estimation de fin par le modèle |
 | `--no-bell` | — | pas de cloche du terminal pour les alertes critiques |
 | `--home <dossier>` | — | dossier de Copilot CLI, prioritaire sur `COPILOT_HOME` |

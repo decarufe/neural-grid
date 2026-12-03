@@ -181,6 +181,8 @@ export interface AppConfig {
   pinned: string[]
   /** sessions jamais suivies */
   hidden: string[]
+  /** sessions Claude Code : suivi (`enabled`), mode de facturation et appel en ligne de la jauge d'utilisation */
+  claude?: { enabled: boolean; mode: 'auto' | 'api' | 'subscription'; online: boolean }
 }
 
 /** Une session présente sur le disque, avec son état de suivi (liste de choix des sessions). */

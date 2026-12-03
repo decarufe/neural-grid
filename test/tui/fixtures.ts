@@ -36,7 +36,7 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     estimate: null,
     rows,
     unacked: 3,
-    source: { home: 'C:/Users/u/.copilot', retentionMin: 60 },
+    source: { home: 'C:/Users/u/.copilot', retentionMin: 60, claudeRoot: null },
     tokens: { input: 1_200_000, output: 80_000, cacheRead: 864_000, reasoning: 12_000, cachePct: 72, series: SERIES, last10: 312_000, peakPerMin: 48_000 },
     skills: [
       { name: 'brainstorming', user: 2, agent: 1, read: 0, last: NOW - 60_000 },

@@ -28,6 +28,12 @@ import {
   VsChatParser,
 } from "./vscodeChat";
 import {
+  ClaudeParser,
+  listClaudeAgents,
+  listClaudeFiles,
+  readClaudeMeta,
+} from "./claudeCode";
+import {
   buildPrompt,
   createCopilotRunner,
   ESTIMATE_MIN_AGE_MS,
@@ -153,6 +159,14 @@ interface Tracked {
   file: string;
   /** présent pour une session Copilot Chat de VS Code */
   vsc?: VsChatParser;
+  /** présent pour une session Claude Code */
+  cc?: ClaudeParser;
+  /** dossier des transcripts de sous-agents d'une session Claude Code */
+  subDir?: string;
+  /** sous-agents Claude Code : fichier de sous-agent → lecteur */
+  agents: Map<string, LineTailer>;
+  /** dernière recherche de sous-agents (au plus une fois par SCAN_MS) */
+  agentScan: number;
   tailer: LineTailer;
   ctx: NormalizeContext;
   progress: ProgressEstimator;
@@ -183,14 +197,20 @@ function defaultEstimator(home: string): ModelEstimator {
   });
 }
 
-/** Session trouvée sur le disque : Copilot CLI (`session-state/<id>`) ou Copilot Chat de VS Code. */
+/** Session trouvée sur le disque : Copilot CLI (`session-state/<id>`), Copilot Chat de VS Code ou Claude Code. */
 interface Found extends SessionCandidate {
   size: number;
   dir: string;
   file: string;
   wsDir?: string;
-  vsc: boolean;
+  /** dossier des sous-agents (Claude Code) */
+  subDir?: string;
+  kind: "cli" | "vsc" | "claude";
 }
+
+/** Identifiant d'un sous-agent d'après son transcript `agent-<id>.jsonl` (même règle que listClaudeAgents). */
+const agentIdOf = (file: string): string =>
+  basename(file, ".jsonl").replace(/^agent-/, "");
 
 /** Surveille toutes les sessions Copilot CLI actives et diffuse leurs événements normalisés. */
 export class SessionManager {
@@ -210,13 +230,19 @@ export class SessionManager {
   private discoverable = 0;
   /** verdict « session d'estimation » par session, une fois son dossier de travail connu */
   private estimateIds = new Map<string, boolean>();
+  /** réglage `claude.enabled` : faux → aucune session Claude Code découverte */
+  private claudeEnabled = true;
 
-  /** `vscodeDirs` : dossiers `User` de VS Code dont on lit aussi les sessions Copilot Chat (voir vscodeUserDirs). */
+  /**
+   * `vscodeDirs` : dossiers `User` de VS Code dont on lit aussi les sessions Copilot Chat (voir vscodeUserDirs).
+   * `claudeDir` : racine de Claude Code (voir claudeRoot) dont on lit les transcripts ; null = pas de sessions Claude Code.
+   */
   constructor(
     private sink: WatcherSink,
     home = copilotHome(),
     estimator?: ModelEstimator,
     private vscodeDirs: string[] = [],
+    private claudeDir: string | null = null,
   ) {
     this.estimator = estimator ?? defaultEstimator(home);
     this.root = join(home, "session-state");
@@ -250,6 +276,7 @@ export class SessionManager {
     this.hidden = idList(c.hidden);
     this.pinned = idList(c.pinned);
     for (const id of this.hidden) this.pinned.delete(id); // une session masquée ne peut pas être épinglée
+    this.claudeEnabled = c.claude?.enabled !== false;
     void this.scan();
   }
 
@@ -288,12 +315,15 @@ export class SessionManager {
       .slice(0, limit);
     return Promise.all(
       top.map(async (c) => {
-        const meta = c.vsc
-          ? {
-              cwd: await readVsWorkspace(c.wsDir),
-              title: await readVsTitle(c.file),
-            }
-          : await readMeta(c.dir);
+        const meta =
+          c.kind === "vsc"
+            ? {
+                cwd: await readVsWorkspace(c.wsDir),
+                title: await readVsTitle(c.file),
+              }
+            : c.kind === "claude"
+              ? await readClaudeMeta(c.file)
+              : await readMeta(c.dir);
         const state = states.get(c.id) ?? "off";
         return {
           id: c.id,
@@ -308,7 +338,7 @@ export class SessionManager {
     );
   }
 
-  /** Toutes les sessions présentes sur le disque (CLI et VS Code). */
+  /** Toutes les sessions présentes sur le disque (CLI, VS Code et Claude Code). */
   private async findAll(): Promise<Found[]> {
     let names: string[] = [];
     try {
@@ -338,7 +368,7 @@ export class SessionManager {
             size: st.size,
             dir,
             file,
-            vsc: false,
+            kind: "cli",
           };
         } catch {
           return null;
@@ -348,17 +378,34 @@ export class SessionManager {
     const vsc = this.vscodeDirs.length
       ? await listVsChatFiles(this.vscodeDirs)
       : [];
+    const claude =
+      this.claudeDir && this.claudeEnabled
+        ? await listClaudeFiles(this.claudeDir)
+        : [];
     return [
       ...cli.filter((c): c is Found => c !== null),
-      ...vsc.map((v) => ({
-        id: v.id,
-        mtime: v.mtime,
-        size: v.size,
-        dir: v.wsDir ?? "",
-        file: v.file,
-        wsDir: v.wsDir,
-        vsc: true,
-      })),
+      ...vsc.map(
+        (v): Found => ({
+          id: v.id,
+          mtime: v.mtime,
+          size: v.size,
+          dir: v.wsDir ?? "",
+          file: v.file,
+          wsDir: v.wsDir,
+          kind: "vsc",
+        }),
+      ),
+      ...claude.map(
+        (c): Found => ({
+          id: c.id,
+          mtime: c.mtime,
+          size: c.size,
+          dir: dirname(c.file),
+          file: c.file,
+          subDir: c.subDir,
+          kind: "claude",
+        }),
+      ),
     ];
   }
 
@@ -392,6 +439,10 @@ export class SessionManager {
       t.tailer = new LineTailer(t.file);
       if (t.vsc)
         t.vsc = new VsChatParser(t.info.id, t.info.cwd, () => this.mcpServers);
+      // Nouveau parseur (nouvel ensemble de `message.id`) et relecture complète des sous-agents
+      if (t.cc) t.cc = new ClaudeParser(t.info.id);
+      t.agents = new Map();
+      t.agentScan = 0;
       t.ctx = createContext(t.info.id, this.mcpServers);
       t.progress = new ProgressEstimator(t.info.id);
       t.planMtime = 0;
@@ -442,7 +493,7 @@ export class SessionManager {
         const f = byId.get(id)!;
         const dir = f.dir;
         let locked = false;
-        if (!f.vsc)
+        if (f.kind === "cli")
           try {
             locked = (await fs.readdir(dir)).some((n) =>
               /^inuse\.\d+\.lock$/.test(n),
@@ -453,15 +504,23 @@ export class SessionManager {
         seen.add(id);
         let t = this.tracked.get(id);
         if (!t) {
-          const cwd = f.vsc
-            ? await readVsWorkspace(f.wsDir)
-            : await readCwd(dir);
+          const cwd =
+            f.kind === "vsc"
+              ? await readVsWorkspace(f.wsDir)
+              : f.kind === "claude"
+                ? (await readClaudeMeta(f.file)).cwd
+                : await readCwd(dir);
           t = {
             dir,
             file: f.file,
-            vsc: f.vsc
-              ? new VsChatParser(id, cwd, () => this.mcpServers)
-              : undefined,
+            vsc:
+              f.kind === "vsc"
+                ? new VsChatParser(id, cwd, () => this.mcpServers)
+                : undefined,
+            cc: f.kind === "claude" ? new ClaudeParser(id) : undefined,
+            subDir: f.subDir,
+            agents: new Map(),
+            agentScan: 0,
             info: {
               id,
               cwd,
@@ -514,6 +573,13 @@ export class SessionManager {
     const out: NeuralEvent[] = [];
     for (const t of this.tracked.values()) {
       const lines = await t.tailer.read();
+      if (t.cc) {
+        const agentLines = await this.pollClaude(t, lines, out);
+        if ((lines.length || agentLines) && t.replayed)
+          t.info.lastActivity = Date.now();
+        t.replayed = true;
+        continue;
+      }
       for (const line of lines) {
         if (t.vsc) {
           for (const e of t.vsc.parse(line)) {
@@ -555,6 +621,50 @@ export class SessionManager {
       for (let i = 0; i < out.length; i += 400)
         this.sink.events(out.slice(i, i + 400));
     }
+  }
+
+  /**
+   * Session Claude Code : transcript principal, puis sous-agents (découverts au plus une fois par SCAN_MS, liés à leur
+   * appel `Agent` par linkAgent) lus avec leur identifiant. Renvoie le nombre de lignes de sous-agents lues.
+   */
+  private async pollClaude(
+    t: Tracked,
+    lines: string[],
+    out: NeuralEvent[],
+  ): Promise<number> {
+    // Références prises au début : un resend() pendant ce passage ne mélange pas ancien et nouveau parseur
+    const cc = t.cc!;
+    const agents = t.agents;
+    const emit = (list: NeuralEvent[]) => {
+      for (const e of list) {
+        t.progress.onEvent(e);
+        t.mission.onEvent(e);
+        out.push(e);
+      }
+    };
+    for (const line of lines) emit(cc.parse(line));
+    const now = Date.now();
+    const fresh = new Map<string, string[]>();
+    if (t.subDir && now - t.agentScan >= SCAN_MS) {
+      t.agentScan = now;
+      for (const { file, meta } of await listClaudeAgents(t.subDir)) {
+        if (agents.has(file)) continue;
+        const tailer = new LineTailer(file);
+        agents.set(file, tailer);
+        const first = await tailer.read();
+        fresh.set(file, first);
+        // Début du sous-agent : horodatage de sa première ligne (rejeu), sinon maintenant
+        emit(cc.linkAgent(meta, firstTs(first) ?? now));
+      }
+    }
+    let count = 0;
+    for (const [file, tailer] of agents) {
+      const agentLines = fresh.get(file) ?? (await tailer.read());
+      count += agentLines.length;
+      const agentId = agentIdOf(file);
+      for (const line of agentLines) emit(cc.parse(line, agentId));
+    }
+    return count;
   }
 
   private async checkPlan(t: Tracked) {
@@ -671,6 +781,19 @@ export class SessionManager {
     }
     this.sink.estimates(list);
   }
+}
+
+/** Horodatage de la première ligne lisible d'un transcript (null si aucun). */
+function firstTs(lines: string[]): number | null {
+  for (const line of lines) {
+    try {
+      const ts = Date.parse(JSON.parse(line)?.timestamp);
+      if (Number.isFinite(ts)) return ts;
+    } catch {
+      /* ligne illisible */
+    }
+  }
+  return null;
 }
 
 /** Dossier de travail et titre d'une session, lus dans workspace.yaml (affichage local uniquement). */

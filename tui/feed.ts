@@ -1,4 +1,4 @@
-// Pipeline de données sans interface : sources (sessions Copilot ou démo) → Store, alertes, notifications et journal.
+// Pipeline de données sans interface : sources (sessions Copilot et Claude Code, ou démo) → Store, alertes, notifications et journal.
 // Reprend le câblage de electron/main.ts (sources étiquetées) et de src/main.ts (ingestion), sans DOM ni Electron.
 import type { NeuralEvent } from "../shared/types";
 import {
@@ -10,6 +10,7 @@ import { ModelEstimator } from "../electron/estimator";
 import { DemoEngine } from "../electron/demo";
 import { SysMonitor } from "../electron/sysmon";
 import { vscodeUserDirs } from "../electron/vscodeChat";
+import { claudeRoot } from "../electron/claudeCode";
 import { Store } from "../src/state";
 import { AlertManager, type AlertView, type WaitReason } from "../src/alerts";
 import { EVENT_BY_ID, SettingsStore } from "../src/settings";
@@ -21,6 +22,8 @@ export interface FeedOptions {
   /** dossier de Copilot CLI ; défaut : copilotHome() */
   home?: string;
   vscode: boolean;
+  /** suit aussi les sessions Claude Code (racine : claudeRoot()) */
+  claude: boolean;
   maxSessions: number;
   retentionMin: number;
   aiEstimate: boolean;
@@ -37,7 +40,8 @@ export interface Source {
 }
 
 export interface FeedDeps {
-  createLive?: (sink: WatcherSink) => Source;
+  /** `claudeDir` : racine de Claude Code à lire, null avec `claude: false` */
+  createLive?: (sink: WatcherSink, claudeDir: string | null) => Source;
   createDemo?: (sink: WatcherSink) => Source;
 }
 
@@ -56,7 +60,7 @@ export interface FeedSnapshot {
   notices: Notice[];
   unacked: number;
   /** d'où viennent les sessions (affiché quand la liste est vide) */
-  source: { home: string; retentionMin: number };
+  source: { home: string; retentionMin: number; claudeRoot: string | null };
   /** lignes ajoutées au journal depuis le démarrage : monotone, non borné par EVENT_RING */
   eventSeq: number;
   /** lignes du journal, les plus récentes à la fin */
@@ -92,6 +96,7 @@ export class Feed {
   private changeCbs = new Set<() => void>();
   private bellCbs = new Set<() => void>();
   private readonly home: string;
+  private readonly claudeDir: string | null;
   private readonly throttleMs: number;
 
   constructor(
@@ -101,6 +106,7 @@ export class Feed {
     this.current = opts.mode;
     this.store.mode = opts.mode;
     this.home = opts.home ?? copilotHome();
+    this.claudeDir = opts.claude ? claudeRoot() : null;
     this.throttleMs = opts.throttleMs ?? 250;
     this.alerts = new AlertManager(
       this.store,
@@ -176,7 +182,11 @@ export class Feed {
       waiting: this.alerts.waiting(),
       notices: [...this.notices.list],
       unacked: this.notices.pending.length,
-      source: { home: this.home, retentionMin: this.opts.retentionMin },
+      source: {
+        home: this.home,
+        retentionMin: this.opts.retentionMin,
+        claudeRoot: this.claudeDir,
+      },
       eventSeq: this.eventSeq,
       events(sessionId?: string, limit?: number) {
         const list = sessionId
@@ -205,13 +215,14 @@ export class Feed {
   }
 
   private createLive(sink: WatcherSink): Source {
-    if (this.deps.createLive) return this.deps.createLive(sink);
+    if (this.deps.createLive) return this.deps.createLive(sink, this.claudeDir);
     const o = this.opts;
     const m = new SessionManager(
       sink,
       this.home,
       liveEstimator(o.aiEstimate),
       o.vscode ? vscodeUserDirs() : [],
+      this.claudeDir,
     );
     m.setConfig({
       maxSessions: o.maxSessions,

@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, glo
 import { join } from 'node:path'
 import type { AppConfig, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { vscodeUserDirs } from './vscodeChat'
+import { claudeRoot } from './claudeCode'
 import { SessionManager, type WatcherSink } from './watcher'
 import { DemoEngine } from './demo'
 import { SysMonitor } from './sysmon'
@@ -48,7 +49,14 @@ function flush() {
   for (let i = 0; i < batch.length; i += 500) send('neural:events', batch.slice(i, i + 500))
 }
 
-const live = new SessionManager(makeSink('live'), undefined, undefined, vscodeUserDirs())
+const live = new SessionManager(makeSink('live'), undefined, undefined, vscodeUserDirs(), claudeRoot())
+
+/** Réglage Claude Code reçu du renderer : valeurs inconnues → défauts (suivi actif, mode auto, appel en ligne autorisé). */
+function claudeConfig(v: unknown): NonNullable<AppConfig['claude']> {
+  const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  const mode = o.mode === 'api' || o.mode === 'subscription' ? o.mode : 'auto'
+  return { enabled: o.enabled !== false, mode, online: o.online !== false }
+}
 const demo = new DemoEngine(makeSink('demo'))
 
 function setCurrent(mode: 'live' | 'demo') {
@@ -192,7 +200,8 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
           aiEstimate: c.aiEstimate !== false,
           autoDiscover: c.autoDiscover !== false,
           pinned: Array.isArray(c.pinned) ? c.pinned : [],
-          hidden: Array.isArray(c.hidden) ? c.hidden : []
+          hidden: Array.isArray(c.hidden) ? c.hidden : [],
+          claude: claudeConfig(c.claude)
         })
     })
     ipcMain.handle('neural:list-sessions', () => live.listAvailable())

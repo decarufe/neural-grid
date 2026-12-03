@@ -165,7 +165,18 @@ export interface Settings {
     hidden: string[]
   }
   ai: { estimate: boolean }
+  claude: {
+    /** suit les sessions Claude Code (`~/.claude/projects`) */
+    enabled: boolean
+    /** mode de facturation Claude : automatique, API ou abonnement */
+    mode: ClaudeMode
+    /** autorise l'appel en ligne de la jauge d'utilisation Claude */
+    online: boolean
+  }
 }
+
+export const CLAUDE_MODES = ['auto', 'api', 'subscription'] as const
+export type ClaudeMode = (typeof CLAUDE_MODES)[number]
 
 export const DEFAULT_PALETTE = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c', '#3cc8ff', '#e6ff3c']
 export const DEFAULT_CATEGORY_COLORS: Record<Category, string> = {
@@ -202,7 +213,8 @@ export function defaultSettings(): Settings {
       taskCost: true
     },
     sessions: { maxSessions: 5, retentionMin: 60, autoDiscover: true, pinned: [], hidden: [] },
-    ai: { estimate: true }
+    ai: { estimate: true },
+    claude: { enabled: true, mode: 'auto', online: true }
   }
 }
 
@@ -308,6 +320,11 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.sessions.pinned = idList(se.pinned).filter((id) => !s.sessions.hidden.includes(id)) // masquée l'emporte sur épinglée
 
   s.ai.estimate = bool(obj(r.ai).estimate, s.ai.estimate)
+
+  const cl = obj(r.claude)
+  s.claude.enabled = bool(cl.enabled, s.claude.enabled)
+  s.claude.mode = (CLAUDE_MODES as readonly string[]).includes(cl.mode) ? (cl.mode as ClaudeMode) : s.claude.mode
+  s.claude.online = bool(cl.online, s.claude.online)
   return s
 }
 

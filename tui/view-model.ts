@@ -62,7 +62,7 @@ export interface OverviewVM {
   estimate: GlobalEstimate | null
   rows: SessionRow[]
   unacked: number
-  source: { home: string; retentionMin: number }
+  source: { home: string; retentionMin: number; claudeRoot: string | null }
   /** series : tokens/min par seau de 10 s ; last10 : tokens consommés sur la fenêtre ; peakPerMin : max de la série */
   tokens: TokenTotals & { series: number[]; last10: number; peakPerMin: number }
   skills: SkillAgg[]

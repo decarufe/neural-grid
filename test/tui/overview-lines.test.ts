@@ -96,6 +96,15 @@ describe("lignes de la vue globale", () => {
       "Aucune session Copilot active dans C:/Users/u/.copilot/session-state (rétention 60 min). [d] démo",
     );
   });
+
+  it("liste vide avec Claude Code : le message cite les deux dossiers", () => {
+    const vm = overview({ rows: [], alerts: [] });
+    vm.source = { home: "C:/Users/u/.copilot", retentionMin: 60, claudeRoot: "C:/Users/u/.claude" };
+    const text = flat(overviewLines(vm, 160, null)).join("\n");
+    expect(text).toContain(
+      "Aucune session active dans C:/Users/u/.copilot/session-state ni dans C:/Users/u/.claude/projects (rétention 60 min). [d] démo",
+    );
+  });
 });
 
 describe("vue globale plus haute que le terminal", () => {

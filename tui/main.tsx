@@ -20,7 +20,7 @@ if (!process.stdin.isTTY) {
 }
 
 const o = parsed.options
-const feed = new Feed({ mode: o.demo ? 'demo' : 'live', home: o.home, vscode: o.vscode, maxSessions: o.maxSessions, retentionMin: o.retentionMin, aiEstimate: o.aiEstimate })
+const feed = new Feed({ mode: o.demo ? 'demo' : 'live', home: o.home, vscode: o.vscode, claude: o.claude, maxSessions: o.maxSessions, retentionMin: o.retentionMin, aiEstimate: o.aiEstimate })
 if (o.bell) feed.onBell(() => process.stdout.write('\x07'))
 const screen = altScreen(process.stdout)
 let app: Instance | null = null

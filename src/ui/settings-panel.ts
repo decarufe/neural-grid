@@ -303,6 +303,7 @@ export class SettingsPanel {
       this.row('Durée de rétention', 'Seules les sessions actives pendant ce délai sont affichées (les épinglées le restent toujours)', this.steps(['sessions', 'retentionMin'], RETENTION_STEPS, retentionText)),
       this.row('Nombre maximal de sessions', 'Au-delà, seules les plus récentes de la fenêtre de rétention sont affichées', this.range(['sessions', 'maxSessions'], 1, 30, 1, (v) => String(v))),
       this.row('Notification du bureau', 'Nouvelle session ou réponse attendue, quand la fenêtre n’a pas le focus', this.toggle_(['alert', 'desktop'])),
+      this.row('Sessions Claude Code', 'Suit aussi les sessions de ~/.claude/projects (ou $CLAUDE_CONFIG_DIR)', this.toggle_(['claude', 'enabled'])),
       this.title('Choisir les sessions à suivre'),
       ...this.sessionPicker()
     ]

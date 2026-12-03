@@ -15,7 +15,7 @@ function fakeFeed(): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: Return
   store.setInfos([info('alpha-svc', now), info('beta-app', now - 60_000)])
   const snap: FeedSnapshot = {
     mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0,
-    source: { home: '/h', retentionMin: 60 },
+    source: { home: '/h', retentionMin: 60, claudeRoot: null },
     eventSeq: 0,
     events: () => []
   }
@@ -174,7 +174,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     const both = [info('alpha-svc', now), info('beta-app', now - 60_000)]
     store.setInfos(both)
     const cbs = new Set<() => void>()
-    const snap: FeedSnapshot = { mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60 }, eventSeq: 0, events: () => [] }
+    const snap: FeedSnapshot = { mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60, claudeRoot: null }, eventSeq: 0, events: () => [] }
     const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {} }
     const changed = () => cbs.forEach((cb) => cb())
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
@@ -199,7 +199,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     const lines = Array.from({ length: 80 }, (_, i) => ({ ts: now - 100_000 + i * 1000, sessionId: 'alpha-svc', text: { icon: '·', tone: 'system' as const, text: `evt-${i}.`, error: false } }))
     const cbs = new Set<() => void>()
     const snap: FeedSnapshot = {
-      mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60 },
+      mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60, claudeRoot: null },
       eventSeq: lines.length,
       events: (id, limit) => (limit != null ? lines.slice(-limit) : lines).filter((l) => !id || l.sessionId === id)
     }

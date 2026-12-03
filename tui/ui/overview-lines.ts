@@ -483,7 +483,9 @@ export function overviewLines(
       [],
       [
         {
-          text: `Aucune session Copilot active dans ${vm.source.home}/session-state (rétention ${vm.source.retentionMin} min). [d] démo`,
+          text: vm.source.claudeRoot
+            ? `Aucune session active dans ${vm.source.home}/session-state ni dans ${vm.source.claudeRoot}/projects (rétention ${vm.source.retentionMin} min). [d] démo`
+            : `Aucune session Copilot active dans ${vm.source.home}/session-state (rétention ${vm.source.retentionMin} min). [d] démo`,
           color: C.label,
         },
       ],
