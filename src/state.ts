@@ -6,9 +6,10 @@ import type {
   RunKind,
   SessionInfo,
   SysMetrics,
+  TimeKind,
   TodoItem,
 } from "../shared/types";
-import { ActivityTracker } from "../shared/activity";
+import { ActivityTracker, QUESTION_TOOLS } from "../shared/activity";
 import { isCommandCall } from "../shared/command-kind";
 
 export const PALETTE = [
@@ -172,6 +173,20 @@ export interface CommandRec {
 /** Commandes terminées gardées par session (les plus anciennes terminées sortent) ; les en cours sont toutes gardées. */
 export const COMMAND_DONE_MAX = 50;
 
+/** Un intervalle de temps de la session (métadonnées seulement) ; `end` est null tant qu'il est ouvert. */
+export interface TimeSpan {
+  kind: TimeKind;
+  start: number;
+  end: number | null;
+  label: string;
+  agentId?: string;
+  /** appel d'outil ou de commande qui l'a ouvert */
+  callId?: string;
+}
+
+/** Intervalles terminés gardés par session (celui dont la fin est la plus ancienne sort) ; les ouverts sont tous gardés. */
+export const SPAN_MAX = 1000;
+
 export class SessionState {
   project = "";
   cwd = "";
@@ -210,6 +225,8 @@ export class SessionState {
   agents = new Map<string, SubagentRec>();
   /** historique des commandes : en cours + au plus COMMAND_DONE_MAX terminées */
   commandLog: CommandRec[] = [];
+  /** journal des intervalles de temps, dans l'ordre d'arrivée (pas trié par heure) */
+  spans: TimeSpan[] = [];
   userMessages = 0;
   pendingCalls = new Map<
     string,
@@ -306,6 +323,48 @@ export class SessionState {
     if (done > COMMAND_DONE_MAX) this.commandLog.splice(oldest, 1);
   }
 
+  /** Au-delà de `SPAN_MAX` intervalles terminés, celui dont la fin est la plus ancienne sort (même s'il vient d'être inséré) ; les ouverts restent. */
+  private trimSpans() {
+    let done = 0;
+    let oldest = -1;
+    for (let i = 0; i < this.spans.length; i++) {
+      const c = this.spans[i];
+      if (c.end === null) continue;
+      done++;
+      if (oldest < 0 || c.end < this.spans[oldest].end!) oldest = i;
+    }
+    if (done > SPAN_MAX) this.spans.splice(oldest, 1);
+  }
+
+  private pushSpan(sp: TimeSpan) {
+    this.spans.push(sp);
+    this.trimSpans();
+  }
+
+  /** Ferme l'intervalle ouvert `callId`. */
+  private endSpan(callId: string, ts: number) {
+    const sp = this.spans.find((c) => c.callId === callId && c.end === null);
+    if (!sp) return;
+    sp.end = ts;
+    this.trimSpans();
+  }
+
+  /** Ajoute un intervalle `io` / `think` ; il prolonge le dernier de même type du même fil s'il commence exactement à sa fin. */
+  private addTimeSpan(kind: "io" | "think", start: number, end: number, agentId: string | undefined) {
+    for (let i = this.spans.length - 1; i >= 0; i--) {
+      const c = this.spans[i];
+      if (c.kind !== kind || c.agentId !== agentId) continue;
+      if (c.end === start) {
+        c.end = end;
+        return;
+      }
+      break;
+    }
+    const sp: TimeSpan = { kind, start, end, label: "" };
+    if (agentId) sp.agentId = agentId;
+    this.pushSpan(sp);
+  }
+
   /** Enregistrement d'un sous-agent, créé (nom `agent`) s'il est vu avant son démarrage ; `last` suit l'événement. */
   private agentRec(id: string, ts: number): SubagentRec {
     let r = this.agents.get(id);
@@ -374,6 +433,9 @@ export class SessionState {
       case "done":
         this.window = null;
         break;
+      case "span":
+        this.addTimeSpan(e.activity, e.start, e.ts, e.agentId);
+        break;
       case "turn":
         if (e.phase === "start") this.turns++;
         break;
@@ -411,6 +473,7 @@ export class SessionState {
         b.output += e.output;
         b.reasoning += e.reasoning;
         this.pushCredit(e.ts);
+        if (e.durationMs > 0) this.addTimeSpan("io", e.ts - e.durationMs, e.ts, e.agentId);
         break;
       }
       case "checkpoint":
@@ -474,7 +537,17 @@ export class SessionState {
             if (e.agentId) rec.agentId = e.agentId;
             this.commandLog.push(rec);
           }
+          // Les outils de question sont de l'attente de l'utilisateur, pas du temps du système
+          const question = QUESTION_TOOLS.test(e.tool) || e.tool === "AskUserQuestion";
+          if (!question && !this.spans.some((c) => c.callId === e.callId && c.end === null)) {
+            const sp: TimeSpan = isCommandCall(e)
+              ? { kind: "command", start: e.ts, end: null, label: e.label, callId: e.callId }
+              : { kind: "tool", start: e.ts, end: null, label: `${e.tool} ${e.label}`.trim(), callId: e.callId };
+            if (e.agentId) sp.agentId = e.agentId;
+            this.pushSpan(sp);
+          }
         } else {
+          this.endSpan(e.callId, e.ts);
           if (isCommandCall(e)) this.endCommand(e.callId, e.ts, e.success ?? true);
           const r = e.agentId ? this.agents.get(e.agentId) : undefined;
           if (r) r.last = Math.max(r.last, e.ts);

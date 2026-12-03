@@ -1,5 +1,5 @@
 // Dérivations pures sur l'état des sessions : état affiché, coûts, agrégats. Partagées par le dashboard et la TUI.
-import type { Category, EstimateInfo, ProgressInfo } from '../shared/types'
+import type { Category, EstimateInfo, ProgressInfo, TimeKind } from '../shared/types'
 import type { RunningItem } from '../shared/activity'
 import type { WaitReason } from './alerts'
 import { BUCKET_MS, NO_SKILL, WINDOW_MS, type CommandRec, type CostAcc, type SessionState, type SkillStat, type SubagentRec } from './state'
@@ -288,4 +288,38 @@ export function commandList(s: SessionState): { running: CommandRec[]; done: Com
   const running = s.commandLog.filter((c) => c.end === null).sort((a, b) => b.since - a.since)
   const done = s.commandLog.filter((c) => c.end !== null).sort((a, b) => b.end! - a.end!)
   return { running, done }
+}
+
+/** Un intervalle du Gantt « temps par activité » ; `open` = encore en cours (sa fin est alors `now`). */
+export interface GanttSpan {
+  kind: TimeKind
+  start: number
+  end: number
+  open: boolean
+  label: string
+  /** vrai pour un sous-agent */
+  agent: boolean
+  /** nom de la session, seulement avec `withSession` */
+  session?: string
+}
+
+/**
+ * Intervalles des sessions qui finissent dans la fenêtre des 10 dernières minutes, triés par début puis par fin.
+ * Un intervalle ouvert finit à `now` ; dans une session dormante (outil jamais fermé), à sa dernière activité.
+ */
+export function timeSpans(sessions: SessionState[], now: number, withSession = false): GanttSpan[] {
+  const out: GanttSpan[] = []
+  for (const s of sessions) {
+    const dormant = s.info?.dormant === true
+    const stop = dormant ? (s.info?.lastActivity ?? s.lastTs) : now
+    for (const sp of s.spans) {
+      const open = sp.end === null && !dormant
+      const end = sp.end ?? stop
+      if (end < now - WINDOW_MS) continue
+      const g: GanttSpan = { kind: sp.kind, start: sp.start, end, open, label: sp.label, agent: sp.agentId !== undefined }
+      if (withSession) g.session = s.name
+      out.push(g)
+    }
+  }
+  return out.sort((a, b) => a.start - b.start || a.end - b.end)
 }

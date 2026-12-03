@@ -20,6 +20,9 @@ export interface TodoItem {
 /** Nature d'une commande chronométrée : compilation ou famille de tests. */
 export type RunKind = 'build' | 'unit' | 'ui' | 'system'
 
+/** Catégorie de temps du Gantt : envoi/réception, réflexion, commande, autre outil. */
+export type TimeKind = 'io' | 'think' | 'command' | 'tool'
+
 interface Base {
   sessionId: string
   ts: number
@@ -96,6 +99,8 @@ export type NeuralEvent =
   | (Base & { kind: 'subagent'; phase: 'start' | 'end'; agentId: string; name: string; model?: string })
   /** Skill chargé par Copilot : `user` = invoqué explicitement (`/nom`), `agent` = choisi par l'agent (implicite). */
   | (Base & { kind: 'skill'; name: string; trigger: 'user' | 'agent'; source?: string; agentId?: string })
+  /** Intervalle de temps passé en envoi/réception ou en réflexion : `ts` est la fin, `start` le début. Métadonnées seulement. */
+  | (Base & { kind: 'span'; activity: 'io' | 'think'; start: number; agentId?: string })
 
 /**
  * Emplacement d'une ligne d'un journal local (chemin, position et longueur en octets) : métadonnée seulement.
