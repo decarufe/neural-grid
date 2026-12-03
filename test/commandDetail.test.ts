@@ -81,6 +81,8 @@ describe('mise en forme', () => {
     expect(cleanText('a\u009b1;31mb\x1b(Bc\x1bcd\x7fe')).toBe('abcde')
     expect(cleanText('l1\rl2')).toBe('l1\nl2')
     expect(cleanText('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>')
+    // Contrôles bidi (Trojan Source) et séparateurs Unicode de ligne/paragraphe retirés
+    expect(cleanText('a\u202eb\u202ac\u202bd\u202ce\u202df\u2066g\u2067h\u2068i\u2069j\u2028k\u2029l')).toBe('abcdefghijkl')
   })
 
   it('lastLines : les N dernières, lignes masquées, coupe à 1000 caractères', () => {

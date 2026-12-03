@@ -58,6 +58,7 @@ describe('App', () => {
     expect(stripControls('a\u001b]52;c;ZXZpbA==\u0007b')).toBe('a]52;c;ZXZpbA==b')
     expect(stripControls('\u001b[31mrouge\u001b[0m')).toBe('[31mrouge[0m')
     expect(stripControls('x\u0000\u0008\u000b\u001f\u007f\u0080\u009by')).toBe('xy')
+    expect(stripControls('rm \u202e-rf\u202c x\u2066y\u2069\u2028z\u2029')).toBe('rm -rf xyz')
     expect(stripControls('é ≈ — ✦\tfin\n')).toBe('é ≈ — ✦\tfin\n')
   })
 

@@ -1,6 +1,9 @@
 import { promises as fsp } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
 import type { CommandDetail, CommandRef, CommandUnavailable, CommandView, LineRef } from '../shared/types'
+import { cleanText } from '../shared/clean-text'
+
+export { cleanText }
 
 /*
  * Exception encadrée à « métadonnées seulement » : le texte complet d'une commande et sa sortie sont lus ici, à la
@@ -122,20 +125,6 @@ export async function findLineBackward(
   } finally {
     await fh?.close().catch(() => {})
   }
-}
-
-/**
- * Retire de la sortie tout ce qui peut agir sur un terminal : fins de ligne normalisées, séquences CSI, OSC (jusqu'à
- * BEL ou ST), DCS/SOS/PM/APC et autres échappements, tabulation → 4 espaces, autres caractères de contrôle C0/C1.
- */
-export function cleanText(s: string): string {
-  return s
-    .replace(/\r\n?/g, '\n')
-    .replace(/(?:\x1b[\]PX^_]|[\u009d\u0090\u0098\u009e\u009f])[^\x07\x1b\u009c\n]*(?:\x07|\x1b\\|\u009c)?/g, '')
-    .replace(/(?:\x1b\[|\u009b)[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b[ -/]*[0-~]/g, '')
-    .replace(/\t/g, '    ')
-    .replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '')
 }
 
 function cutLine(l: string, cut: number): string {

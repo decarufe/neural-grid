@@ -38,6 +38,14 @@ describe("panneau d'arrêt", () => {
     expect(doc.innerHtmlUse).toEqual([])
   })
 
+  it('contrôles bidi et séparateurs Unicode retirés de la commande et du nom (même nettoyage que la TUI)', () => {
+    const { host, h, d } = setup()
+    renderStopPanel(h, { ok: true, candidates: [cand({ name: 'no\u202ede.exe', cmd: 'node a.js \u2066--x\u2069\u2028\x1b' })] }, 0, handlers(), { doc: d })
+    expect(host.textContent).toContain('node.exe')
+    expect(host.textContent).toContain('node a.js --x')
+    expect(host.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u2028\u2029\x1b]/)
+  })
+
   it('une ligne par candidat : case cochée si présélectionné, PID, nom, commande, âge, descendants', () => {
     const { host, h, d } = setup()
     renderStopPanel(h, { ok: true, candidates: [cand(), cand({ token: 'b'.repeat(32), pid: 7, name: 'pwsh.exe', cmd: 'pwsh -NoLogo', ageMs: 4000, descendants: 1, preselected: false })] }, 0, handlers(), { doc: d })

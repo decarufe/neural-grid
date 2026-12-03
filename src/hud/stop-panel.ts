@@ -3,6 +3,7 @@
 // chemin : seuls des jetons à usage unique, reçus du processus principal, repartent vers lui. Rien n'est arrêté sans un
 // clic sur le bouton explicite ; « Annuler » prend le focus à l'ouverture.
 import { fmtDur } from '../../shared/format'
+import { stripControls } from '../../shared/clean-text'
 import { esc } from './html'
 import { sourceOf, type CandidateView, type CandidatesResult, type StopReport, type StopTarget } from '../../shared/types'
 
@@ -113,9 +114,9 @@ const desc = (n: number): string => `+${n} ${n === 1 ? 'descendant' : 'descendan
 function candidateRow(doc: Doc, c: CandidateView, box: HTMLInputElement): HTMLElement {
   const row = el(doc, 'div', 'stop-row')
   const pick = el(doc, 'label', 'stop-pick')
-  pick.append(box, el(doc, 'b', 'stop-pid', String(c.pid)), el(doc, 'span', 'stop-name', c.name), el(doc, 'span', 'cmd-info', `lancé il y a ${fmtDur(c.ageMs)}`))
+  pick.append(box, el(doc, 'b', 'stop-pid', String(c.pid)), el(doc, 'span', 'stop-name', stripControls(c.name)), el(doc, 'span', 'cmd-info', `lancé il y a ${fmtDur(c.ageMs)}`))
   if (c.descendants > 0) pick.append(el(doc, 'span', 'cmd-info', desc(c.descendants)))
-  row.append(pick, el(doc, 'pre', 'cmd-text stop-cmd', c.cmd))
+  row.append(pick, el(doc, 'pre', 'cmd-text stop-cmd', stripControls(c.cmd)))
   if (c.warning) row.append(el(doc, 'div', 'cmd-note warn', c.warning === 'shell' ? SHELL_WARNING : AGENT_WARNING))
   return row
 }
@@ -128,7 +129,7 @@ export function renderStopPanel(host: HTMLElement, result: StopView, _now: numbe
   const doc = opts.doc ?? document
   const cancel = button(doc, 'cmd-close', 'Annuler', handlers.onCancel)
   if (!result.ok) {
-    mount(host, doc, [el(doc, 'div', 'cmd-note warn', `arrêt impossible : ${result.reason}`), cancel], handlers.onCancel, cancel)
+    mount(host, doc, [el(doc, 'div', 'cmd-note warn', `arrêt impossible : ${stripControls(result.reason)}`), cancel], handlers.onCancel, cancel)
     return
   }
   const cands = result.candidates
@@ -172,7 +173,7 @@ export function renderStopReport(host: HTMLElement, report: StopReport, opts: { 
   if (report.changed) body.push(el(doc, 'div', 'cmd-note warn', "le processus a changé depuis la confirmation : rien n'a été arrêté"))
   else if (report.stopped > 0) body.push(el(doc, 'div', 'cmd-note ok', `${report.stopped} ${report.stopped === 1 ? 'processus arrêté' : 'processus arrêtés'}`))
   else if (!report.failures.length) body.push(el(doc, 'div', 'cmd-note', 'aucun processus arrêté'))
-  for (const f of report.failures) body.push(el(doc, 'div', 'cmd-note warn', `${f.pid} : ${f.reason}`))
+  for (const f of report.failures) body.push(el(doc, 'div', 'cmd-note warn', `${f.pid} : ${stripControls(f.reason)}`))
   const close = button(doc, 'cmd-close', 'Fermer', opts.onClose)
   close.title = 'Fermer (Échap)'
   body.push(close)
