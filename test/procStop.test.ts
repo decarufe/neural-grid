@@ -8,6 +8,7 @@ const P = (pid: number, ppid: number, created: number, cmd = 'c' + pid): Proc =>
 const AGENT = P(100, 1, 0, 'claude')
 /** neural-grid lui-même : présent dans le relevé (sinon sa protection n'est pas garantie et rien n'est arrêté) */
 const SELF = P(999, 1, 1, 'neural-grid')
+const KILL_AT = 1000
 
 const deps = (procs: Proc[][], platform: NodeJS.Platform = 'win32') => {
   const calls: [number, string?][] = []
@@ -19,6 +20,8 @@ const deps = (procs: Proc[][], platform: NodeJS.Platform = 'win32') => {
     platform,
     sleep: vi.fn(async () => {}),
     self: 999,
+    /** heure des arrêts : 1 000 ms (les processus du relevé sont créés bien avant) */
+    clock: () => KILL_AT,
   }
   return { calls, d }
 }
@@ -77,6 +80,26 @@ describe('stopPlanned', () => {
     const { d, calls } = deps([[SELF, AGENT, root, kid], [AGENT, P(300, 200, 5), P(201, 7, 40, 'autre'), P(301, 201, 50)]])
     expect(await stopPlanned([{ root, descendants: [kid], agent: AGENT }], d)).toEqual({ stopped: 2, changed: false, failures: [] })
     expect(calls.map((c) => c[0])).toEqual([200, 201])
+  })
+
+  it('Windows : PID du parent repris puis libéré, enfant du repreneur né après l’arrêt : jamais arrêté', async () => {
+    const root = P(200, 100, 10)
+    // 200 arrêté à KILL_AT, repris par un processus étranger qui lance 301 puis se termine avant le second relevé
+    const { d, calls } = deps([[SELF, AGENT, root], [AGENT, P(301, 200, KILL_AT + 1001)]])
+    expect(await stopPlanned([{ root, descendants: [], agent: AGENT }], d)).toEqual({ stopped: 1, changed: false, failures: [] })
+    expect(calls.map((c) => c[0])).toEqual([200])
+    // enfant né pendant l'arrêt, jusqu'à 1 s après l'arrêt de son parent (précision des horloges) : arrêté
+    const nominal = deps([[SELF, AGENT, root], [AGENT, P(302, 200, KILL_AT + 1000)]])
+    expect(await stopPlanned([{ root, descendants: [], agent: AGENT }], nominal.d)).toEqual({ stopped: 2, changed: false, failures: [] })
+    expect(nominal.calls.map((c) => c[0])).toEqual([200, 302])
+  })
+
+  it('Windows : neural-grid présent dans le second relevé, ses ancêtres nés pendant l’arrêt ne sont pas arrêtés', async () => {
+    const root = P(200, 100, 10)
+    // 302 né de la racine pendant l'arrêt, et neural-grid (999) se déclare son enfant dans le second relevé
+    const { d, calls } = deps([[SELF, AGENT, root], [AGENT, P(302, 200, 30), P(999, 302, 40, 'neural-grid')]])
+    await stopPlanned([{ root, descendants: [], agent: AGENT }], d)
+    expect(calls.map((c) => c[0])).toEqual([200])
   })
 
   it('PID réutilisé ou ligne de commande changée depuis la confirmation : rien n’est arrêté', async () => {

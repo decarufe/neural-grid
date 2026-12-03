@@ -12,7 +12,7 @@ import { ClaudeUsageClient, claudeConfig, usageOptions, type ClaudeConfig } from
 import { migrateConfig, patchConfig, readConfig, watchConfig } from './config'
 import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../shared/pricing'
 import { vscodeUrl } from '../shared/links'
-import { parseCandidatesArgs, parseStopArgs, ProcessControl, systemDeps } from './processControl'
+import { guardedStop, parseCandidatesArgs, ProcessControl, systemDeps } from './processControl'
 
 const sys = new SysMonitor()
 let win: BrowserWindow | null = null
@@ -332,11 +332,12 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
       }
     })
     ipcMain.handle('neural:process-stop', async (_e, args: unknown): Promise<StopReport> => {
-      const tokens = parseStopArgs(args)
-      if (!tokens) return { stopped: 0, changed: true, failures: [] }
       try {
-        stopOn = (await readConfig()).settings.commands.stop
-        return await processes.stop(tokens)
+        // Démo : arrêt non, même avec un jeton émis en live avant le changement de mode
+        return await guardedStop(args, current === 'demo', async (tokens) => {
+          stopOn = (await readConfig()).settings.commands.stop
+          return processes.stop(tokens)
+        })
       } catch (err) {
         console.error('[neural] arrêt des processus impossible', err instanceof Error ? err.name : typeof err)
         return { stopped: 0, changed: true, failures: [] }

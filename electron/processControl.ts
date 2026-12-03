@@ -174,6 +174,20 @@ export function parseCandidatesArgs(v: unknown): { sessionId: string; target: St
   return { sessionId: o.sessionId, target, all: o.all === true }
 }
 
+/**
+ * Handler de `neural:process-stop` sans Electron : entrée validée, puis rien n'est arrêté en démo (un jeton émis en live
+ * puis confirmé après le passage en démo ne vaut plus) ; sinon `stop` avec les seuls jetons validés.
+ */
+export async function guardedStop(
+  args: unknown,
+  demo: boolean,
+  stop: (tokens: string[]) => Promise<StopReport>
+): Promise<StopReport> {
+  const tokens = parseStopArgs(args)
+  if (!tokens || demo) return NOTHING()
+  return stop(tokens)
+}
+
 /** Entrée de `neural:process-stop` : au plus 50 jetons de 32 caractères hexadécimaux ; sinon `null`. */
 export function parseStopArgs(v: unknown): string[] | null {
   const tokens = obj(v)?.tokens

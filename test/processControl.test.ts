@@ -6,6 +6,7 @@ import type { Proc } from '../electron/processes'
 import {
   parseCandidatesArgs,
   parseStopArgs,
+  guardedStop,
   ProcessControl,
   type AgentSession,
   type CandidatesResult,
@@ -319,6 +320,19 @@ describe('SessionManager.agentSession et commandText', () => {
     await mgr['poll']()
     expect(mgr.agentSession('cc:u1')).toMatchObject({ source: 'claude', uuid: 'u1', running: [{ callId: 't1' }] })
     expect(await mgr.commandText('cc:u1', 't1', true)).toBe('pnpm exec vitest run')
+  })
+})
+
+describe('guardedStop (neural:process-stop)', () => {
+  const REPORT = { stopped: 2, changed: false, failures: [] }
+  it('démo : rien n’est arrêté, même avec des jetons valides ; entrée invalide : rien non plus', async () => {
+    const stop = vi.fn(async () => REPORT)
+    const tokens = { tokens: ['a'.repeat(32)] }
+    expect(await guardedStop(tokens, true, stop)).toEqual({ stopped: 0, changed: true, failures: [] })
+    expect(await guardedStop({ tokens: [4] }, false, stop)).toEqual({ stopped: 0, changed: true, failures: [] })
+    expect(stop).not.toHaveBeenCalled()
+    expect(await guardedStop(tokens, false, stop)).toEqual(REPORT)
+    expect(stop).toHaveBeenCalledWith(['a'.repeat(32)])
   })
 })
 

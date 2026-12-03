@@ -17,6 +17,8 @@ export interface Planned {
 export const TOKEN_TTL_MS = 60_000
 /** Attente entre SIGTERM et SIGKILL (macOS, Linux). */
 const TERM_GRACE_MS = 3000
+/** Tolérance entre l'horloge locale et l'heure de création relevée (précision du relevé). */
+const KILL_SLACK_MS = 1000
 
 /** Jetons opaques, chacun lié à un plan ; usage unique, valables `TOKEN_TTL_MS`. Gardés en mémoire seulement. */
 export class TokenBook {
@@ -57,6 +59,8 @@ export interface StopDeps {
   platform: NodeJS.Platform
   sleep(ms: number): Promise<void>
   self: number
+  /** heure courante (ms epoch) : date de chaque arrêt, pour la seconde passe Windows */
+  clock(): number
 }
 
 type Failure = StopReport['failures'][number]
@@ -106,6 +110,8 @@ export async function stopPlanned(items: readonly Planned[], deps: StopDeps): Pr
 
   const failures: Failure[] = []
   const done = new Set<number>()
+  /** PID → heure de son arrêt réussi */
+  const killedAt = new Map<number, number>()
   const hit = (pid: number, signal?: NodeJS.Signals): boolean => {
     try {
       if (signal) deps.kill(pid, signal)
@@ -118,17 +124,26 @@ export async function stopPlanned(items: readonly Planned[], deps: StopDeps): Pr
   }
 
   if (deps.platform === 'win32') {
-    for (const p of order) if (hit(p.pid)) done.add(p.pid)
-    // Enfants créés pendant l'arrêt : parent dans la liste (toujours le même, ou disparu), créés après lui ; une passe
+    for (const p of order) {
+      if (!hit(p.pid)) continue
+      done.add(p.pid)
+      killedAt.set(p.pid, deps.clock())
+    }
+    // Enfants créés pendant l'arrêt : parent arrêté (toujours le même, ou disparu), nés après lui et au plus tard à son
+    // arrêt (un enfant né ensuite est celui d'un processus qui a repris le PID) ; une seule passe
     const after = await deps.list()
     const nowByPid = new Map(after.map((p) => [p.pid, p]))
     const planned = new Map(order.map((p) => [p.pid, p]))
+    // Défense en profondeur : si neural-grid est dans le second relevé, son arbre de ce relevé est aussi protégé
+    const shieldedAfter = nowByPid.has(deps.self) ? protectedPids(after, deps.self) : new Set<number>()
     for (const c of after) {
       const parent = planned.get(c.ppid)
-      if (!parent || queued.has(c.pid) || shielded.has(c.pid) || !validPid(c.pid)) continue
+      const parentKilled = parent ? killedAt.get(parent.pid) : undefined
+      if (!parent || parentKilled === undefined || queued.has(c.pid) || !validPid(c.pid)) continue
+      if (shielded.has(c.pid) || shieldedAfter.has(c.pid)) continue
       const parentNow = nowByPid.get(parent.pid)
       if (parentNow && !sameProc(parent, parentNow)) continue // PID du parent repris par un autre processus
-      if (c.created <= 0 || c.created < parent.created) continue
+      if (c.created <= 0 || c.created < parent.created || c.created > parentKilled + KILL_SLACK_MS) continue
       queued.add(c.pid)
       if (hit(c.pid)) done.add(c.pid)
     }
