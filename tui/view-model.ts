@@ -3,11 +3,11 @@ import { sourceOf, type ClaudeUsageView, type EstimateInfo, type NeuralEvent, ty
 import { vscodeUrl } from '../shared/links'
 import type { RunningCounts, RunningItem } from '../shared/activity'
 import type { WaitReason } from '../src/alerts'
-import type { ChartRows } from '../src/settings'
+import type { ChartRows, GanttLayout } from '../src/settings'
 import { BUCKET_MS, RUN_KINDS, RUN_META, type SessionState } from '../src/state'
 import {
-  aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, subagentList, tokenRate, tokenTotals,
-  type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type SubagentRow, type TokenTotals, type ToolAgg
+  aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, subagentList, timeSpans, tokenRate, tokenTotals,
+  type CreditTotals, type GanttSpan, type GlobalEstimate, type ModelAgg, type SessionStatus, type SubagentRow, type TokenTotals, type ToolAgg
 } from '../src/derive'
 import type { EventText } from '../src/event-text'
 import { aiuPriceMissing, costTotals, sessionAmount, type Amount, type CostTotals, type Unit } from '../src/cost'
@@ -93,6 +93,10 @@ export interface OverviewVM {
   aiuPriceMissing: boolean
   /** hauteur du graphique des tokens (`display.chartRows`) */
   chartRows: ChartRows
+  /** intervalles de temps des 10 dernières minutes, toutes sessions (avec `session` dès qu'il y en a plusieurs) */
+  spans: GanttSpan[]
+  /** disposition du Gantt (`display.ganttLayout`) */
+  ganttLayout: GanttLayout
 }
 
 export interface DetailVM {
@@ -126,6 +130,10 @@ export interface DetailVM {
   series: number[]
   /** une ligne par skill ($ toujours ≈), `(aucun skill)` en dernier */
   skills: SkillRowVM[]
+  /** intervalles de temps des 10 dernières minutes de la session */
+  spans: GanttSpan[]
+  /** disposition du Gantt (`display.ganttLayout`) */
+  ganttLayout: GanttLayout
 }
 
 const RANK: Record<SessionStatus, number> = { permission: 0, question: 0, working: 1, waiting: 2, idle: 3, done: 4, dormant: 5 }
@@ -229,7 +237,9 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
     }),
     logSeq: snap.eventSeq,
     claude: snap.claude,
-    chartRows: snap.settings.display.chartRows
+    chartRows: snap.settings.display.chartRows,
+    spans: timeSpans(sessions, now, rows.length > 1),
+    ganttLayout: snap.settings.display.ganttLayout
   }
 }
 
@@ -279,6 +289,8 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number, unit: Unit
       .map(([path, edits]) => ({ path, edits, link: vscodeUrl(path) ?? undefined })),
     events: snap.events(id, snap.settings.display.logKeep),
     series: tokenRate([s], now),
-    skills: skillRows([s], snap.pricing, snap.claudeMode)
+    skills: skillRows([s], snap.pricing, snap.claudeMode),
+    spans: timeSpans([s], now),
+    ganttLayout: snap.settings.display.ganttLayout
   }
 }

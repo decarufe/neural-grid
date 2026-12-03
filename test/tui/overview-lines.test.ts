@@ -423,6 +423,17 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     expect(t[at + 1]).toContain("EDIT src/db/schema.ts");
   });
 
+  it("chart = gantt : le Gantt remplace le graphique des tokens, à hauteur égale", () => {
+    const vm = overview();
+    const tokens = flat(overviewLines(vm, 120, "api", 40, undefined, "tokens"));
+    const gantt = flat(overviewLines(vm, 120, "api", 40, undefined, "gantt"));
+    expect(tokens.join("\n")).toContain("TOKENS/MIN");
+    expect(gantt.join("\n")).toContain("TEMPS PAR ACTIVITÉ");
+    expect(gantt.join("\n")).not.toContain("TOKENS/MIN");
+    expect(gantt.length).toBe(tokens.length);
+    expect(gantt.some((l) => l.startsWith("TOKENS"))).toBe(true);
+  });
+
   it("à 40 lignes le graphique grandit (11 lignes de barres) ; quand la hauteur manque, une seule ligne sparkline", () => {
     expect(flat(overviewLines(overview(), 120, "api", 40)).filter(isBar)).toHaveLength(11);
     const rows = Array.from({ length: 30 }, (_, i) => row({ id: "s" + i, index: i + 1, name: "sess-" + i }));

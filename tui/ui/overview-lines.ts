@@ -9,6 +9,7 @@ import { excludedSessions, formatAmount, formatTotal, incompleteText, unitLabel,
 import type { NavState } from "../nav";
 import type { LogLine, OverviewVM, SessionRow } from "../view-model";
 import { barChart, sparkline } from "./chart";
+import { ganttGraph, type ChartView } from "./gantt";
 import {
   bar,
   C,
@@ -602,6 +603,7 @@ export function overviewLines(
   selectedId: string | null,
   height?: number,
   log?: LogView,
+  chart: ChartView = "tokens",
 ): Line[] {
   const lay = layout(width);
   const est = estimateLine(vm);
@@ -646,7 +648,11 @@ export function overviewLines(
     creditsLine(vm, width),
     ...(singles.claude && gauge ? [gauge] : []),
     ...(singles.tokens ? [tokensLine(vm)] : []),
-    ...(graphRows ? tokenGraph(vm.tokens.series, width, graphRows) : []),
+    ...(graphRows
+      ? chart === "gantt"
+        ? ganttGraph(vm.spans, vm.now, width, graphRows, vm.ganttLayout)
+        : tokenGraph(vm.tokens.series, width, graphRows)
+      : []),
     ...alerts,
     ...body,
     ...(singles.skills ? [skillsLine(vm)] : []),

@@ -176,6 +176,32 @@ describe('consommation, journal combiné et skills', () => {
     expect(overviewVM(snap(st, new Map(), [], 0, DEFAULT_PRICING, sanitizeSettings({ display: { chartRows: 9 } })), NOW).chartRows).toBe(9)
   })
 
+  it('spans et ganttLayout viennent des sessions et de display.ganttLayout', () => {
+    const st = new Store()
+    st.setInfos([info('a')])
+    st.get('a').apply({ sessionId: 'a', ts: NOW - 1000, kind: 'span', activity: 'think', start: NOW - 4000 })
+    expect(overviewVM(snap(st), NOW).ganttLayout).toBe('activities')
+    const lanes = snap(st, new Map(), [], 0, DEFAULT_PRICING, sanitizeSettings({ display: { ganttLayout: 'lanes' } }))
+    expect(overviewVM(lanes, NOW).ganttLayout).toBe('lanes')
+    expect(detailVM(lanes, 'a', NOW)!.ganttLayout).toBe('lanes')
+    const vm = overviewVM(snap(st), NOW)
+    expect(vm.spans).toHaveLength(1)
+    expect(vm.spans[0]).toMatchObject({ kind: 'think', start: NOW - 4000, end: NOW - 1000 })
+    expect(detailVM(snap(st), 'a', NOW)!.spans).toHaveLength(1)
+  })
+
+  it('avec deux sessions, les spans de la vue globale portent la session, ceux du détail non', () => {
+    const st = new Store()
+    st.setInfos([info('a'), info('b')])
+    for (const id of ['a', 'b']) st.get(id).apply({ sessionId: id, ts: NOW - 1000, kind: 'span', activity: 'io', start: NOW - 2000 })
+    const vm = overviewVM(snap(st), NOW)
+    expect(vm.spans).toHaveLength(2)
+    expect(vm.spans.every((x) => typeof x.session === 'string')).toBe(true)
+    const d = detailVM(snap(st), 'a', NOW)!
+    expect(d.spans).toHaveLength(1)
+    expect(d.spans[0].session).toBeUndefined()
+  })
+
   it('le journal de la vue globale garde le numéro de séquence du Feed', () => {
     const st = new Store()
     st.setInfos([info('a')])

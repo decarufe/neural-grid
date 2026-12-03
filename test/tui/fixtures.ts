@@ -65,6 +65,8 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     claude: null,
     aiuPriceMissing: false,
     chartRows: 'auto',
+    spans: [],
+    ganttLayout: 'activities',
     ...over
   }
 }
@@ -111,6 +113,8 @@ export function detail(over: Partial<DetailVM> = {}): DetailVM {
     series: SERIES,
     skills: [skill({ name: 'tdd', user: 1, agent: 2, read: 3 })],
     subagents: { rows: [], hiddenDone: 0 },
+    spans: [],
+    ganttLayout: 'activities',
     ...over
   }
 }

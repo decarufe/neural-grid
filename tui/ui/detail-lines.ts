@@ -12,6 +12,7 @@ import { eventLink, type DetailVM } from '../view-model'
 import type { SubagentRow } from '../../src/derive'
 import { vscodeUrl } from '../../shared/links'
 import { bar, C, clipLine, compact, fit, fitStart, flexWidth, kv, lineWidth, pct, STATUS_STYLE, type Line, type Seg } from './lines'
+import { ganttGraph, type ChartView } from './gantt'
 import { tokenGraph } from './overview-lines'
 
 const TABS: { id: DetailTab; label: string }[] = [
@@ -124,7 +125,7 @@ function subagentLine(r: SubagentRow, width: number): Line {
   return clipLine(r.running ? line : line.map((s) => ({ text: s.text, color: C.label, dim: true })), width)
 }
 
-export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 4): Line[] {
+export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 4, chart: ChartView = 'tokens'): Line[] {
   const out: Line[] = [title('PROGRESSION')]
   const p = vm.progress
   if (p) {
@@ -136,7 +137,7 @@ export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 
       ...kv('COÛT PROJETÉ', vm.row.projected != null ? `≈${vm.row.projected.toFixed(1)} AIU` : '—', C.waiting)
     ])
   } else out.push([{ text: vm.row.source === 'claude' ? '—' : 'Aucune progression connue.', color: C.label }])
-  out.push([], ...tokenGraph(vm.series, width, chartRows))
+  out.push([], ...(chart === 'gantt' ? ganttGraph(vm.spans, now, width, chartRows, vm.ganttLayout) : tokenGraph(vm.series, width, chartRows)))
 
   const e = vm.estimate
   if (e) {

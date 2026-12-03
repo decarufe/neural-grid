@@ -14,6 +14,17 @@ describe('détail d’une session', () => {
     { id: 'a2', name: 'review', model: 'claude-opus-5-5', running: false, durationMs: 302_000, calls: 12, tokens: 300_000, current: null }
   ], hiddenDone: 5 })
 
+  it('summaryLines avec chart = gantt affiche le Gantt sur chartRows lignes', () => {
+    const vm = detail()
+    const tokens = flat(summaryLines(vm, NOW, 120, 6))
+    const gantt = flat(summaryLines(vm, NOW, 120, 6, 'gantt'))
+    // le tableau SKILLS contient aussi « TOKENS/MIN » : on teste le titre de l'axe du graphique
+    expect(tokens.join('\n')).toContain('TOKENS/MIN · 10 DERNIÈRES MIN')
+    expect(gantt.join('\n')).toContain('TEMPS PAR ACTIVITÉ')
+    expect(gantt.join('\n')).not.toContain('TOKENS/MIN · 10 DERNIÈRES MIN')
+    expect(gantt.length).toBe(tokens.length)
+  })
+
   it('section SOUS-AGENTS après EN EXÉCUTION : actif, terminé atténué, reste résumé', () => {
     const vm = detail({ subagents: agentRows() })
     const lines = summaryLines(vm, NOW, 120)
