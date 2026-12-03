@@ -240,6 +240,9 @@ describe('unité de consommation', () => {
     const vm = overviewVM(snap(mixed()), NOW, 'aiu')
     expect(amount(vm, 'cc:a').value).toBeNull()
     expect(vm.cost.total.excluded).toEqual(['cc:a'])
+    expect(vm.aiuPriceMissing).toBe(true)
+    expect(overviewVM(snap(mixed(), new Map(), [], 0, P), NOW, 'aiu').aiuPriceMissing).toBe(false)
+    expect(overviewVM(snap(mixed()), NOW, 'tokens').aiuPriceMissing).toBe(false)
   })
 
   it('detailVM porte l’unité et le montant de la ligne', () => {

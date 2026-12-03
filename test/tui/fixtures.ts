@@ -61,6 +61,7 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     ],
     logSeq: 4,
     claude: null,
+    aiuPriceMissing: false,
     ...over
   }
 }

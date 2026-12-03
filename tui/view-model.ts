@@ -8,7 +8,7 @@ import {
   type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type TokenTotals, type ToolAgg
 } from '../src/derive'
 import type { EventText } from '../src/event-text'
-import { costTotals, sessionAmount, type Amount, type CostTotals, type Unit } from '../src/cost'
+import { aiuPriceMissing, costTotals, sessionAmount, type Amount, type CostTotals, type Unit } from '../src/cost'
 import { skillRows, type SkillRowVM } from '../src/skills'
 import type { EventLine, FeedSnapshot } from './feed'
 
@@ -85,6 +85,8 @@ export interface OverviewVM {
   logSeq: number
   /** utilisation de l'abonnement Claude (jauge sous la ligne crédits) ; null sans relevé */
   claude: ClaudeUsageView | null
+  /** vrai si le prix d’un AIU manque et rendrait convertible au moins une session sans montant (invite pricing.json) */
+  aiuPriceMissing: boolean
 }
 
 export interface DetailVM {
@@ -179,6 +181,7 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
     now,
     unit,
     cost: costTotals(sessions, unit, snap.pricing, snap.claudeMode, now),
+    aiuPriceMissing: aiuPriceMissing(sessions, unit, snap.pricing, snap.claudeMode),
     totals: {
       ...creditTotals(sessions, now),
       sessions: rows.length,

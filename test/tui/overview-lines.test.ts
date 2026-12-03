@@ -58,6 +58,8 @@ describe("lignes de la vue globale", () => {
       unit: "usd",
       cost: { total: { value: 12.4, estimated: true, excluded: ["beta", "gamma"] }, ratePerMin: { value: 0.42, estimated: true, excluded: [] }, projected: null, premium: 3 },
       rows: [row({ id: "a", name: "alpha", amount: { value: 1.5, estimated: true } }), row({ id: "b", index: 2, name: "beta", amount: { value: null, estimated: true } })],
+      // trois sessions suivies : alpha a un montant, beta et gamma non
+      totals: { ...overview().totals, sessions: 3 },
     });
     const t = overviewLines(vm, 120, "a").map((l) => l.map((s) => s.text).join(""));
     expect(t[1]).toMatch(/≈\$12\.40/);
@@ -113,12 +115,58 @@ describe("lignes de la vue globale", () => {
         projected: { value: 18.1, estimated: true, excluded: [] },
         premium: 3,
       },
+      totals: { ...overview().totals, sessions: 3 },
     });
     for (const width of [100, 80, 60]) {
       const line = flat(overviewLines(vm, width, null, 24))[1];
       expect([...line].length).toBeLessThanOrEqual(width);
       expect(line).toMatch(/^CONSOMMATION ≈\$12\.40/);
       expect(line).toContain("incomplet · 2 sessions sans tarif");
+    }
+  });
+
+  it("AIU sans prix : — au lieu de ≈0.00, invite pricing.json, aucune ligne plus large que le terminal", () => {
+    const vm = overview({
+      unit: "aiu",
+      aiuPriceMissing: true,
+      cost: {
+        total: { value: 0, estimated: true, excluded: ["api-server", "web-ui"] },
+        ratePerMin: { value: 0, estimated: true, excluded: ["api-server", "web-ui"] },
+        projected: { value: 0, estimated: true, excluded: ["api-server", "web-ui"] },
+        premium: 0,
+      },
+    });
+    for (const width of [120, 80]) {
+      const t = flat(overviewLines(vm, width, null, 24));
+      expect([...t[1]].length).toBeLessThanOrEqual(width);
+      expect(t[1]).toMatch(/^CONSOMMATION —/);
+      expect(t[1]).not.toContain("≈0.00");
+      expect(t[1]).toContain("incomplet · 2 sessions sans tarif");
+      expect(t[1]).toMatch(/prix (d'un )?AIU absent.*\[u\]/);
+    }
+    const wide = flat(overviewLines(vm, 200, null))[1];
+    expect(wide).toContain("RYTHME —");
+    expect(wide).toContain("PROJETÉ —");
+    expect(wide).toContain("prix d'un AIU absent (pricing.json) · [u]");
+  });
+
+  it("AIU sans prix, une seule session exclue : total partiel et invite quand même", () => {
+    const vm = overview({
+      unit: "aiu",
+      aiuPriceMissing: true,
+      cost: {
+        total: { value: 2.1, estimated: true, excluded: ["api-server"] },
+        ratePerMin: { value: 0.1, estimated: true, excluded: ["api-server"] },
+        projected: null,
+        premium: 0,
+      },
+    });
+    for (const width of [120, 80]) {
+      const line = flat(overviewLines(vm, width, null, 24))[1];
+      expect([...line].length).toBeLessThanOrEqual(width);
+      expect(line).toMatch(/^CONSOMMATION ≈2\.10 AIU/);
+      expect(line).toContain("incomplet · 1 session sans tarif");
+      expect(line).toMatch(/prix (d'un )?AIU absent.*\[u\]/);
     }
   });
 

@@ -5,7 +5,7 @@ import type { RunningCounts } from "../../shared/activity";
 import { CAT_COLOR, NO_SKILL } from "../../src/state";
 import { skillTokensText } from "../../src/skills";
 import { toneColor } from "../../src/event-text";
-import { formatAmount, unitLabel, type Unit } from "../../src/cost";
+import { excludedSessions, formatAmount, formatTotal, incompleteText, unitLabel, type Unit } from "../../src/cost";
 import type { NavState } from "../nav";
 import type { LogLine, OverviewVM, SessionRow } from "../view-model";
 import { barChart, sparkline } from "./chart";
@@ -131,22 +131,33 @@ const segsWidth = (segs: Seg[]) => segs.reduce((n, s) => n + [...s.text].length,
 function creditsLine(vm: OverviewVM, width: number): Line {
   const c = vm.cost;
   const u = vm.unit;
+  const n = vm.totals.sessions;
+  // `—` quand aucune session n'a de montant (jamais ≈0.00), comme le panneau AI CREDITS du dashboard
+  const totalText = formatTotal(c.total, n, u);
   const total =
     u === "aiu" && !c.total.estimated
       ? kv("CRÉDITS", `${c.total.value.toFixed(2)} AIU`, C.waiting)
-      : kv("CONSOMMATION", formatAmount(c.total, u) + (u === "aiu" ? " AIU" : ""), C.waiting);
+      : kv("CONSOMMATION", totalText + (u === "aiu" && totalText !== "—" ? " AIU" : ""), C.waiting);
+  const rate = formatTotal(c.ratePerMin, n, u);
   const gap: Seg = { text: "   " };
   const optional: Seg[][] = [
     [gap, ...kv("PREMIUM", fmtPremium(c.premium))],
-    [gap, ...kv("RYTHME", `${formatAmount(c.ratePerMin, u)}/min`)],
-    [gap, ...kv("PROJETÉ", c.projected ? formatAmount(c.projected, u) : "—")],
+    [gap, ...kv("RYTHME", rate === "—" ? rate : `${rate}/min`)],
+    [gap, ...kv("PROJETÉ", formatTotal(c.projected, n, u))],
     [gap, { text: "[u]", color: C.title }, { text: " " + unitLabel(u), color: C.label }],
   ];
-  const missing = new Set([...c.total.excluded, ...c.ratePerMin.excluded, ...(c.projected?.excluded ?? [])]).size;
-  const incomplete: Seg[] = missing
-    ? [{ text: `  incomplet · ${missing} session${missing > 1 ? "s" : ""} sans tarif`, color: C.waiting }]
-    : [];
-  const build = () => [...total, ...optional.flat(), ...incomplete];
+  const missing = excludedSessions(c).length;
+  const incomplete: Seg[] = missing ? [{ text: "  " + incompleteText(missing), color: C.waiting }] : [];
+  // Prix d'un AIU absent : invite à le régler (ou à changer d'unité), raccourcie puis retirée si la largeur manque.
+  const hints = vm.aiuPriceMissing ? ["  prix d'un AIU absent (pricing.json) · [u]", "  prix AIU absent · [u]"] : [];
+  let hint: Seg[] = [];
+  const build = () => [...total, ...optional.flat(), ...incomplete, ...hint];
+  for (const text of hints) {
+    hint = [{ text, color: C.label }];
+    while (optional.length && segsWidth(build()) > width) optional.pop();
+    if (segsWidth(build()) <= width) break;
+    hint = [];
+  }
   while (optional.length && segsWidth(build()) > width) optional.pop();
   return build();
 }
