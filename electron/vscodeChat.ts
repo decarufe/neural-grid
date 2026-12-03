@@ -242,7 +242,10 @@ export class VsChatParser {
         }
       }
       const tool = vsToolName(String(p.toolId ?? ''), p.source)
-      const info = { tool, ...classifyTool(tool, undefined, this.mcpServers()), ...vsToolPath(p), model: r.model || undefined }
+      // Ligne de commande du terminal : même libellé tronqué et même détection compilation / tests que les autres sources
+      const original = p.toolSpecificData?.commandLine?.original
+      const args = typeof original === 'string' ? { command: original } : undefined
+      const info = { tool, ...classifyTool(tool, args, this.mcpServers()), ...vsToolPath(p), model: r.model || undefined }
       const sessionId = this.sessionId
       if (!r.tools.has(callId)) {
         r.tools.set(callId, { done: false, info })

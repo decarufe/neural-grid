@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -66,6 +66,11 @@ describe('sessions Copilot Chat de VS Code', () => {
     expect((await m.listAvailable())[0]).toMatchObject({ id: 'vsc:abc', project: 'mon-projet', state: 'auto' })
     await (m as any).poll()
     expect(events.some((e) => e.kind === 'tool' && e.sessionId === 'vsc:abc')).toBe(true)
+    // Index des commandes : la ligne de la mutation qui a créé l'appel `run_in_terminal`
+    const ref = m.commandRef('vsc:abc', 'c2')!
+    expect(ref).toMatchObject({ source: 'vscode', start: { file: join(ws, 'chatSessions', 'abc.jsonl') } })
+    expect(readFileSync(ref.start!.file).subarray(ref.start!.offset, ref.start!.offset + ref.start!.length).toString()).toBe(lines[3])
+    expect(m.commandRef('vsc:abc', 'c1')).toBeUndefined() // lecture de fichier, pas une commande
   })
 })
 
@@ -91,6 +96,28 @@ describe('vsToolPath', () => {
     expect(tools).toHaveLength(2)
     for (const t of tools) expect(t).toMatchObject({ path: 'c:/r/a.ts', category: 'edit' })
     for (const t of tools) expect((t as any).files).toEqual([])
+  })
+})
+
+describe('VsChatParser : commandes de terminal', () => {
+  const parse = (part: object) =>
+    new VsChatParser('vsc:x', 'C:\\r').parse(
+      JSON.stringify({ kind: 0, v: { creationDate: T0, requests: [{ timestamp: T0, modelId: 'm', response: [{ kind: 'toolInvocationSerialized', toolCallId: 'c1', toolId: 'run_in_terminal', startedAt: T0, ...part }] }] } })
+    )
+  const toolStartOf = (out: NeuralEvent[]) => out.find((e) => e.kind === 'tool' && e.phase === 'start')
+
+  it('commande de terminal VS Code : libellé tronqué de la ligne de commande et détection des tests', () => {
+    const out = parse({ toolSpecificData: { kind: 'terminal', commandLine: { original: 'pnpm test --run' } } })
+    expect(toolStartOf(out)).toMatchObject({ category: 'command', label: 'pnpm test --run', run: 'unit' })
+  })
+
+  it('ligne de commande trop longue : libellé tronqué ; sans ligne de commande : libellé de l’outil', () => {
+    const long = 'echo ' + 'x'.repeat(500)
+    const label = (toolStartOf(parse({ toolSpecificData: { commandLine: { original: long } } })) as any).label as string
+    expect(label.length).toBeLessThan(long.length)
+    expect(label.startsWith('echo xxx')).toBe(true)
+    expect(toolStartOf(parse({ toolSpecificData: { commandLine: { original: 12 } } }))).toMatchObject({ category: 'command', label: 'run_in_terminal' })
+    expect(toolStartOf(parse({}))).toMatchObject({ category: 'command', label: 'run_in_terminal' })
   })
 })
 

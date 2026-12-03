@@ -1,0 +1,104 @@
+import type { CommandRef, LineRef, NeuralEvent } from '../shared/types'
+import type { TailLine } from './tail'
+
+/** Nombre maximal de commandes gardées par session : au-delà, la plus ancienne sort. */
+export const COMMAND_INDEX_MAX = 2000
+
+/**
+ * Emplacements des commandes d'une session (fichier, octet, longueur des lignes), sans aucun contenu.
+ * Sert à relire à la demande le texte complet et la sortie d'une commande ; ne quitte jamais le processus principal.
+ */
+export class CommandIndex {
+  /** Ordre d'insertion = ordre d'arrivée : la première entrée est la plus ancienne. */
+  private readonly entries = new Map<string, CommandRef>()
+  /** shellId → dernier résultat `read_*` de ce shell */
+  private readonly shellOutputs = new Map<string, LineRef>()
+
+  constructor(
+    private readonly source: CommandRef['source'],
+    private readonly max = COMMAND_INDEX_MAX
+  ) {}
+
+  start(callId: string, ref: LineRef, since: number, agentId?: string, label?: string): void {
+    const e = this.entry(callId, since)
+    e.since = since
+    e.start = ref
+    if (agentId) e.agentId = agentId
+    if (label) e.label = label
+  }
+
+  /** Crée l'entrée si le début n'a pas été vu (journal rejoué à partir du milieu). */
+  end(callId: string, ref: LineRef, ts: number): void {
+    const e = this.entry(callId, ts)
+    e.end = ref
+    e.endTs = ts
+  }
+
+  setShell(callId: string, shellId: string): void {
+    // L'entrée est créée au besoin : la ligne brute peut précéder l'événement normalisé
+    this.entry(callId, 0).shellId = shellId
+  }
+
+  shellRead(shellId: string, ref: LineRef): void {
+    this.shellOutputs.set(shellId, ref)
+  }
+
+  get(callId: string): CommandRef | undefined {
+    const e = this.entries.get(callId)
+    if (!e) return undefined
+    const out = this.shellOutputs.get(e.shellId ?? '')
+    return { ...e, ...(out ? { shellOutput: out } : {}) }
+  }
+
+  /** Commandes dont le début est connu et pas la fin, de la plus ancienne à la plus récente. */
+  running(): CommandRef[] {
+    return [...this.entries.keys()]
+      .map((id) => this.get(id)!)
+      .filter((e) => e.start && e.endTs === undefined)
+      .sort((a, b) => a.since - b.since)
+  }
+
+  private entry(callId: string, since: number): CommandRef {
+    let e = this.entries.get(callId)
+    if (!e) {
+      e = { callId, source: this.source, since }
+      this.entries.set(callId, e)
+      if (this.entries.size > this.max) this.entries.delete(this.entries.keys().next().value as string)
+    }
+    return e
+  }
+}
+
+/** Note la position de la ligne pour chaque événement `tool` de catégorie `command` qu'elle a produit. */
+export function indexEvents(idx: CommandIndex, line: TailLine, file: string, events: readonly NeuralEvent[]): void {
+  const ref: LineRef = { file, offset: line.offset, length: line.length }
+  for (const e of events) {
+    if (e.kind !== 'tool' || e.category !== 'command' || !e.callId) continue
+    if (e.phase === 'start') idx.start(e.callId, ref, e.ts, e.agentId, e.label)
+    else idx.end(e.callId, ref, e.ts)
+  }
+}
+
+/**
+ * Copilot CLI : lie une commande asynchrone à son shell (`arguments.shellId`, `mode: 'async'`) et note la ligne du
+ * dernier résultat des lectures `read_*` de ce shell. `readCalls` : toolCallId d'une lecture → shellId.
+ */
+export function indexCopilotRaw(idx: CommandIndex, raw: unknown, ref: LineRef, readCalls: Map<string, string>): void {
+  if (!raw || typeof raw !== 'object') return
+  const o = raw as { type?: unknown; data?: unknown }
+  const d = o.data && typeof o.data === 'object' ? (o.data as Record<string, unknown>) : undefined
+  if (!d) return
+  const callId = typeof d.toolCallId === 'string' ? d.toolCallId : ''
+  if (!callId) return
+  if (o.type === 'tool.execution_start') {
+    const a = d.arguments && typeof d.arguments === 'object' ? (d.arguments as Record<string, unknown>) : {}
+    if (typeof a.shellId !== 'string' || !a.shellId) return
+    if (typeof d.toolName === 'string' && d.toolName.startsWith('read_')) readCalls.set(callId, a.shellId)
+    else if (a.mode === 'async') idx.setShell(callId, a.shellId)
+  } else if (o.type === 'tool.execution_complete') {
+    const shellId = readCalls.get(callId)
+    if (shellId === undefined) return
+    readCalls.delete(callId)
+    idx.shellRead(shellId, ref)
+  }
+}

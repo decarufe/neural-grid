@@ -97,6 +97,33 @@ export type NeuralEvent =
   /** Skill chargé par Copilot : `user` = invoqué explicitement (`/nom`), `agent` = choisi par l'agent (implicite). */
   | (Base & { kind: 'skill'; name: string; trigger: 'user' | 'agent'; source?: string; agentId?: string })
 
+/**
+ * Emplacement d'une ligne d'un journal local (chemin, position et longueur en octets) : métadonnée seulement.
+ * Reste dans le processus qui lit : jamais dans un événement, le `Store`, l'IPC ni le renderer.
+ */
+export interface LineRef {
+  file: string
+  offset: number
+  length: number
+}
+
+/** Où retrouver une commande dans le journal : aucun contenu, jamais envoyé au renderer. */
+export interface CommandRef {
+  callId: string
+  source: 'copilot' | 'claude' | 'vscode'
+  agentId?: string
+  /** libellé tronqué de l'événement `tool` */
+  label?: string
+  since: number
+  endTs?: number
+  start?: LineRef
+  end?: LineRef
+  /** Copilot CLI : shell asynchrone de la commande */
+  shellId?: string
+  /** Copilot CLI : dernier résultat `read_*` de ce shell */
+  shellOutput?: LineRef
+}
+
 /** Échantillon de charge de l'ordinateur local (1 Hz), calculé dans le processus principal. */
 export interface SysMetrics {
   ts: number

@@ -5,13 +5,19 @@ import { homedir } from "node:os";
 import type {
   AppConfig,
   AvailableSession,
+  CommandRef,
   EstimateInfo,
   NeuralEvent,
   ProgressInfo,
   SessionInfo,
 } from "../shared/types";
 import { sourceOf } from "../shared/types";
-import { LineTailer } from "./tail";
+import { LineTailer, type TailLine } from "./tail";
+import {
+  CommandIndex,
+  indexCopilotRaw,
+  indexEvents,
+} from "./commandIndex";
 import {
   createContext,
   normalize,
@@ -168,6 +174,10 @@ interface Tracked {
   /** dernière recherche de sous-agents (au plus une fois par SCAN_MS) */
   agentScan: number;
   tailer: LineTailer;
+  /** emplacements des commandes (fichier, octet, longueur), sans contenu ; jamais envoyés au renderer */
+  commands: CommandIndex;
+  /** Copilot CLI : identifiant d'un appel de lecture `read_*` → shellId lu */
+  readCalls: Map<string, string>;
   ctx: NormalizeContext;
   progress: ProgressEstimator;
   planMtime: number;
@@ -437,6 +447,8 @@ export class SessionManager {
     this.lastSessionsJson = "";
     for (const t of this.tracked.values()) {
       t.tailer = new LineTailer(t.file);
+      t.commands = new CommandIndex(sourceOf(t.info.id));
+      t.readCalls = new Map();
       if (t.vsc)
         t.vsc = new VsChatParser(t.info.id, t.info.cwd, () => this.mcpServers);
       // Nouveau parseur (nouvel ensemble de `message.id`) et relecture complète des sous-agents
@@ -453,6 +465,16 @@ export class SessionManager {
       t.replayed = false;
     }
     this.publishSessions();
+  }
+
+  /** Emplacement d'une commande dans le journal de la session (métadonnée, jamais envoyée au renderer). */
+  commandRef(sessionId: string, callId: string): CommandRef | undefined {
+    return this.tracked.get(sessionId)?.commands.get(callId);
+  }
+
+  /** Commandes de la session dont la fin n'a pas encore été vue, de la plus ancienne à la plus récente. */
+  runningCommands(sessionId: string): CommandRef[] {
+    return this.tracked.get(sessionId)?.commands.running() ?? [];
   }
 
   hasActive(): boolean {
@@ -538,6 +560,8 @@ export class SessionManager {
               source: sourceOf(id),
             },
             tailer: new LineTailer(f.file),
+            commands: new CommandIndex(sourceOf(id)),
+            readCalls: new Map(),
             ctx: createContext(id, this.mcpServers, cwd),
             progress: new ProgressEstimator(id),
             planMtime: 0,
@@ -578,7 +602,7 @@ export class SessionManager {
   private async poll() {
     const out: NeuralEvent[] = [];
     for (const t of this.tracked.values()) {
-      const lines = await t.tailer.read();
+      const lines = await t.tailer.readLines();
       if (t.cc) {
         const agentLines = await this.pollClaude(t, lines, out);
         if ((lines.length || agentLines) && t.replayed)
@@ -586,9 +610,12 @@ export class SessionManager {
         t.replayed = true;
         continue;
       }
-      for (const line of lines) {
+      for (const tl of lines) {
+        const line = tl.text;
         if (t.vsc) {
-          for (const e of t.vsc.parse(line)) {
+          const parsed = t.vsc.parse(line);
+          indexEvents(t.commands, tl, t.file, parsed);
+          for (const e of parsed) {
             t.progress.onEvent(e);
             t.mission.onEvent(e);
             out.push(e);
@@ -602,6 +629,13 @@ export class SessionManager {
           continue;
         }
         const e = normalize(raw, t.ctx);
+        if (e) indexEvents(t.commands, tl, t.file, [e]);
+        indexCopilotRaw(
+          t.commands,
+          raw,
+          { file: t.file, offset: tl.offset, length: tl.length },
+          t.readCalls,
+        );
         if (!e) continue;
         if (e.kind === "session" && e.cwd) {
           t.info.cwd = e.cwd;
@@ -635,40 +669,48 @@ export class SessionManager {
    */
   private async pollClaude(
     t: Tracked,
-    lines: string[],
+    lines: TailLine[],
     out: NeuralEvent[],
   ): Promise<number> {
     // Références prises au début : un resend() pendant ce passage ne mélange pas ancien et nouveau parseur
     const cc = t.cc!;
     const agents = t.agents;
-    const emit = (list: NeuralEvent[]) => {
+    const commands = t.commands;
+    const emit = (list: NeuralEvent[], from?: TailLine, file?: string) => {
+      if (from && file) indexEvents(commands, from, file, list);
       for (const e of list) {
         t.progress.onEvent(e);
         t.mission.onEvent(e);
         out.push(e);
       }
     };
-    for (const line of lines) emit(cc.parse(line));
+    for (const tl of lines) emit(cc.parse(tl.text), tl, t.file);
     const now = Date.now();
-    const fresh = new Map<string, string[]>();
+    const fresh = new Map<string, TailLine[]>();
     if (t.subDir && now - t.agentScan >= SCAN_MS) {
       t.agentScan = now;
       for (const { file, meta } of await listClaudeAgents(t.subDir)) {
         if (agents.has(file)) continue;
         const tailer = new LineTailer(file);
         agents.set(file, tailer);
-        const first = await tailer.read();
+        const first = await tailer.readLines();
         fresh.set(file, first);
         // Début du sous-agent : horodatage de sa première ligne (rejeu), sinon maintenant
-        emit(cc.linkAgent(meta, firstTs(first) ?? now));
+        emit(
+          cc.linkAgent(
+            meta,
+            firstTs(first.map((l) => l.text)) ?? now,
+          ),
+        );
       }
     }
     let count = 0;
     for (const [file, tailer] of agents) {
-      const agentLines = fresh.get(file) ?? (await tailer.read());
+      const agentLines = fresh.get(file) ?? (await tailer.readLines());
       count += agentLines.length;
       const agentId = agentIdOf(file);
-      for (const line of agentLines) emit(cc.parse(line, agentId));
+      for (const tl of agentLines)
+        emit(cc.parse(tl.text, agentId), tl, file);
     }
     return count;
   }

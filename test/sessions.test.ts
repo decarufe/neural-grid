@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sourceOf, type AppConfig, type NeuralEvent, type SessionInfo } from "../shared/types";
@@ -424,6 +424,53 @@ it('sourceOf déduit la source du préfixe de l’id', () => {
   expect(sourceOf('0f1e2d')).toBe('copilot')
 })
 
+describe("SessionManager : index des commandes Copilot CLI", () => {
+  const line = (type: string, data: unknown) => JSON.stringify({ type, timestamp: new Date().toISOString(), data });
+
+  it("le SessionManager note l’emplacement des deux lignes de la commande, refait au resend", async () => {
+    const home = mkdtempSync(join(tmpdir(), "ng-idx-"));
+    const id = "s-cmd";
+    const dir = join(home, "session-state", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      [
+        line("session.start", { context: { cwd: "D:/git/x" } }),
+        line("tool.execution_start", { toolCallId: "call-1", toolName: "powershell", arguments: { command: "pnpm test" } }),
+        line("tool.execution_complete", { toolCallId: "call-1", success: true }),
+        line("tool.execution_start", { toolCallId: "call-2", toolName: "powershell", arguments: { command: "sleep 9", mode: "async", shellId: "sh1" } }),
+        line("tool.execution_start", { toolCallId: "rd-1", toolName: "read_powershell", arguments: { shellId: "sh1", delay: 5 } }),
+        line("tool.execution_complete", { toolCallId: "rd-1", success: true }),
+      ].join("\n") + "\n",
+    );
+    const mgr = new SessionManager(
+      { events: () => {}, sessions: () => {}, progress: () => {}, estimates: () => {} },
+      home,
+      new ModelEstimator({ enabled: false, run: async () => "" }),
+    );
+    await mgr["scan"]();
+    await mgr["poll"]();
+    const slice = (r: { file: string; offset: number; length: number }) =>
+      readFileSync(r.file).subarray(r.offset, r.offset + r.length).toString();
+    const r = mgr.commandRef(id, "call-1")!;
+    expect(slice(r.start!)).toContain('"tool.execution_start"');
+    expect(slice(r.end!)).toContain('"tool.execution_complete"');
+    expect(r).toMatchObject({ source: "copilot", label: "pnpm test" });
+    // Commande asynchrone : en cours, avec la dernière lecture de son shell
+    expect(mgr.runningCommands(id).map((c) => c.callId)).toEqual(["call-2"]);
+    const async2 = mgr.commandRef(id, "call-2")!;
+    expect(async2.shellId).toBe("sh1");
+    expect(slice(async2.shellOutput!)).toContain('"toolCallId":"rd-1"');
+    expect(mgr.commandRef(id, "absent")).toBeUndefined();
+
+    mgr.resend();
+    expect(mgr.commandRef(id, "call-1")).toBeUndefined();
+    expect(mgr.runningCommands(id)).toEqual([]);
+    await mgr["poll"]();
+    expect(mgr.commandRef(id, "call-1")!.start).toEqual(r.start);
+  });
+});
+
 describe("SessionManager : sessions Claude Code", () => {
   // Transcripts synthétiques et anonymisés dans un dossier temporaire : aucune donnée réelle.
   const first = JSON.stringify({ type: "user", sessionId: "s1", cwd: "C:\\w\\demo", version: "2.1.334", timestamp: "2026-12-02T10:00:00.000Z", message: { role: "user", content: "Bonjour" } });
@@ -513,6 +560,54 @@ describe("SessionManager : sessions Claude Code", () => {
     expect(sessions).toEqual([]);
     expect(m.hasClaudeSessions()).toBe(false);
     expect(await m.listAvailable()).toEqual([]);
+  });
+
+  it("index des commandes : transcript principal et sous-agent, chacun avec son fichier, refait au resend", async () => {
+    const { copilotDir, claudeDir } = fixture();
+    const proj = join(claudeDir, "projects", "C--w-demo");
+    const main = join(proj, "s1.jsonl");
+    const subFile = join(proj, "s1", "subagents", "agent-ag1.jsonl");
+    appendFileSync(
+      main,
+      [
+        reply([{ type: "tool_use", id: "tB", name: "Bash", input: { command: "pnpm test" } }]),
+        JSON.stringify({ type: "user", timestamp: "2026-12-02T10:00:03.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tB", content: "ok" }] } }),
+      ].join("\n") + "\n",
+    );
+    appendFileSync(
+      subFile,
+      JSON.stringify({ type: "assistant", isSidechain: true, timestamp: "2026-12-02T10:00:06.000Z", message: { id: "msg_sub2", model: "claude-haiku-5", content: [{ type: "tool_use", id: "tS", name: "Bash", input: { command: "ls" } }], usage: { input_tokens: 1, output_tokens: 1 } } }) + "\n",
+    );
+    const m = new SessionManager(
+      { events: () => {}, sessions: () => {}, progress: () => {}, estimates: () => {} },
+      copilotDir,
+      DISABLED_ESTIMATOR,
+      [],
+      claudeDir,
+    );
+    await m["scan"]();
+    await m["poll"]();
+    const slice = (r: { file: string; offset: number; length: number }) =>
+      readFileSync(r.file).subarray(r.offset, r.offset + r.length).toString();
+    const a = m.commandRef("cc:s1", "tB")!;
+    expect(a).toMatchObject({ source: "claude", label: "pnpm test" });
+    expect(a.agentId).toBeUndefined();
+    expect(a.start!.file).toBe(main);
+    expect(slice(a.start!)).toContain('"id":"tB"');
+    expect(slice(a.end!)).toContain('"tool_use_id":"tB"');
+    const b = m.commandRef("cc:s1", "tS")!;
+    expect(b).toMatchObject({ source: "claude", agentId: "ag1", label: "ls" });
+    expect(b.start!.file).toBe(subFile);
+    expect(slice(b.start!)).toContain('"id":"tS"');
+    expect(m.runningCommands("cc:s1").map((r) => r.callId)).toEqual(["tS"]);
+    expect(m.commandRef("cc:s1", "absent")).toBeUndefined();
+    expect(m.commandRef("inconnue", "tB")).toBeUndefined();
+    expect(m.runningCommands("inconnue")).toEqual([]);
+
+    m.resend();
+    expect(m.commandRef("cc:s1", "tB")).toBeUndefined();
+    await m["poll"]();
+    expect(m.commandRef("cc:s1", "tB")!.start).toEqual(a.start);
   });
 
   it("listAvailable donne le titre aiTitle d’une session Claude Code", async () => {
