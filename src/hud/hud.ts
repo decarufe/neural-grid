@@ -24,6 +24,11 @@ export function syncAnims(html: string, now = Date.now()): string {
 const EQ = '<span class="eq" style="{{sync:900}}"><b></b><b></b><b></b></span>'
 
 /** Pastille compacte des travaux en cours : ◈ sous-agents · ❯ commandes · ⚙ autres outils. */
+/** Une session Claude Code sans plan n'a pas de progression à afficher : « — » plutôt que 0 %. */
+function progressText(s: SessionState, p: ProgressInfo | null): string {
+  return p || sourceOf(s.id) !== 'claude' ? `${Math.round((p?.ratio ?? 0) * 100)}%` : '—'
+}
+
 function busyBadge(s: SessionState, now: number): string {
   if (s.info?.dormant) return ''
   const c = s.activity.counts(now)
@@ -163,7 +168,7 @@ export class Hud {
         <span class="key">${i < 9 ? i + 1 : ''}</span>
         <div class="t1"><span class="dot"></span><b class="src">${SOURCE_BADGE[sourceOf(s.id)]}</b>${esc(s.name)}</div>
         <div class="t2"><span>${badge}${esc(s.model || '…')}</span><b>${s.credits.toFixed(2)}</b></div>
-        <div class="bar"><i style="width:${Math.round((p?.ratio ?? 0) * 100)}%"></i></div></div>`)
+        <div class="bar ${!p && sourceOf(s.id) === 'claude' ? 'none' : ''}"><i style="width:${Math.round((p?.ratio ?? 0) * 100)}%"></i></div></div>`)
     })
     const html = parts.join('')
     if (html !== this.tabsHtml) {
@@ -347,14 +352,13 @@ export class Hud {
     if (focused) {
       $('prog-scope').textContent = `${focused.name.toUpperCase()} · PLAN`
       const p: ProgressInfo | null = focused.progress
-      const pct = Math.round((p?.ratio ?? 0) * 100)
       const cost = this.projectedCost(focused, p)
       const curIdx = p ? p.items.findIndex((i) => !i.done) : -1
       const busy = !focused.info?.dormant && focused.activity.busy(now)
       const stateTxt = p ? (p.state === 'done' ? 'TERMINÉ' : p.state === 'waiting' && !busy ? 'EN ATTENTE' : 'EN COURS') : busy ? 'EN COURS' : '—'
       this.setProgress(el, `<div class="plan" style="--c:${focused.color}">
         <div class="plan-head">
-          <div class="pct">${p || sourceOf(focused.id) !== 'claude' ? pct + '%' : '—'}</div>
+          <div class="pct">${progressText(focused, p)}</div>
           <div class="meta">
             ÉTAT <b>${stateTxt}</b><br/>
             PHASE <b>${esc(p?.phase ?? '—')}</b><br/>
@@ -384,7 +388,7 @@ export class Hud {
             return `<div class="prow ${p?.state === 'done' ? 'done' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
               <span class="pn">${esc(s.name)}</span>
               <div class="pb"><i style="width:${pct}%"></i>${working ? '<span class="scan" style="{{sync:2000}}"></span>' : ''}${badge}</div>
-              <span class="pp">${p || sourceOf(s.id) !== 'claude' ? pct + '%' : '—'}</span>
+              <span class="pp">${progressText(s, p)}</span>
               <span class="pe">ETA <b>${eta}</b></span>
               <span class="pc">≈<b>${this.projectedCost(s, p)}</b></span>
             </div>`

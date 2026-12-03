@@ -327,10 +327,17 @@ function rowLine(r: SessionRow, lay: Layout, selected: boolean): Line {
   ];
   if (cols.includes("model"))
     segs.push({ text: fit(r.model || "…", W.model), color: C.text });
-  segs.push(
-    { text: bar(r.ratio, barW), color: r.color },
-    { text: fit(pct(r.ratio), 6, "right") + "  ", color: C.text },
-  );
+  // Une session Claude Code sans plan n'a pas de progression : « — » à la place de la barre et du pourcentage.
+  if (r.source === "claude" && !r.hasProgress)
+    segs.push(
+      { text: fit("—", barW), color: C.label },
+      { text: fit("—", 6, "right") + "  ", color: C.label },
+    );
+  else
+    segs.push(
+      { text: bar(r.ratio, barW), color: r.color },
+      { text: fit(pct(r.ratio), 6, "right") + "  ", color: C.text },
+    );
   segs.push({
     text: fit(r.status === "done" ? "OK" : fmtDur(r.etaMs), W.eta),
     color: C.label,

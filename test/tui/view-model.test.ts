@@ -28,6 +28,14 @@ function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: Even
 }
 
 describe('overviewVM', () => {
+  it('hasProgress : vrai seulement si un plan ou une estimation existe', () => {
+    const st = new Store()
+    st.setInfos([info('a'), info('b')])
+    st.get('a').progress = progress('a', { ratio: 0.5 })
+    const vm = overviewVM(snap(st), NOW)
+    expect(Object.fromEntries(vm.rows.map((r) => [r.id, r.hasProgress]))).toEqual({ a: true, b: false })
+  })
+
   it('chaque ligne porte la source déduite de l’identifiant', () => {
     const st = new Store()
     st.setInfos([info('cc:abc'), info('vsc:1'), info('plain')])

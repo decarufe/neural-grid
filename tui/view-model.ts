@@ -22,6 +22,8 @@ export interface SessionRow {
   model: string
   effort: string
   ratio: number
+  /** vrai si un plan ou une estimation de progression existe ; sinon `ratio` vaut 0 par défaut */
+  hasProgress: boolean
   etaMs: number | null
   credits: number
   projected: number | null
@@ -135,6 +137,7 @@ function buildRows(snap: FeedSnapshot, now: number): { rows: SessionRow[]; byId:
       model: s.model,
       effort: s.effort,
       ratio: p?.ratio ?? 0,
+      hasProgress: !!p,
       etaMs: p?.etaMs ?? null,
       credits: s.credits,
       projected: projectedCost(s, p),

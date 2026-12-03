@@ -11,7 +11,7 @@ const line = (sessionId: string, name: string, color: string, ago: number, icon:
 
 export function row(over: Partial<SessionRow> = {}): SessionRow {
   return {
-    id: 'id-' + (over.name ?? 'x'), source: 'copilot', index: 1, name: 'x', color: '#00f0ff', status: 'working', waitSince: null,
+    id: 'id-' + (over.name ?? 'x'), source: 'copilot', hasProgress: true, index: 1, name: 'x', color: '#00f0ff', status: 'working', waitSince: null,
     model: 'gpt-5', effort: '', ratio: 0.25, etaMs: null, credits: 2.1, projected: null, context: 0.31,
     running: { subagents: 0, commands: 0, tools: 0 }, activity: '', lastActivity: NOW, spark: SERIES, ...over
   }

@@ -12,6 +12,31 @@ describe("lignes de la vue globale", () => {
     expect(t.find((l) => l.includes("web-ui"))).toMatch(/CP web-ui/);
   });
 
+  it("session Claude Code sans plan : — à la place de la barre et du pourcentage, même largeur, teinté si sélectionnée", () => {
+    const mk = (over: Parameters<typeof row>[0]) => overview({ rows: [row({ name: "demo", ratio: 0, ...over })] });
+    for (const width of [120, 90, 70]) {
+      const plain = overviewLines(mk({ id: "cc:1", source: "claude", hasProgress: false }), width, null);
+      const sel = overviewLines(mk({ id: "cc:1", source: "claude", hasProgress: false }), width, "cc:1");
+      const planned = overviewLines(mk({ id: "cc:1", source: "claude", hasProgress: true }), width, null);
+      const find = (ls: typeof plain) => flat(ls).find((l) => l.includes("CC demo"))!;
+      const segs = plain.find((l) => l.some((x) => x.text === "CC "))!.map((x) => x.text);
+      expect(segs).toContain("—".padEnd(width >= 100 ? 12 : 8));
+      expect(segs).toContain("     —  ");
+      expect(find(plain)).not.toMatch(/░|\b0%/);
+      expect(find(plain).length).toBe(find(planned).length);
+      expect(find(sel).length).toBe(find(plain).length);
+      const selLine = sel.find((l) => l.map((s) => s.text).join("").includes("CC demo"))!;
+      expect(selLine.every((s) => s.bg === SELECTED_BG)).toBe(true);
+    }
+  });
+
+  it("session Copilot ou VS Code sans plan : barre et pourcentage inchangés", () => {
+    for (const [id, source] of [["x", "copilot"], ["vsc:1", "vscode"]] as const) {
+      const t = flat(overviewLines(overview({ rows: [row({ id, name: "demo", source, ratio: 0, hasProgress: false })] }), 120, null)).find((l) => l.includes("demo"))!;
+      expect(t).toMatch(/░+\s+0%/);
+    }
+  });
+
   it("le badge de la ligne sélectionnée est teinté et la ligne ne s'élargit pas", () => {
     const vm = overview({ rows: [row({ id: "cc:1", name: "un-nom-de-session-tres-long", source: "claude" })] });
     for (const width of [120, 90, 70]) {
