@@ -15,6 +15,8 @@ const PATH = /^[A-Za-z]\w*(\.\w+)*$/
 const MAX_OPS = 500
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** Chemin d'une liste, préfixe d'un tel chemin (`sessions`) ou chemin qui la traverse (`sessions.pinned.0`). */
+const touchesList = (path: string) => LIST_PATHS.some((l) => path === l || l.startsWith(`${path}.`) || path.startsWith(`${l}.`))
 const isForbidden = (path: string) => path.split('.').some((seg) => FORBIDDEN.has(seg))
 
 function same(a: unknown, b: unknown): boolean {
@@ -84,8 +86,8 @@ export function parsePatch(raw: unknown): PatchOp[] {
     if (ops.length >= MAX_OPS) break
     if (!isRecord(o) || typeof o.path !== 'string') continue
     if (o.op === 'set') {
-      // les listes ne se modifient que par add/remove
-      if (PATH.test(o.path) && !isForbidden(o.path) && !LIST_PATHS.includes(o.path)) ops.push({ op: 'set', path: o.path, value: o.value })
+      // les listes ne se modifient que par add/remove : ni la liste, ni un ancêtre, ni un élément ne s'écrase par set
+      if (PATH.test(o.path) && !isForbidden(o.path) && !touchesList(o.path)) ops.push({ op: 'set', path: o.path, value: o.value })
     } else if (o.op === 'add' || o.op === 'remove') {
       if (LIST_PATHS.includes(o.path) && typeof o.id === 'string' && o.id.length >= 1 && o.id.length <= 128) {
         ops.push({ op: o.op, path: o.path as ListPath, id: o.id })

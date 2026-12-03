@@ -55,4 +55,12 @@ describe('parsePatch', () => {
     applyPatch({}, [{ op: 'set', path: '__proto__.polluted', value: 1 } as PatchOp])
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
   })
+  it('rejette un set qui touche une liste (préfixe ou descendant), garde une feuille voisine', () => {
+    expect(parsePatch([
+      { op: 'set', path: 'sessions', value: { pinned: ['x'] } },
+      { op: 'set', path: 'sessions.pinned.0', value: 'x' },
+      { op: 'set', path: 'sessions.hidden.name', value: 'x' },
+      { op: 'set', path: 'sessions.maxSessions', value: 7 }
+    ])).toEqual([{ op: 'set', path: 'sessions.maxSessions', value: 7 }])
+  })
 })
