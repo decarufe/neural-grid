@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { NeuralEvent, ProgressInfo, SessionInfo } from '../../shared/types'
+import { sourceOf } from '../../shared/types'
 import { Store } from '../../src/state'
 import type { WaitReason } from '../../src/alerts'
 import type { EventLine, FeedSnapshot } from '../../tui/feed'
 import { detailVM, MAX_LOG, overviewVM } from '../../tui/view-model'
 
 const NOW = 1_700_000_000_000
-const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW - 1000, active: true, dormant: false, demo: false, ...over })
+const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW - 1000, active: true, dormant: false, demo: false, source: sourceOf(id), ...over })
 const progress = (id: string, over: Partial<ProgressInfo> = {}): ProgressInfo => ({ sessionId: id, items: [], done: 0, total: 0, ratio: 0, etaMs: null, rough: false, state: 'working', ...over })
 
 function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: EventLine[] = [], eventSeq = lines.length): FeedSnapshot {

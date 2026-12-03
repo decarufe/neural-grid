@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, cleanup } from 'ink-testing-library'
 import type { SessionInfo } from '../../shared/types'
+import { sourceOf } from '../../shared/types'
 import { Store } from '../../src/state'
 import type { FeedSnapshot } from '../../tui/feed'
 import { App, type FeedLike } from '../../tui/ui/app'
 import { LineView } from '../../tui/ui/line-view'
 
-const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false })
+const info = (id: string, lastActivity: number): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity, active: true, dormant: false, demo: false, source: sourceOf(id) })
 
 function fakeFeed(): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: ReturnType<typeof vi.fn> } {
   const store = new Store()

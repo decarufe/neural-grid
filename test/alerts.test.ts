@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import { sourceOf } from '../shared/types'
 import { createContext, normalize } from '../electron/normalize'
 import { selectSessions } from '../electron/watcher'
 import { Store } from '../src/state'
@@ -117,7 +118,7 @@ describe('AlertManager', () => {
     return { m, store, settings, played, toasts, changes, advance: (ms: number) => (now += ms), get attention() { return attention } }
   }
   function info(id: string, over: Partial<SessionInfo> = {}): SessionInfo {
-    return { id, cwd: '', project: id, lastActivity: NOW, active: true, dormant: false, demo: false, ...over }
+    return { id, cwd: '', project: id, lastActivity: NOW, active: true, dormant: false, demo: false, source: sourceOf(id), ...over }
   }
   const perm = (id: string, phase: 'start' | 'end', ts: number, sessionId = 'a'): NeuralEvent => ({ kind: 'wait', sessionId, ts, phase, reason: 'permission', requestId: id })
   const tool = (phase: 'start' | 'end', ts: number, extra: Partial<Extract<NeuralEvent, { kind: 'tool' }>> = {}): NeuralEvent => ({

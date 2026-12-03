@@ -1,4 +1,5 @@
 import type { Category, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import { sourceOf } from '../shared/types'
 import type { WatcherSink } from './watcher'
 import { classifyRun } from './classify'
 
@@ -121,7 +122,7 @@ export class DemoEngine {
     const p = PROFILES[this.launchIdx++ % PROFILES.length]
     const id = `demo-${p.project}-${Math.random().toString(36).slice(2, 6)}`
     const sim: Sim = {
-      info: { id, cwd: p.cwd, project: p.project, lastActivity: this.t, active: true, dormant: false, demo: true },
+      info: { id, cwd: p.cwd, project: p.project, lastActivity: this.t, active: true, dormant: false, demo: true, source: sourceOf(id) },
       p,
       model: p.models[0],
       step: 0,

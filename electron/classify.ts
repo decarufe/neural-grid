@@ -108,9 +108,9 @@ export function classifyRun(command: string): RunKind | undefined {
 
 const COMMAND = /^(powershell|pwsh|bash|shell|sh|cmd|run_in_terminal|terminal|exec|write_powershell|write_bash)$/i
 const COMMAND_AUX = /^(read|stop|list)_(powershell|bash|shell)$/i
-const EDIT = /^(edit|create|write|apply_patch|str_replace|str_replace_editor|insert|multi_edit|edit_file|create_file)$/i
+const EDIT = /^(edit|create|write|apply_patch|str_replace|str_replace_editor|insert|multi_edit|edit_file|create_file|notebookedit)$/i
 const READ = /^(view|read|read_file|grep|rg|glob|ls|list_dir|find|semantic_code_search|code_search|tool_search_tool)$/i
-const WEB = /^(web_fetch|web_search|fetch)$/i
+const WEB = /^(web_fetch|web_search|fetch|webfetch|websearch)$/i
 const SUBAGENT = /^(task|read_agent|write_agent|list_agents|agent)$/i
 
 export function truncate(s: string, n = 80): string {
@@ -141,7 +141,7 @@ function str(v: unknown): string | undefined {
 }
 
 /**
- * Classe un appel d'outil Copilot. `mcpServers` = noms déclarés dans mcp-config.json.
+ * Classe un appel d'outil Copilot ou Claude Code (`Bash`, `Read`, `Agent`, `Skill`…). `mcpServers` = noms déclarés dans mcp-config.json.
  * Ne retourne que des métadonnées : jamais le contenu des fichiers ni des requêtes longues.
  */
 export function classifyTool(toolName: string, args: unknown, mcpServers: string[] = []): Classified {
@@ -193,12 +193,13 @@ export function classifyTool(toolName: string, args: unknown, mcpServers: string
   }
 
   if (READ.test(name)) {
-    const p = str(a.path) ?? str(a.pattern) ?? str(a.query) ?? ''
+    const file = str(a.path) ?? str(a.file_path)
+    const p = file ?? str(a.pattern) ?? str(a.query) ?? ''
     return {
       category: 'read',
       group: name.toLowerCase(),
       label: truncate(p ? `${name} ${shortPath(p)}` : name, 60),
-      ...skillOf(str(a.path))
+      ...skillOf(file)
     }
   }
 
@@ -214,7 +215,7 @@ export function classifyTool(toolName: string, args: unknown, mcpServers: string
   }
 
   if (SUBAGENT.test(name)) {
-    const n = str(a.name) ?? str(a.agent_type) ?? str(a.agent_id) ?? name
+    const n = str(a.subagent_type) ?? str(a.name) ?? str(a.agent_type) ?? str(a.agent_id) ?? name
     return { category: 'subagent', group: 'agents', label: truncate(n, 40) }
   }
 

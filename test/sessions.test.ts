@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AppConfig, SessionInfo } from "../shared/types";
+import { sourceOf, type AppConfig, type SessionInfo } from "../shared/types";
 import {
   isEstimateCwd,
   RETENTION_MS,
@@ -367,6 +367,7 @@ describe("notification de nouvelle session", () => {
     active: !dormant,
     dormant,
     demo: false,
+    source: sourceOf(id),
   });
 
   it("toast cliquable, son et notification du bureau pour une session qui démarre", () => {
@@ -403,3 +404,9 @@ describe("notification de nouvelle session", () => {
     expect(t.notes).toEqual([["Réponse attendue", "a attend une permission"]]);
   });
 });
+
+it('sourceOf déduit la source du préfixe de l’id', () => {
+  expect(sourceOf('cc:1234')).toBe('claude')
+  expect(sourceOf('vsc:abcd')).toBe('vscode')
+  expect(sourceOf('0f1e2d')).toBe('copilot')
+})

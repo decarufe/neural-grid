@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import { sourceOf } from '../shared/types'
 import { Store } from '../src/state'
 import { aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, tokenFlux, tokenRate, tokenTotals } from '../src/derive'
 
 const NOW = 1_000_000_000
-const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW, active: true, dormant: false, demo: false, ...over })
+const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW, active: true, dormant: false, demo: false, source: sourceOf(id), ...over })
 const progress = (id: string, over: Partial<ProgressInfo> = {}): ProgressInfo => ({ sessionId: id, items: [], done: 0, total: 0, ratio: 0, etaMs: null, rough: false, state: 'working', ...over })
 type ToolEvent = Extract<NeuralEvent, { kind: 'tool' }>
 const toolStart = (id: string, callId: string, over: Partial<ToolEvent> = {}): ToolEvent =>

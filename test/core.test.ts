@@ -429,3 +429,33 @@ describe('LineTailer : fichier qui disparaît', () => {
     await expect(t.read()).resolves.toEqual(['{"a":1}'])
   })
 })
+
+describe('classifyTool : outils Claude Code', () => {
+  it.each([
+    ['Bash', { command: 'pnpm test' }, 'command', 'unit'],
+    ['PowerShell', { command: 'dotnet build' }, 'command', 'build'],
+    ['Read', { file_path: 'C:/p/skills/tdd/SKILL.md' }, 'read', undefined],
+    ['Grep', { pattern: 'foo' }, 'read', undefined],
+    ['Glob', { pattern: '**/*.ts' }, 'read', undefined],
+    ['Edit', { file_path: 'C:/p/a.ts' }, 'edit', undefined],
+    ['Write', { file_path: 'C:/p/b.ts' }, 'edit', undefined],
+    ['WebFetch', { url: 'https://example.com/x' }, 'web', undefined],
+    ['WebSearch', { query: 'vitest' }, 'web', undefined],
+    ['Agent', { subagent_type: 'Explore', description: 'chercher' }, 'subagent', undefined],
+    ['Task', { subagent_type: 'general-purpose' }, 'subagent', undefined],
+    ['Skill', { skill: 'superpowers:brainstorming' }, 'skill', undefined],
+    ['TodoWrite', { todos: [] }, 'system', undefined],
+    ['mcp__github__create_issue', {}, 'mcp', undefined]
+  ])('%s → %s', (name, args, category, run) => {
+    const c = classifyTool(name, args)
+    expect(c.category).toBe(category)
+    expect(c.run).toBe(run)
+  })
+  it('Read d’un SKILL.md porte le nom du skill ; Edit garde le chemin', () => {
+    expect(classifyTool('Read', { file_path: 'C:/p/skills/tdd/SKILL.md' }).skill).toBe('tdd')
+    expect(classifyTool('Edit', { file_path: 'C:/p/a.ts' }).files).toEqual(['C:/p/a.ts'])
+  })
+  it('Agent est libellé par son type de sous-agent', () => {
+    expect(classifyTool('Agent', { subagent_type: 'Explore' }).label).toBe('Explore')
+  })
+})

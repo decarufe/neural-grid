@@ -10,6 +10,7 @@ import type {
   ProgressInfo,
   SessionInfo,
 } from "../shared/types";
+import { sourceOf } from "../shared/types";
 import { LineTailer } from "./tail";
 import {
   createContext,
@@ -469,6 +470,7 @@ export class SessionManager {
               active: false,
               dormant: false,
               demo: false,
+              source: sourceOf(id),
             },
             tailer: new LineTailer(f.file),
             ctx: createContext(id, this.mcpServers),

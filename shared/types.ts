@@ -42,6 +42,13 @@ export type NeuralEvent =
       durationMs: number
       maxPrompt: number
       agentId?: string
+      /** Part de `cacheWrite` écrite avec une durée de vie de 1 h (Claude Code) */
+      cacheWrite1h?: number
+      /**
+       * Skill auquel Claude Code attribue la réponse (`attributionSkill`). Présent (même `''`) = attribution exacte ;
+       * `''` = hors de tout skill ; absent = pas d'attribution exacte (Copilot).
+       */
+      bySkill?: string
     })
   | (Base & {
       kind: 'checkpoint'
@@ -71,6 +78,8 @@ export type NeuralEvent =
       success?: boolean
       /** Nom du skill dont l'agent lit directement le `SKILL.md` (lecture, pas invocation) */
       skill?: string
+      /** Skill auquel Claude Code attribue l'appel (`attributionSkill`) ; mêmes règles que sur `usage` */
+      bySkill?: string
     })
   | (Base & { kind: 'mode'; mode: SessionMode })
   /** La session attend une décision de l'utilisateur (permission à accorder) ; les questions passent par l'outil ask_user. */
@@ -96,6 +105,20 @@ export interface SysMetrics {
   model: string
 }
 
+/** Origine d'une session : Copilot CLI, conversation VS Code, ou transcript Claude Code. */
+export type SessionSource = 'copilot' | 'vscode' | 'claude'
+
+/** Préfixe des identifiants de session Claude Code. */
+export const CLAUDE_PREFIX = 'cc:'
+const VSCODE_PREFIX = 'vsc:'
+
+/** Source d'une session, déduite du préfixe de son identifiant. */
+export function sourceOf(id: string): SessionSource {
+  if (id.startsWith(CLAUDE_PREFIX)) return 'claude'
+  if (id.startsWith(VSCODE_PREFIX)) return 'vscode'
+  return 'copilot'
+}
+
 export interface SessionInfo {
   id: string
   cwd: string
@@ -104,6 +127,7 @@ export interface SessionInfo {
   active: boolean
   dormant: boolean
   demo: boolean
+  source: SessionSource
 }
 
 export interface PlanItem {

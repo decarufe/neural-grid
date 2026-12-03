@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NeuralEvent, SessionInfo } from "../../shared/types";
+import { sourceOf } from "../../shared/types";
 import type { WatcherSink } from "../../electron/watcher";
 import {
   EVENT_RING,
@@ -60,6 +61,7 @@ const info = (id: string): SessionInfo => ({
   active: true,
   dormant: false,
   demo: false,
+  source: sourceOf(id),
 });
 const tool = (id: string, callId: string, ts = Date.now()): NeuralEvent => ({
   sessionId: id,

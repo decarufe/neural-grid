@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from '../shared/types'
+import { sourceOf } from '../shared/types'
 import { MAX_NOTICES, NotificationCenter } from '../src/notifications'
 import { AlertManager, type AlertSink } from '../src/alerts'
 import { SettingsStore } from '../src/settings'
@@ -63,7 +64,7 @@ describe('NotificationCenter', () => {
 })
 
 describe('AlertManager → liste de notifications', () => {
-  const info = (id: string): SessionInfo => ({ id, cwd: '', project: id, lastActivity: Date.now(), active: true, dormant: false, demo: false })
+  const info = (id: string): SessionInfo => ({ id, cwd: '', project: id, lastActivity: Date.now(), active: true, dormant: false, demo: false, source: sourceOf(id) })
   function setup(toasts = true) {
     const store = new Store()
     store.setInfos([info('a')])
