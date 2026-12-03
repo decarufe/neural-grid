@@ -165,7 +165,9 @@ export class DemoEngine {
   private emit(e: NeuralEvent[]) {
     // Le temps simulé peut être accéléré : on horodate en temps réel pour les graphiques.
     const now = Date.now()
-    if (e.length) this.sink.events(e.map((x) => ({ ...x, ts: now })))
+    // Un span garde sa durée : début et fin sont décalés du même écart (temps simulé -> temps réel).
+    const shift = now - this.t
+    if (e.length) this.sink.events(e.map((x) => (x.kind === 'span' ? { ...x, start: x.start + shift, ts: x.ts + shift } : { ...x, ts: now })))
   }
 
   private tick() {
@@ -267,10 +269,17 @@ export class DemoEngine {
     sim.totalNano += nano
     const prem = Math.random() < 0.08 ? 1 : 0
     sim.premium += prem
+    // Durée totale du tour : parfois précédée d'une réflexion chronométrée (span think), l'usage couvre le reste
+    const total = Math.round(rnd(1500, 9000))
+    let io = total
+    if (Math.random() < 0.6) {
+      io = Math.round(total * 0.4)
+      out.push({ kind: 'span', sessionId: s, ts: this.t - io, activity: 'think', start: this.t - total, ...(sim.agent ? { agentId: sim.agent.id } : {}) })
+    }
     out.push({
       kind: 'usage', sessionId: s, ts: this.t, model: sim.agent ? p.models[p.models.length - 1] : sim.model,
       input, output, cacheRead, cacheWrite: Math.round(rnd(0, 4000)), reasoning, nanoAiu: nano, premium: prem,
-      durationMs: Math.round(rnd(1500, 9000)), maxPrompt: 272000, agentId: sim.agent?.id
+      durationMs: io, maxPrompt: 272000, agentId: sim.agent?.id
     })
     sim.context = Math.min(265000, sim.context + rnd(1500, 7000))
     if (sim.context > 230000 && Math.random() < 0.3) sim.context = rnd(40000, 60000) // compaction

@@ -43,3 +43,23 @@ describe('démo : skills', () => {
     expect(reads.length).toBeGreaterThan(0)
   })
 })
+
+describe('démo : temps de réflexion', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('la démo émet des spans think dont le début précède la fin, et l\'usage qui suit couvre le reste', () => {
+    const events = run(1, 20_000)
+    const spans = events.filter((e): e is Extract<NeuralEvent, { kind: 'span' }> => e.kind === 'span' && e.activity === 'think')
+    expect(spans.length).toBeGreaterThan(0)
+    for (const span of spans) {
+      expect(span.start).toBeLessThan(span.ts)
+      const i = events.indexOf(span)
+      const usage = events.slice(i + 1).find((e): e is Extract<NeuralEvent, { kind: 'usage' }> => e.kind === 'usage' && e.sessionId === span.sessionId)
+      expect(usage, 'usage qui suit').toBeDefined()
+      expect(usage!.ts - usage!.durationMs).toBe(span.ts)
+    }
+  })
+})
