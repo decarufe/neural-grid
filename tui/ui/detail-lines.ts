@@ -97,7 +97,7 @@ function skillTable(vm: DetailVM, width: number): Line[] {
       { text: fit(k.name, nameW), color: CAT_COLOR.skill },
       n(k.user), n(k.agent), n(k.read),
       { text: fit(skillTokensText(k), SW.tokens, 'right'), color: k.tokens ? C.text : C.label },
-      { text: fit(skillUsdText(k.usd), SW.usd, 'right'), color: k.usd.value == null ? C.label : C.waiting },
+      { text: fit(skillUsdText(k.usd, k.usdMissing), SW.usd, 'right'), color: k.usd.value == null ? C.label : C.waiting },
       { text: ' '.repeat(SW.gap) + fit(execText(k), SW.exec), color: k.execCount ? C.text : C.label },
       { text: '  ' + perExecText(k.perExecMin), color: k.perExecMin == null ? C.label : C.text }
     ]

@@ -1,7 +1,7 @@
 import { SOURCE_BADGE, sourceOf, type ClaudeUsageView, type ProgressInfo, type TodoItem, type TodoStatus, type UsageWindow } from '../../shared/types'
 import type { SettingsStore } from '../settings'
 import { BUCKET_MS, CAT_COLOR, NO_SKILL, WINDOW_MS, type SessionState, type Store } from '../state'
-import { execText, perExecText, skillRows, skillTokensText, skillUsdText } from '../skills'
+import { execText, perExecText, skillRows, skillTokensText, skillUsdText, type SkillRowVM } from '../skills'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
 import { fmtAgo, hmDay, hms } from '../../shared/format'
 import { aggregateTools, creditTotals, globalEstimate, projectedCost, tokenFlux } from '../derive'
@@ -94,6 +94,34 @@ function gaugeWindow(label: string, w: UsageWindow, now: number): string {
  * au-delà de 80 %. Mode API : coût réel, pas de jauge. Vue sans fenêtre → '' (masquée), même avec une erreur : un
  * utilisateur jamais connecté à Claude ne voit rien.
  */
+/**
+ * Tableau des skills de SYNAPTIC LOAD : mêmes colonnes que la TUI ; `(aucun skill)` atténué ; survol : nom, source,
+ * sessions, part estimée (≈) ou exacte, et `incomplet · n sessions sans tarif` quand le $ est partiel (marqué `*`).
+ */
+export function skillsHtml(rows: SkillRowVM[], color: string): string {
+  if (!rows.length) return '<div class="tempty">Aucun skill détecté.</div>'
+  const num = (v: number) => `<span class="${v ? '' : 'z'}">${v || '—'}</span>`
+  return rows
+    .map((k) => {
+      const none = k.name === NO_SKILL
+      const tip = [
+        k.name,
+        ...(none ? [] : [`source : ${k.source ?? 'inconnue'}`]),
+        `${k.sessions} session${k.sessions > 1 ? 's' : ''}`,
+        k.estimated ? 'part estimée (≈)' : 'exacte',
+        ...(k.usdMissing > 0 ? [incompleteText(k.usdMissing)] : [])
+      ].join(' · ')
+      return `<div class="srow${none ? ' none' : ''}" style="--c:${color}" title="${esc(tip)}">
+          <span class="sname">${esc(k.name)}</span>${num(k.user)}${num(k.agent)}${num(k.read)}
+          <span class="stk">${skillTokensText(k)}</span>
+          <span class="susd${k.usdMissing > 0 && k.usd.value != null ? ' part' : ''}">${skillUsdText(k.usd, k.usdMissing)}</span>
+          <span class="sx">${esc(execText(k))}</span>
+          <span class="spm">${perExecText(k.perExecMin)}</span>
+        </div>`
+    })
+    .join('')
+}
+
 export function claudeGaugeHtml(v: ClaudeUsageView | null, now: number): string {
   if (!v) return ''
   if (v.mode === 'api') return '<div class="cg-head"><b>CLAUDE</b><span>API</span><em>coût réel au tarif API</em></div>'
@@ -146,6 +174,8 @@ export class Hud {
   private progressHtml = ''
   /** onglet affiché par SYNAPTIC LOAD ; null avant le premier rendu */
   private toolsTab: 'tools' | 'skills' | null = null
+  /** dernier HTML du tableau des skills écrit dans le panneau */
+  private skillsHtml = ''
   private start = performance.now()
 
   /** sessions qui attendent une réponse (id → raison) : leur onglet clignote en rouge */
@@ -415,6 +445,7 @@ export class Hud {
       this.toolsTab = tab
       $('p-tools').classList.toggle('skills', tab === 'skills')
       $('tools-head').innerHTML = tab === 'skills' ? SKILLS_HEAD : TOOLS_HEAD
+      this.skillsHtml = '' // la table des outils a remplacé celle des skills : réécrire au retour
     }
     if (tab === 'skills') return this.renderSkills(sessions)
 
@@ -443,30 +474,13 @@ export class Hud {
       .join('')
   }
 
-  /** Onglet SKILLS : une ligne par skill (mêmes colonnes que la TUI) ; survol : source, sessions, part estimée ou exacte. */
+  /** Onglet SKILLS : n'écrit le tableau que s'il change (le survol garde son infobulle entre deux rendus). */
   private renderSkills(sessions: SessionState[]) {
     const rows = skillRows(sessions, this.pricing, this.claudeMode).slice(0, this.settings.value.content.toolsRows)
-    const num = (v: number) => `<span class="${v ? '' : 'z'}">${v || '—'}</span>`
-    $('tools-list').innerHTML = rows.length
-      ? rows
-          .map((k) => {
-            const none = k.name === NO_SKILL
-            const tip = [
-              k.name,
-              ...(none ? [] : [`source : ${k.source ?? 'inconnue'}`]),
-              `${k.sessions} session${k.sessions > 1 ? 's' : ''}`,
-              k.estimated ? 'part estimée (≈)' : 'exacte'
-            ].join(' · ')
-            return `<div class="srow${none ? ' none' : ''}" style="--c:${CAT_COLOR.skill}" title="${esc(tip)}">
-          <span class="sname">${esc(k.name)}</span>${num(k.user)}${num(k.agent)}${num(k.read)}
-          <span class="stk">${skillTokensText(k)}</span>
-          <span class="susd">${skillUsdText(k.usd)}</span>
-          <span class="sx">${esc(execText(k))}</span>
-          <span class="spm">${perExecText(k.perExecMin)}</span>
-        </div>`
-          })
-          .join('')
-      : '<div class="tempty">Aucun skill détecté.</div>'
+    const html = skillsHtml(rows, CAT_COLOR.skill)
+    if (html === this.skillsHtml) return
+    this.skillsHtml = html
+    $('tools-list').innerHTML = html
   }
 
   private renderOps(sessions: SessionState[]) {

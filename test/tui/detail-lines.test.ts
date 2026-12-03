@@ -83,8 +83,8 @@ describe('détail d’une session', () => {
 
   it('tableau SKILLS du détail : colonnes, ≈, exécutions et (aucun skill) en dernier', () => {
     const skills: SkillRowVM[] = [
-      { name: 'test-driven-dev', user: 2, agent: 5, read: 1, tokens: 1_200_000, usd: { value: 3.1, estimated: true }, execCount: 9, execMs: 860_000, perExecMin: 84_000, estimated: false, sessions: 1 },
-      { name: NO_SKILL, user: 0, agent: 0, read: 0, tokens: 40_000, usd: { value: 0.1, estimated: true }, execCount: 0, execMs: 0, perExecMin: null, estimated: false, sessions: 1 }
+      { name: 'test-driven-dev', user: 2, agent: 5, read: 1, tokens: 1_200_000, usd: { value: 3.1, estimated: true }, usdMissing: 0, execCount: 9, execMs: 860_000, perExecMin: 84_000, estimated: false, sessions: 1 },
+      { name: NO_SKILL, user: 0, agent: 0, read: 0, tokens: 40_000, usd: { value: 0.1, estimated: true }, usdMissing: 0, execCount: 0, execMs: 0, perExecMin: null, estimated: false, sessions: 1 }
     ]
     const lines = summaryLines(detail({ skills }), NOW, 120)
     const t = lines.map((l) => l.map((s) => s.text).join(''))
@@ -105,6 +105,9 @@ describe('détail d’une session', () => {
     const t = flat(summaryLines(detail({ skills }), NOW, 120))
     expect(t.find((l) => l.startsWith('tdd'))).toMatch(/≈52\.0k\s+0\.00\s+tests ×2  1m 30s\s+35k$/)
     expect(t.find((l) => l.startsWith('brainstorming'))).toMatch(/1\.0k\s+—\s+exéc\. ×3  30s\s+2\.0k$/)
+    // total partiel (sessions sans tarif) : marqué *
+    const part = flat(summaryLines(detail({ skills: [skill({ name: 'x', user: 1, agent: 0, read: 0, tokens: 10, usd: { value: 3.1, estimated: true }, usdMissing: 1 })] }), NOW, 120))
+    expect(part.find((l) => l.startsWith('x '))).toMatch(/10\s+3\.10\*\s+—/)
   })
 
   it('tableau SKILLS : le nom prend toute la largeur restante (28 au moins), jamais plus large que le terminal', () => {

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { NeuralEvent } from '../shared/types'
 import { DEFAULT_PRICING, type Pricing } from '../shared/pricing'
 import { NO_SKILL, SessionState } from '../src/state'
-import { execText, skillRows } from '../src/skills'
+import { execText, skillRows, skillUsdText, type SkillRowVM } from '../src/skills'
+import { skillsHtml } from '../src/hud/hud'
 
 const NOW = 1_000_000_000
 type UsageEvent = Extract<NeuralEvent, { kind: 'usage' }>
@@ -13,7 +14,7 @@ const usage = (id: string, over: Partial<UsageEvent> = {}): UsageEvent => ({
 const P: Pricing = { ...DEFAULT_PRICING, aiuUsd: 0.01 }
 
 describe('lignes de skills (TUI et dashboard)', () => {
-  it('$ additionné par skill sur les sessions, part sans tarif ignorée, toujours ≈ ; (aucun skill) en dernier', () => {
+  it('$ additionné par skill sur les sessions, sessions sans tarif comptées, toujours ≈ ; (aucun skill) en dernier', () => {
     const a = new SessionState('cc:1', 0)
     a.apply(usage('cc:1', { bySkill: 'tdd' })) // 1 M tokens d'entrée Opus 5.5 = 4 $
     a.apply(usage('cc:1', { bySkill: '', input: 10 }))
@@ -28,7 +29,37 @@ describe('lignes de skills (TUI et dashboard)', () => {
     expect(tdd.usd.value).toBeCloseTo(4.03, 6)
     expect(tdd.usd.estimated).toBe(true)
     expect(tdd).toMatchObject({ user: 1, tokens: 2_000_100, sessions: 3, estimated: true, execCount: 0, perExecMin: null })
-    expect(skillRows([c], P, 'api')[0].usd).toEqual({ value: null, estimated: true })
+    // la part de cc:2 ne se convertit pas : total partiel, signalé
+    expect(tdd.usdMissing).toBe(1)
+    expect(skillUsdText(tdd.usd, tdd.usdMissing)).toBe('4.03*')
+    expect(skillRows([c], P, 'api')[0]).toMatchObject({ usd: { value: null, estimated: true }, usdMissing: 1 })
+    expect(skillUsdText({ value: null, estimated: true }, 1)).toBe('—')
+    expect(skillRows([a], P, 'api')[0].usdMissing).toBe(0)
+    expect(skillUsdText({ value: 4, estimated: true }, 0)).toBe('4.00')
+    // Copilot sans prix d'un AIU : part non convertie, comptée
+    expect(skillRows([a, b], DEFAULT_PRICING, 'api')[0]).toMatchObject({ usdMissing: 1 })
+  })
+
+  it('HTML du tableau SKILLS du dashboard : marque et infobulle d’un total partiel, (aucun skill) atténué', () => {
+    const row = (over: Partial<SkillRowVM>): SkillRowVM => ({
+      name: 'tdd', user: 1, agent: 0, read: 0, tokens: 1000, usd: { value: 3.1, estimated: true }, usdMissing: 0,
+      execCount: 0, execMs: 0, perExecMin: null, estimated: false, source: 'plugin', sessions: 2, ...over
+    })
+    const full = skillsHtml([row({})], '#ff2bd6')
+    expect(full).toContain('title="tdd · source : plugin · 2 sessions · exacte"')
+    expect(full).toContain('>3.10<')
+    expect(full).not.toContain('incomplet')
+    const one = skillsHtml([row({ usdMissing: 1 })], '#ff2bd6')
+    expect(one).toContain('<span class="susd part">3.10*</span>')
+    expect(one).toContain('exacte · incomplet · 1 session sans tarif"')
+    expect(skillsHtml([row({ usdMissing: 2 })], '#ff2bd6')).toContain('incomplet · 2 sessions sans tarif')
+    const none = skillsHtml([row({ name: NO_SKILL, sessions: 1 })], '#ff2bd6')
+    expect(none).toContain('class="srow none"')
+    expect(none).toContain('title="(aucun skill) · 1 session · exacte"')
+    expect(skillsHtml([row({ name: '<b>' })], '#ff2bd6')).toContain('&lt;b&gt;')
+    expect(skillsHtml([], '#ff2bd6')).toContain('Aucun skill détecté.')
+    // même entrée → même HTML (le panneau n'est réécrit que s'il change)
+    expect(skillsHtml([row({})], '#ff2bd6')).toBe(full)
   })
 
   it('tokens par minute d’exécution et familles d’exécution', () => {

@@ -8,7 +8,7 @@ export const SERIES = Array.from({ length: 61 }, (_, i) => (i < 10 ? 0 : Math.ro
 
 /** Skill sans tokens ni exécution attribués. */
 export const skill = (k: Pick<SkillRowVM, 'name' | 'user' | 'agent' | 'read'> & Partial<SkillRowVM>): SkillRowVM =>
-  ({ tokens: 0, usd: { value: 0, estimated: true }, execCount: 0, execMs: 0, perExecMin: null, estimated: false, sessions: 1, ...k })
+  ({ tokens: 0, usd: { value: 0, estimated: true }, usdMissing: 0, execCount: 0, execMs: 0, perExecMin: null, estimated: false, sessions: 1, ...k })
 
 const line = (sessionId: string, name: string, color: string, ago: number, icon: string, tone: 'command' | 'edit' | 'skill', text: string, error = false) =>
   ({ ts: NOW - ago, sessionId, name, color, text: { icon, tone, text, error } })

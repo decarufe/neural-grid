@@ -572,8 +572,10 @@ Exécution : nombre et durée cumulée des commandes de compilation et de tests 
 plusieurs familles. Tokens par minute d'exécution = `tokens ÷ (execMs / 60 000)`, `—` sans exécution.
 
 Coût en $ d'un skill : pour chaque session, conversion de sa part (`cost`) selon la source de la session (tarif
-Claude, prix d'un AIU, prix d'une requête premium), puis somme par nom. Une part sans tarif est ignorée ; si aucune
-part ne se convertit, le coût vaut `—`. Le coût est toujours affiché `≈`.
+Claude, prix d'un AIU, prix d'une requête premium), puis somme par nom des parts qui se convertissent. Les sessions
+dont la part ne se convertit pas sont comptées (`usdMissing`) : le total est alors partiel, marqué `*` (`3.10*`),
+avec `incomplet · n sessions sans tarif` au survol ; si aucune part ne se convertit, le coût vaut `—`. Le coût est
+toujours affiché `≈`.
 
 ### 9.5 Cycle de vie de l'état côté UI
 
