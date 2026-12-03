@@ -107,21 +107,27 @@ export function commandLoadingLines(): Line[] {
   return [viewTitle(), [], [{ text: 'relevé…', color: C.label }]]
 }
 
-/** Vue d'une commande : en-tête (texte complet, dossier, début, durée, état), puis la sortie ; aucune ligne plus large que `width`. */
-export function commandViewLines(detail: CommandDetail, agentName: string | undefined, now: number, width: number): Line[] {
+/**
+ * Vue d'une commande : en-tête (texte complet, dossier, début, durée, état), puis la sortie ; aucune ligne plus large que `width`.
+ * `dormantEnd` (dernière activité d'une session dormante) : une commande que le lecteur dit encore en cours ne se terminera plus,
+ * comme dans la liste : état `fin non vue`, durée arrêtée à `dormantEnd`, sortie non relevée.
+ */
+export function commandViewLines(detail: CommandDetail, agentName: string | undefined, now: number, width: number, dormantEnd?: number): Line[] {
   const w = Math.max(1, width)
   const title = clipLine(viewTitle(), w)
   if ('unavailable' in detail) return [title, [], [{ text: `sortie indisponible : ${unavailableText(detail.unavailable)}`, color: C.waiting }]].map((l) => clipLine(l, w))
-  const duration = detail.state === 'running' ? now - detail.since : detail.durationMs
+  const lost = detail.state === 'running' && dormantEnd !== undefined
+  const duration = lost ? dormantEnd - detail.since : detail.state === 'running' ? now - detail.since : detail.durationMs
   const out: Line[] = [title, []]
   for (const l of wrap(detail.command, w)) out.push([{ text: l, color: C.text, bold: true }])
   if (detail.commandHidden > 0) out.push([{ text: `… ${detail.commandHidden} lignes de commande masquées`, color: C.label }])
   out.push(clipLine([{ text: `dossier ${oneLine(detail.cwd)}`, color: C.label }], w))
-  out.push(clipLine([{ text: `début ${hms(detail.since)} · durée ${fmtDur(Math.max(0, duration))} · ${stateText(detail)}`, color: C.label }], w))
+  out.push(clipLine([{ text: `début ${hms(detail.since)} · durée ${fmtDur(Math.max(0, duration))} · ${lost ? 'fin non vue' : stateText(detail)}`, color: C.label }], w))
   if (agentName) out.push(clipLine([{ text: `sous-agent ${oneLine(agentName)}`, color: C.label }], w))
   out.push([])
   if (detail.hiddenBefore > 0) out.push([{ text: `… ${detail.hiddenBefore} lignes masquées au début`, color: C.label }])
-  if (detail.state === 'running') out.push([{ text: 'sortie disponible à la fin de la commande', color: C.waiting }])
+  if (lost) out.push([{ text: 'sortie non relevée (session inactive)', color: C.waiting }])
+  else if (detail.state === 'running') out.push([{ text: 'sortie disponible à la fin de la commande', color: C.waiting }])
   else if (!detail.lines.length) out.push([{ text: '(aucune sortie)', color: C.label }])
   else for (const l of detail.lines) for (const part of wrap(l, Infinity)) out.push(clipLine([{ text: part, color: C.text }], w))
   return out

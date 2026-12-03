@@ -105,6 +105,21 @@ describe('commandViewLines', () => {
     expect(head({ state: 'running', durationMs: 0, exitCode: undefined })).toMatch(/durée 1m 30s · en cours$/)
   })
 
+  it('session dormante : fin non vue, durée figée à la dernière activité, sortie non relevée', () => {
+    const run: CommandDetail = { ...d, state: 'running', exitCode: undefined, durationMs: 0, lines: [], hiddenBefore: 0 }
+    const t = text(commandViewLines(run, undefined, NOW, 100, NOW - 30_000))
+    expect(t.find((l) => l.startsWith('début'))).toMatch(/^début \d\d:\d\d:\d\d · durée 1m 00s · fin non vue$/)
+    expect(t).toContain('sortie non relevée (session inactive)')
+    expect(t.join(' ')).not.toContain('en cours')
+    expect(t).not.toContain('sortie disponible à la fin de la commande')
+    // la durée ne grandit plus avec l'horloge
+    expect(text(commandViewLines(run, undefined, NOW + 3_600_000, 100, NOW - 30_000)).find((l) => l.startsWith('début'))).toContain('durée 1m 00s')
+    // fin jamais avant le début
+    expect(text(commandViewLines(run, undefined, NOW, 100, NOW - 500_000)).find((l) => l.startsWith('début'))).toContain('durée 0s')
+    // une commande déjà terminée n'est pas modifiée par le paramètre
+    expect(text(commandViewLines(d, undefined, NOW, 100, NOW - 30_000)).find((l) => l.startsWith('début'))).toContain('durée 1m 30s · échec (code 1)')
+  })
+
   it('sortie vide ; séquences de terminal retirées', () => {
     const t = text(commandViewLines({ ...d, hiddenBefore: 0, lines: ['a\u001b]52;c;x\u0007\tb', ''], state: 'ok', exitCode: 0 }, undefined, NOW, 80))
     expect(t.join('\n')).not.toContain('\u001b')

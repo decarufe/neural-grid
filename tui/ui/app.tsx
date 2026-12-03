@@ -92,7 +92,8 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   // Commandes de la session ouverte (liste ou vue d'une commande)
   const cmdSessionId = view.screen.name === 'detail' ? view.screen.id : null
   const cmdSession = cmdSessionId && (view.overlay === 'commands' || view.overlay === 'command') ? snap.store.sessions.get(cmdSessionId) : undefined
-  const cmdList = cmdSession ? commandListFor(commandList(cmdSession), !!cmdSession.info?.dormant, cmdSession.info?.lastActivity ?? cmdSession.lastTs) : { running: [], done: [] }
+  const cmdLastActivity = cmdSession ? cmdSession.info?.lastActivity ?? cmdSession.lastTs : 0
+  const cmdList = cmdSession ? commandListFor(commandList(cmdSession), !!cmdSession.info?.dormant, cmdLastActivity) : { running: [], done: [] }
   const cmdFlat = [...cmdList.running, ...cmdList.done]
   const cmdCursor = Math.min(view.cmdCursor, Math.max(0, cmdFlat.length - 1))
   const openId = view.overlay === 'command' ? view.cmdId : null
@@ -181,7 +182,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     body = view.overlay === 'help' ? helpLines()
       : view.overlay === 'config' ? configLines(snap.settings, snap.forced, view.configCursor, width, snap.configFile)
       : view.overlay === 'commands' ? commandListLines(cmdList, agentName, cmdCursor, now, width, canStop)
-      : view.overlay === 'command' ? (cmdDetail ? commandViewLines(cmdDetail, agentName(('agentId' in cmdDetail ? cmdDetail.agentId : undefined) ?? openCall?.agentId), now, width) : commandLoadingLines())
+      : view.overlay === 'command' ? (cmdDetail ? commandViewLines(cmdDetail, agentName(('agentId' in cmdDetail ? cmdDetail.agentId : undefined) ?? openCall?.agentId), now, width, cmdSession?.info?.dormant ? cmdLastActivity : undefined) : commandLoadingLines())
       : notificationLines(snap.notices, now)
     scrolls = true
   }

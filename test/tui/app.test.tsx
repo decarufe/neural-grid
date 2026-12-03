@@ -175,6 +175,18 @@ describe('App', () => {
     expect(dormant.lastFrame()).toMatch(/TERMINÉES[\s\S]*\? pnpm build/)
   })
 
+  it('session dormante : la vue d’une commande sans fin vue ne dit pas « en cours »', async () => {
+    const feed = fakeFeed(withCommand('s1', { running: true, dormant: true }))
+    feed.commandDetail.mockResolvedValue({ ...DETAIL, state: 'running', lines: [], exitCode: undefined })
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    stdin.write('\r'); await tick(); stdin.write('x'); await tick(); stdin.write('\r'); await tick(); await tick()
+    expect(feed.commandDetail).toHaveBeenCalledWith('s1', 'c2')
+    expect(lastFrame()).toContain('fin non vue')
+    expect(lastFrame()).toContain('sortie non relevée (session inactive)')
+    expect(lastFrame()).not.toContain('sortie disponible à la fin de la commande')
+    expect(lastFrame()).not.toContain('· en cours')
+  })
+
   it('le pied du détail rappelle x, et l’aide la décrit', async () => {
     const { lastFrame, stdin } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
     stdin.write('\r'); await tick()
