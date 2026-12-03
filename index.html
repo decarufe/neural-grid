@@ -38,11 +38,16 @@
 
       <aside class="col left">
         <section class="panel" id="p-credits">
-          <h2><span>AI CREDITS</span><em id="credits-scope">GLOBAL</em></h2>
+          <h2>
+            <span>AI CREDITS</span>
+            <i id="credits-units" class="unit-sel" role="group" aria-label="Unité"><button data-unit="tokens" title="Tokens">TOKENS</button><button data-unit="aiu" title="AIU">AIU</button><button data-unit="usd" title="Dollars US">$</button></i>
+            <em id="credits-scope">GLOBAL</em>
+          </h2>
           <div class="bigstat">
             <div class="big" id="credits-total">0.00</div>
-            <div class="unit">AIU</div>
+            <div class="unit" id="credits-unit">AIU</div>
           </div>
+          <div id="credits-incomplete" class="incomplete hidden"></div>
           <div class="substats">
             <div><label>PREMIUM REQ</label><b id="credits-premium">0</b></div>
             <div><label>BURN /MIN</label><b id="credits-rate">0.00</b></div>
@@ -70,7 +75,7 @@
           </div>
         </section>
               <section class="panel" id="p-models">
-          <h2><span>MODEL MATRIX</span><em>PAR CRÉDITS</em></h2>
+          <h2><span>MODEL MATRIX</span><em id="models-unit">PAR AIU</em></h2>
           <div class="donut-wrap">
             <canvas id="c-models" class="gauge" width="100" height="100"></canvas>
             <div id="models-list" class="models-list"></div>

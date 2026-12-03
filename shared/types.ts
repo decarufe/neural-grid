@@ -1,4 +1,5 @@
 // Types partagés entre le processus principal (Electron) et le renderer.
+import type { Pricing } from './pricing'
 
 export type Category = 'command' | 'edit' | 'read' | 'skill' | 'mcp' | 'subagent' | 'web' | 'system'
 
@@ -210,9 +211,16 @@ export interface NeuralApi {
   onEstimates(cb: (list: EstimateInfo[]) => void): () => void
   onMode(cb: (mode: 'live' | 'demo') => void): () => void
   onSys(cb: (m: SysMetrics) => void): () => void
+  /** tarifs partagés (`pricing.json`), envoyés au démarrage du renderer et à chaque changement du fichier */
+  onPricing(cb: (p: Pricing) => void): () => void
   setMode(mode: 'auto' | 'demo'): void
   setDemoSpeed(speed: number): void
   setConfig(cfg: AppConfig): void
+  /**
+   * Enregistre les tarifs dans `pricing.json`. `userModels` : modèles Claude dont l'utilisateur a modifié le tarif ;
+   * ils gardent ce tarif face au cache de Claude Code (`additionalModelCostsCache`).
+   */
+  setPricing(p: Pricing, userModels?: string[]): void
   /** liste des sessions présentes sur le disque, avec leur état de suivi */
   listSessions(): Promise<AvailableSession[]>
   /** relit le contenu disponible (nouvelles sessions, plan, objectifs) puis renvoie la liste */

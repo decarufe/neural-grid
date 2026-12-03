@@ -141,3 +141,11 @@
 .st-sess.hidden .sb { color: var(--red); border-color: var(--red); }
 .st-sess.hidden .sn, .st-sess.off .sn { opacity: 0.55; }
 .st-sess .sa, .st-sess .sz { color: var(--dim); font-size: 10px; text-align: right; }
+.st-price { width: 96px; box-sizing: border-box; background: #06121c; color: var(--text); border: 1px solid var(--line); padding: 4px 6px; font: 11px var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.st-price.bad { border-color: var(--red); color: #ffb3bd; }
+.st-rates { display: flex; flex-direction: column; border: 1px solid var(--line); margin-top: 4px; }
+.st-rate { display: grid; grid-template-columns: 1fr repeat(5, 78px); gap: 8px; align-items: center; padding: 4px 10px; border-bottom: 1px solid rgba(0, 240, 255, 0.07); }
+.st-rate.head { color: var(--dim); font-size: 9px; letter-spacing: 1px; line-height: 1.3; }
+.st-rate.head span:not(:first-child) { text-align: right; }
+.st-rate .sn { color: #fff; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.st-rate .st-price { width: 100%; }

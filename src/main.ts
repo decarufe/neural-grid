@@ -177,6 +177,11 @@ if (api) {
   })
   api.onEvents(ingest)
   api.onSys((m) => store.machine.onSys(m))
+  // Le HUD garde les derniers tarifs reçus (défauts avant le premier envoi)
+  api.onPricing((p) => {
+    hud.pricing = p
+    settingsPanel.setPricing(p)
+  })
   api.onEstimates((list) => {
     store.setEstimates(list)
     alerts.onEstimates(list)

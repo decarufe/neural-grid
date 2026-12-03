@@ -1,4 +1,5 @@
 import type { Category } from '../shared/types'
+import { UNITS, type Unit } from './cost'
 
 // ---------- événements sonores ----------
 
@@ -173,6 +174,10 @@ export interface Settings {
     /** autorise l'appel en ligne de la jauge d'utilisation Claude */
     online: boolean
   }
+  cost: {
+    /** unité de consommation affichée : tokens, AIU ou $ */
+    unit: Unit
+  }
 }
 
 export const CLAUDE_MODES = ['auto', 'api', 'subscription'] as const
@@ -214,7 +219,8 @@ export function defaultSettings(): Settings {
     },
     sessions: { maxSessions: 5, retentionMin: 60, autoDiscover: true, pinned: [], hidden: [] },
     ai: { estimate: true },
-    claude: { enabled: true, mode: 'auto', online: true }
+    claude: { enabled: true, mode: 'auto', online: true },
+    cost: { unit: 'aiu' }
   }
 }
 
@@ -325,7 +331,19 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.claude.enabled = bool(cl.enabled, s.claude.enabled)
   s.claude.mode = (CLAUDE_MODES as readonly string[]).includes(cl.mode) ? (cl.mode as ClaudeMode) : s.claude.mode
   s.claude.online = bool(cl.online, s.claude.online)
+
+  const co = obj(r.cost)
+  s.cost.unit = (UNITS as string[]).includes(co.unit) ? (co.unit as Unit) : s.cost.unit
   return s
+}
+
+/** Prix saisi dans les réglages : vide → `null` (aucun prix), nombre ≥ 0 (virgule acceptée) → nombre, sinon `undefined` (refusé). */
+export function parsePrice(text: string): number | null | undefined {
+  const t = text.trim().replace(',', '.')
+  if (t === '') return null
+  if (!/^\d+(\.\d*)?$|^\.\d+$/.test(t)) return undefined
+  const n = Number(t)
+  return Number.isFinite(n) ? n : undefined
 }
 
 /** Suit (épingle) ou retire (masque) des sessions : une session ne peut être à la fois épinglée et masquée. */

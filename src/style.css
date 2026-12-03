@@ -66,6 +66,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .tab.working .dot { animation: blink 1s steps(2) infinite; }
 .tab .t2 { display: flex; justify-content: space-between; font-size: 10px; color: var(--dim); margin-top: 2px; gap: 8px; white-space: nowrap; }
 .tab .t2 b { color: var(--c); font-weight: 500; }
+.tab.global { max-width: 300px; }
 .tab .t1 b.src, .tt-head b.src { display: inline; flex: none; font: 600 9px var(--display); letter-spacing: 1px; color: var(--dim); border: 1px solid currentColor; border-radius: 2px; padding: 0 3px; }
 .tt-head b.src { margin-right: 6px; word-break: normal; }
 .tab .bar { height: 2px; margin-top: 4px; background: rgba(255, 255, 255, 0.08); }
@@ -136,6 +137,14 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .bigstat { display: flex; align-items: baseline; gap: 8px; }
 .big { font: 700 28px var(--display); color: #fff; text-shadow: 0 0 6px rgba(255, 179, 0, 0.45); letter-spacing: 1px; }
 .unit { color: var(--amber); font-size: 12px; letter-spacing: 3px; }
+.unit-sel { display: flex; font-style: normal; align-self: center; }
+.unit-sel button { font: 600 9px var(--display); letter-spacing: 1px; color: var(--dim); background: transparent; border: 1px solid var(--line); padding: 1px 6px; cursor: pointer; }
+.unit-sel button + button { border-left: none; }
+.unit-sel button:hover { color: var(--text); }
+.unit-sel button.on { color: #02040a; background: var(--amber); border-color: var(--amber); }
+.big.hint { font: 600 12px var(--mono); letter-spacing: 0.5px; color: var(--amber); text-shadow: none; }
+.incomplete { font-size: 10px; color: var(--amber); letter-spacing: 0.5px; cursor: help; }
+.incomplete.hidden { display: none; }
 .substats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 3px 0 4px; }
 .substats div, .ops div { display: flex; flex-direction: column; }
 label { font-size: 9px; letter-spacing: 1.5px; color: var(--dim); }

@@ -3,7 +3,12 @@ import type { SettingsStore } from '../settings'
 import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
 import { hmDay, hms } from '../../shared/format'
-import { aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, tokenFlux } from '../derive'
+import { aggregateTools, creditTotals, globalEstimate, projectedCost, tokenFlux } from '../derive'
+import { DEFAULT_PRICING, type Pricing } from '../../shared/pricing'
+import {
+  AIU_PRICE_HINT, UNITS, aiuPriceMissing, costTotals, excludedSessions, formatAmount, formatTotal, incompleteText, modelAmounts,
+  sessionAmount, unitLabel, type ClaudeMode, type Unit
+} from '../cost'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const ICON: Record<string, string> = { command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·' }
@@ -58,16 +63,21 @@ function runningList(s: SessionState, now: number): string {
   return `<div class="running"><div class="run-h">${EQ}EN EXÉCUTION <b>${items.length}</b></div>${rows}${more}</div>`
 }
 
-/** Interpolation douce pour les gros chiffres. */
+/** Interpolation douce pour les gros chiffres ; `snap` saute directement à la cible (changement d'unité). */
 class Tween {
   private v = 0
-  constructor(private el: HTMLElement, private digits = 2) {}
-  set(target: number) {
-    this.v += (target - this.v) * 0.25
-    if (Math.abs(target - this.v) < 10 ** -this.digits) this.v = target
-    this.el.textContent = this.v.toFixed(this.digits)
+  constructor(private el: HTMLElement) {}
+  set(target: number, format: (v: number) => string, snap = false) {
+    this.v = snap ? target : this.v + (target - this.v) * 0.25
+    if (Math.abs(target - this.v) < Math.max(0.005, Math.abs(target) * 1e-4)) this.v = target
+    this.el.textContent = format(this.v)
   }
 }
+
+/** Facturation Claude : inconnue tant que la jauge d'utilisation ne la détecte pas. */
+const CLAUDE_MODE: ClaudeMode = 'unknown'
+/** Légende de l'unité à côté du total (le montant en $ porte déjà son symbole). */
+const UNIT_CAPTION: Record<Unit, string> = { tokens: 'TOKENS', aiu: 'AIU', usd: 'USD' }
 
 export { hms }
 
@@ -88,7 +98,11 @@ export class Hud {
   onFocus?: (id: string | null) => void
   /** clic droit sur la tuile d'une session */
   onSessionMenu?: (id: string, x: number, y: number) => void
-  private credits = new Tween($('credits-total'), 2)
+  private credits = new Tween($('credits-total'))
+  /** unité du dernier total animé ; null après un texte (—, invite) pour repartir sans animation */
+  private creditsUnit: Unit | null = null
+  /** tarifs partagés, reçus du processus principal */
+  pricing: Pricing = DEFAULT_PRICING
   private tabsHtml = ''
   private estHtml = ''
   private todosHtml = ''
@@ -108,6 +122,10 @@ export class Hud {
       if (!tab?.dataset.id) return // onglet GLOBAL : pas de menu
       e.preventDefault()
       this.onSessionMenu?.(tab.dataset.id, e.clientX, e.clientY)
+    })
+    $('credits-units').addEventListener('click', (e) => {
+      const unit = ((e.target as HTMLElement).closest('button') as HTMLElement | null)?.dataset.unit
+      if (unit && (UNITS as string[]).includes(unit)) this.settings.update((s) => (s.cost.unit = unit as Unit))
     })
     $('estimate').addEventListener('click', (e) => {
       const row = (e.target as HTMLElement).closest('.erow') as HTMLElement | null
@@ -152,11 +170,16 @@ export class Hud {
   }
 
   private renderTabs(all: SessionState[]) {
-    const totalCredits = all.reduce((a, s) => a + s.credits, 0)
+    const unit = this.settings.value.cost.unit
+    const total = costTotals(all, unit, this.pricing, CLAUDE_MODE, Date.now()).total
+    // Total partiel : la marque remplace le nombre de sessions, les sessions exclues sont nommées au survol
+    const count = total.excluded.length
+      ? `<span class="incomplete" title="${esc(total.excluded.join(', '))}">${incompleteText(total.excluded.length)}</span>`
+      : `<span>${all.length} sessions</span>`
     const parts = [
       `<div class="tab global ${this.focus ? '' : 'active'}" data-id="" style="--c:#e8fbff"><span class="key">ESC</span>
         <div class="t1"><span class="dot"></span>GLOBAL</div>
-        <div class="t2"><span>${all.length} sessions</span><b>${totalCredits.toFixed(1)}</b></div></div>`
+        <div class="t2">${count}<b>${formatTotal(total, all.length, unit)}</b></div></div>`
     ]
     const now = Date.now()
     all.forEach((s, i) => {
@@ -167,7 +190,7 @@ export class Hud {
       parts.push(`<div class="tab ${state} ${badge ? 'busy-on' : ''} ${wait ? 'alert' : ''} ${this.focus === s.id ? 'active' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
         <span class="key">${i < 9 ? i + 1 : ''}</span>
         <div class="t1"><span class="dot"></span><b class="src">${SOURCE_BADGE[sourceOf(s.id)]}</b>${esc(s.name)}</div>
-        <div class="t2"><span>${badge}${esc(s.model || '…')}</span><b>${s.credits.toFixed(2)}</b></div>
+        <div class="t2"><span>${badge}${esc(s.model || '…')}</span><b>${formatAmount(sessionAmount(s, unit, this.pricing, CLAUDE_MODE), unit)}</b></div>
         <div class="bar ${!p && sourceOf(s.id) === 'claude' ? 'none' : ''}"><i style="width:${Math.round((p?.ratio ?? 0) * 100)}%"></i></div></div>`)
     })
     const html = parts.join('')
@@ -178,11 +201,29 @@ export class Hud {
   }
 
   private renderCredits(sessions: SessionState[], now: number) {
+    const unit = this.settings.value.cost.unit
+    const cost = costTotals(sessions, unit, this.pricing, CLAUDE_MODE, now)
+    for (const b of $('credits-units').querySelectorAll<HTMLElement>('button')) b.classList.toggle('on', b.dataset.unit === unit)
+    $('credits-unit').textContent = UNIT_CAPTION[unit]
+    // Aucune session convertible : « — », ou l'invite à régler le prix d'un AIU si c'est lui qui manque
+    const big = $('credits-total')
+    const empty = sessions.length > 0 && cost.total.excluded.length >= sessions.length
+    const hint = empty && aiuPriceMissing(sessions, unit, this.pricing, CLAUDE_MODE)
+    big.classList.toggle('hint', hint)
+    if (empty) big.textContent = hint ? AIU_PRICE_HINT : '—'
+    else this.credits.set(cost.total.value, (v) => formatAmount({ value: v, estimated: cost.total.estimated }, unit), unit !== this.creditsUnit)
+    this.creditsUnit = empty ? null : unit
+    const excluded = excludedSessions(cost)
+    const mark = $('credits-incomplete')
+    mark.classList.toggle('hidden', !excluded.length)
+    mark.textContent = excluded.length ? incompleteText(excluded.length) : ''
+    mark.title = excluded.join(', ')
+    $('credits-premium').textContent = fmtPremium(cost.premium)
+    $('credits-rate').textContent = formatTotal(cost.ratePerMin, sessions.length, unit)
+
+    // Courbe : historique des crédits (AIU), quelle que soit l'unité affichée
     const totals = creditTotals(sessions, now)
     const nano = totals.credits * 1e9
-    this.credits.set(totals.credits)
-    $('credits-premium').textContent = fmtPremium(totals.premium)
-    $('credits-rate').textContent = totals.ratePerMin.toFixed(2)
 
     // Projection : crédits supplémentaires d'ici la fin estimée de chaque session
     let until = now
@@ -192,7 +233,7 @@ export class Hud {
       until = Math.max(until, now + p.etaMs)
     }
     const projectedExtra = totals.projected != null ? totals.projected * 1e9 - nano : 0
-    $('credits-proj').textContent = until > now && totals.projected != null ? totals.projected.toFixed(1) : '—'
+    $('credits-proj').textContent = formatTotal(cost.projected, sessions.length, unit)
 
     const first = Math.min(...sessions.map((s) => s.credit[0]?.t ?? now), now)
     // Fenêtre : depuis le premier crédit (max 3 h), au moins 10 min
@@ -244,14 +285,20 @@ export class Hud {
   }
 
   private renderModels(sessions: SessionState[]) {
-    const list = aggregateModels(sessions)
-    const useNano = list.some((v) => v.nano > 0)
+    const unit = this.settings.value.cost.unit
+    const list = modelAmounts(sessions, unit, this.pricing, CLAUDE_MODE)
+    const sum = list.reduce((a, v) => a + (v.amount.value ?? 0), 0)
     const colors = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c']
-    const slices = list.map((v, i) => ({ value: useNano ? v.nano : v.calls, color: colors[i % colors.length] }))
+    const slices = list.map((v, i) => ({ value: v.amount.value ?? 0, color: colors[i % colors.length] }))
     drawDonut($('c-models') as HTMLCanvasElement, slices, String(list.length), (performance.now() - this.start) / 1000)
+    $('models-unit').textContent = `PAR ${unitLabel(unit)}`
+    // Part en % seulement pour un modèle tarifé ; un modèle sans tarif affiche « — »
     $('models-list').innerHTML = list
       .slice(0, 6)
-      .map((v, i) => `<div class="row" style="--c:${colors[i % colors.length]}"><span>${esc(v.model)}</span><b>${Math.round(v.share * 100)}% · ${v.calls}</b></div>`)
+      .map((v, i) => {
+        const share = v.amount.value != null && sum > 0 ? ` · ${Math.round((v.amount.value / sum) * 100)}%` : ''
+        return `<div class="row" style="--c:${colors[i % colors.length]}"><span>${esc(v.model)}</span><b>${formatAmount(v.amount, unit)}${share}</b></div>`
+      })
       .join('')
   }
 

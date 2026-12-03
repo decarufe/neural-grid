@@ -11,6 +11,7 @@ import { createContext, normalize } from '../electron/normalize'
 import { LineTailer } from '../electron/tail'
 import { parsePlan, ProgressEstimator } from '../electron/progress'
 import { TOOL_STALE_MS } from '../shared/activity'
+import { defaultSettings, parsePrice, sanitizeSettings } from '../src/settings'
 
 const MCP = ['Context7', 'playwright', 'azure-devops']
 
@@ -457,5 +458,30 @@ describe('classifyTool : outils Claude Code', () => {
   })
   it('Agent est libellé par son type de sous-agent', () => {
     expect(classifyTool('Agent', { subagent_type: 'Explore' }).label).toBe('Explore')
+  })
+})
+
+describe('réglages : unité et tarifs', () => {
+  it('les réglages par défaut contiennent l’unité AIU et Claude activé', () => {
+    expect(defaultSettings().cost).toEqual({ unit: 'aiu' })
+    expect(defaultSettings().claude).toEqual({ enabled: true, mode: 'auto', online: true })
+  })
+  it('sanitizeSettings garde une unité connue et rejette le reste', () => {
+    expect(sanitizeSettings({ cost: { unit: 'usd' } }).cost).toEqual({ unit: 'usd' })
+    expect(sanitizeSettings({ cost: { unit: 'tokens' } }).cost).toEqual({ unit: 'tokens' })
+    expect(sanitizeSettings({ cost: { unit: 'eur' } }).cost).toEqual({ unit: 'aiu' })
+    expect(sanitizeSettings({ cost: 'usd' }).cost).toEqual({ unit: 'aiu' })
+    expect(sanitizeSettings({}).cost).toEqual({ unit: 'aiu' })
+  })
+  it('parsePrice : vide → aucun prix, virgule décimale acceptée, négatif ou texte refusé', () => {
+    expect(parsePrice('')).toBeNull()
+    expect(parsePrice('   ')).toBeNull()
+    expect(parsePrice('0.04')).toBe(0.04)
+    expect(parsePrice(' 1,5 ')).toBe(1.5)
+    expect(parsePrice('0')).toBe(0)
+    expect(parsePrice('-1')).toBeUndefined()
+    expect(parsePrice('abc')).toBeUndefined()
+    expect(parsePrice('1.2.3')).toBeUndefined()
+    expect(parsePrice('Infinity')).toBeUndefined()
   })
 })

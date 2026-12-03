@@ -138,3 +138,57 @@ export function formatAmount(a: { value: number | null; estimated: boolean }, un
 export function unitLabel(unit: Unit): string {
   return unit === 'tokens' ? 'TOKENS' : unit === 'aiu' ? 'AIU' : '$'
 }
+
+/**
+ * Part de chaque modèle dans l'unité, toutes sessions confondues ; triée par valeur décroissante, `null` (sans tarif)
+ * en dernier. AIU Copilot CLI : crédits déclarés par réponse ; requêtes premium VS Code : réparties selon les appels.
+ */
+export function modelAmounts(sessions: SessionState[], unit: Unit, p: Pricing, mode: ClaudeMode): { model: string; amount: Amount }[] {
+  const out = new Map<string, Amount>()
+  for (const s of sessions) {
+    const source = sourceOf(s.id)
+    let calls = 0
+    for (const v of s.models.values()) calls += v.calls
+    for (const [model, b] of s.cost.byModel) {
+      const m = s.models.get(model)
+      const premium = calls ? (s.premiumTotal * (m?.calls ?? 0)) / calls : 0
+      const acc: CostAcc = { nano: m?.nano ?? 0, premium, byModel: new Map([[model, b]]) }
+      const a = accAmount(acc, source, unit, p, mode)
+      const prev = out.get(model)
+      out.set(
+        model,
+        prev
+          ? { value: prev.value == null || a.value == null ? null : prev.value + a.value, estimated: prev.estimated || a.estimated }
+          : a
+      )
+    }
+  }
+  return [...out]
+    .map(([model, amount]) => ({ model, amount }))
+    .sort((x, y) => (x.amount.value == null ? 1 : 0) - (y.amount.value == null ? 1 : 0) || (y.amount.value ?? 0) - (x.amount.value ?? 0))
+}
+
+/** Sessions exclues d'au moins un total (consommation, rythme, projection) : même décompte que la TUI. */
+export function excludedSessions(c: CostTotals): string[] {
+  return [...new Set([...c.total.excluded, ...c.ratePerMin.excluded, ...(c.projected?.excluded ?? [])])]
+}
+
+/** Marque d'un total partiel. */
+export function incompleteText(n: number): string {
+  return `incomplet · ${n} session${n > 1 ? 's' : ''} sans tarif`
+}
+
+/** Texte d'un total de `count` sessions : `—` sans total ou quand aucune session n'a de montant. */
+export function formatTotal(t: Total | null, count: number, unit: Unit): string {
+  if (!t || (count > 0 && t.excluded.length >= count)) return '—'
+  return formatAmount(t, unit)
+}
+
+export const AIU_PRICE_HINT = "Réglez le prix d'un AIU pour convertir"
+
+/** Vrai si le prix d'un AIU manque et qu'il rendrait convertible au moins une session aujourd'hui sans montant. */
+export function aiuPriceMissing(sessions: SessionState[], unit: Unit, p: Pricing, mode: ClaudeMode): boolean {
+  if (unit === 'tokens' || p.aiuUsd != null) return false
+  const priced = { ...p, aiuUsd: 1 }
+  return sessions.some((s) => sessionAmount(s, unit, p, mode).value == null && sessionAmount(s, unit, priced, mode).value != null)
+}

@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { NeuralEvent, ProgressInfo } from '../shared/types'
 import { DEFAULT_PRICING, type Pricing } from '../shared/pricing'
 import { SessionState } from '../src/state'
-import { costTotals, formatAmount, sessionAmount, sessionRate, unitLabel, UNITS } from '../src/cost'
+import {
+  AIU_PRICE_HINT, aiuPriceMissing, costTotals, excludedSessions, formatAmount, formatTotal, incompleteText, modelAmounts, sessionAmount,
+  sessionRate, unitLabel, UNITS
+} from '../src/cost'
 
 const NOW = 1_000_000_000
 const P: Pricing = { ...DEFAULT_PRICING, aiuUsd: 0.01, premiumUsd: 0.04 }
@@ -153,5 +156,78 @@ describe('affichage', () => {
   it('unités et libellés', () => {
     expect(UNITS).toEqual(['tokens', 'aiu', 'usd'])
     expect(UNITS.map(unitLabel)).toEqual(['TOKENS', 'AIU', '$'])
+  })
+})
+
+describe('modelAmounts', () => {
+  it('modelAmounts : part de chaque modèle dans l’unité, modèles sans tarif en dernier', () => {
+    const s = new SessionState('cc:1', 0)
+    s.apply(usage({ model: 'claude-mystery-9', input: 10 }))
+    s.apply(usage({ input: 1_000_000 }))
+    expect(modelAmounts([s], 'usd', P, 'api')).toEqual([
+      { model: 'claude-opus-5-5', amount: { value: expect.closeTo(4, 6), estimated: false } },
+      { model: 'claude-mystery-9', amount: { value: null, estimated: false } }
+    ])
+    expect(modelAmounts([s], 'tokens', P, 'api')).toEqual([
+      { model: 'claude-opus-5-5', amount: { value: 1_000_000, estimated: false } },
+      { model: 'claude-mystery-9', amount: { value: 10, estimated: false } }
+    ])
+  })
+  it('cumule un modèle sur plusieurs sessions, trie par valeur décroissante, AIU Copilot par modèle', () => {
+    const a = new SessionState('cc:a', 0); a.apply(usage({ input: 250_000 })) // 1 $ → 100 AIU
+    const b = new SessionState('cc:b', 0); b.apply(usage({ input: 250_000 }))
+    const c = new SessionState('abc', 0)
+    c.apply(usage({ model: 'gpt-5', nanoAiu: 300e9 })); c.apply(usage({ model: 'gpt-5-mini', nanoAiu: 1e9 }))
+    expect(modelAmounts([a, b, c], 'aiu', P, 'api')).toEqual([
+      { model: 'gpt-5', amount: { value: 300, estimated: false } },
+      { model: 'claude-opus-5-5', amount: { value: expect.closeTo(200, 6), estimated: true } },
+      { model: 'gpt-5-mini', amount: { value: 1, estimated: false } }
+    ])
+  })
+  it('VS Code : requêtes premium réparties selon les appels de chaque modèle', () => {
+    const v = new SessionState('vsc:1', 0)
+    v.apply(usage({ model: 'gpt-5', premium: 3 })); v.apply(usage({ model: 'gpt-5' })); v.apply(usage({ model: 'gpt-4o', premium: 1 }))
+    expect(modelAmounts([v], 'usd', P, 'api')).toEqual([
+      { model: 'gpt-5', amount: { value: expect.closeTo(0.16 * 2 / 3, 9), estimated: true } },
+      { model: 'gpt-4o', amount: { value: expect.closeTo(0.16 / 3, 9), estimated: true } }
+    ])
+  })
+  it('modèle sans tarif à zéro token : 0, pas —', () => {
+    const s = new SessionState('cc:1', 0); s.apply(usage({ model: '<synthetic>' }))
+    expect(modelAmounts([s], 'usd', P, 'api')).toEqual([{ model: '<synthetic>', amount: { value: 0, estimated: false } }])
+  })
+})
+
+describe('panneau AI CREDITS', () => {
+  it('sessions exclues : union du total, du rythme et de la projection, comme la TUI', () => {
+    const v = new SessionState('vsc:1', 0); v.project = 'chat'
+    v.apply(usage({ model: 'gpt-5', premium: 2 })); v.progress = eta('vsc:1', 60_000)
+    const b = new SessionState('cc:b', 0); b.project = 'beta'; b.apply(usage({ model: 'claude-mystery-9', input: 10 }))
+    const t = costTotals([v, b], 'usd', P, 'api', NOW)
+    expect(excludedSessions(t).sort()).toEqual(['beta', 'chat'])
+  })
+  it('texte de la marque incomplet', () => {
+    expect(incompleteText(1)).toBe('incomplet · 1 session sans tarif')
+    expect(incompleteText(3)).toBe('incomplet · 3 sessions sans tarif')
+  })
+  it('formatTotal : — quand aucune session n’a de montant, ≈ sur un total partiel, — sans projection', () => {
+    expect(formatTotal({ value: 0, estimated: true, excluded: ['a', 'b'] }, 2, 'usd')).toBe('—')
+    expect(formatTotal({ value: 4, estimated: true, excluded: ['b'] }, 2, 'usd')).toBe('≈$4.00')
+    expect(formatTotal({ value: 2, estimated: false, excluded: [] }, 1, 'aiu')).toBe('2.00')
+    expect(formatTotal({ value: 0, estimated: false, excluded: [] }, 0, 'aiu')).toBe('0.00')
+    expect(formatTotal(null, 2, 'aiu')).toBe('—')
+  })
+  it('aiuPriceMissing : vrai seulement si un prix d’AIU rendrait une session convertible', () => {
+    const noAiu = { ...P, aiuUsd: null }
+    const a = new SessionState('cc:a', 0); a.apply(usage({ input: 1_000 }))
+    const m = new SessionState('cc:m', 0); m.apply(usage({ model: 'claude-mystery-9', input: 10 }))
+    const c = new SessionState('abc', 0); c.apply(usage({ model: 'gpt-5', nanoAiu: 1e9 }))
+    expect(aiuPriceMissing([a], 'aiu', noAiu, 'unknown')).toBe(true)
+    expect(aiuPriceMissing([a], 'usd', noAiu, 'unknown')).toBe(false)
+    expect(aiuPriceMissing([m], 'aiu', noAiu, 'unknown')).toBe(false)
+    expect(aiuPriceMissing([c], 'usd', noAiu, 'unknown')).toBe(true)
+    expect(aiuPriceMissing([a, c], 'tokens', noAiu, 'unknown')).toBe(false)
+    expect(aiuPriceMissing([a], 'aiu', P, 'unknown')).toBe(false)
+    expect(AIU_PRICE_HINT).toBe("Réglez le prix d'un AIU pour convertir")
   })
 })

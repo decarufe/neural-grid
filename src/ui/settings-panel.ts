@@ -1,9 +1,10 @@
 import type { AvailableSession, NeuralApi } from '../../shared/types'
+import { DEFAULT_PRICING, type ModelRate, type Pricing } from '../../shared/pricing'
 import type { AlertManager } from '../alerts'
 import type { SoundEngine } from '../audio'
 import {
   CATEGORIES, CATEGORY_LABELS, EVENTS, NODE_LABELS, NODE_TYPES, OPS_IDS, OPS_LABELS, PANEL_IDS, PANEL_LABELS, SEVERITY_COLOR, SEVERITY_LABEL,
-  RETENTION_STEPS, SOUND_IDS, SOUND_LABELS, retentionText, setSessionsTracked, type Settings, type SettingsStore
+  RETENTION_STEPS, SOUND_IDS, SOUND_LABELS, parsePrice, retentionText, setSessionsTracked, type Settings, type SettingsStore
 } from '../settings'
 
 type Path = (string | number)[]
@@ -15,8 +16,14 @@ const TABS = [
   { id: 'display', label: 'AFFICHAGE' },
   { id: 'nodes', label: 'NŒUDS' },
   { id: 'sessions', label: 'SESSIONS' },
+  { id: 'pricing', label: 'TARIFS' },
   { id: 'colors', label: 'COULEURS' }
 ] as const
+
+/** Colonnes du tableau des tarifs Claude, en $ par million de tokens. */
+const RATE_COLUMNS: [keyof ModelRate, string][] = [
+  ['input', 'Entrée'], ['output', 'Sortie'], ['cacheWrite5m', 'Écriture cache 5 min'], ['cacheWrite1h', 'Écriture cache 1 h'], ['cacheRead', 'Lecture cache']
+]
 type TabId = (typeof TABS)[number]['id']
 
 function agoText(ts: number): string {
@@ -60,6 +67,11 @@ export class SettingsPanel {
   private sessionFilter = ''
   private sessionTimer: ReturnType<typeof setInterval> | undefined
 
+  /** tarifs partagés (`pricing.json`), reçus du processus principal */
+  private pricing: Pricing = DEFAULT_PRICING
+  /** tarifs affichés par l'onglet Tarifs : un renvoi identique (écho d'une sauvegarde) ne le reconstruit pas */
+  private shownPricing = ''
+
   constructor(
     private root: HTMLElement,
     private store: SettingsStore,
@@ -99,6 +111,12 @@ export class SettingsPanel {
   toggle() {
     if (this.isOpen) this.close()
     else this.open()
+  }
+
+  /** Nouveaux tarifs reçus : l'onglet Tarifs ouvert se met à jour s'ils diffèrent de ceux affichés. */
+  setPricing(p: Pricing) {
+    this.pricing = p
+    if (this.isOpen && this.tab === 'pricing' && JSON.stringify(p) !== this.shownPricing) this.renderBody()
   }
 
   private build() {
@@ -147,6 +165,7 @@ export class SettingsPanel {
       display: () => this.display(),
       nodes: () => this.nodes(),
       sessions: () => this.sessions(),
+      pricing: () => this.pricingTab(),
       colors: () => this.colors()
     }
     this.body.replaceChildren(...(sections[this.tab]().filter(Boolean) as Node[]))
@@ -408,6 +427,51 @@ export class SettingsPanel {
     // La liste suit le disque tant que l'onglet est ouvert (nouvelle session, activité)
     this.sessionTimer = setInterval(() => void load(false), 6000)
     return [toolbar, filter, info, list]
+  }
+
+  /** Champ de prix, validé quand la saisie se termine ; une valeur refusée reste marquée et n'est pas enregistrée. */
+  private priceInput(value: number | null, allowEmpty: boolean, commit: (v: number | null) => void): HTMLInputElement {
+    const input = h('input', { type: 'text', inputmode: 'decimal', spellcheck: 'false', class: 'st-price' })
+    input.value = value == null ? '' : String(value)
+    input.addEventListener('change', () => {
+      const v = parsePrice(input.value)
+      const ok = v !== undefined && (allowEmpty || v !== null)
+      input.classList.toggle('bad', !ok)
+      input.title = ok ? '' : allowEmpty ? 'Nombre positif, ou vide pour aucun prix' : 'Nombre positif'
+      if (ok) commit(v)
+    })
+    return input
+  }
+
+  /** Enregistre les tarifs ; `models` : modèles Claude modifiés, qui garderont ce tarif face au cache de Claude Code. */
+  private savePricing(next: Pricing, models: string[] = []) {
+    this.pricing = next
+    this.shownPricing = JSON.stringify(next)
+    this.api?.setPricing(next, models)
+  }
+
+  private pricingTab(): Child[] {
+    const p = this.pricing
+    this.shownPricing = JSON.stringify(p)
+    const rate = (model: string, key: keyof ModelRate) =>
+      this.priceInput(p.claude[model][key], false, (v) => {
+        const claude = { ...this.pricing.claude, [model]: { ...this.pricing.claude[model], [key]: v as number } }
+        this.savePricing({ ...this.pricing, claude }, [model])
+      })
+    const head = h('div', { class: 'st-rate head' }, h('span', {}, 'Modèle'), ...RATE_COLUMNS.map(([, label]) => h('span', {}, label)))
+    const rows = Object.keys(p.claude)
+      .sort()
+      .map((model) => h('div', { class: 'st-rate' }, h('span', { class: 'sn', title: model }, model), ...RATE_COLUMNS.map(([key]) => rate(model, key))))
+    return [
+      this.title('Tarifs'),
+      h('div', { class: 'st-note' }, 'Partagés avec la TUI (pricing.json dans ~/.neural-grid ou $NEURAL_GRID_HOME) ; ils convertissent la consommation entre tokens, AIU et $.'),
+      this.row('Prix d’un AIU', 'En $ ; vide = aucun prix (les conversions AIU ↔ $ affichent —)', this.priceInput(p.aiuUsd, true, (v) => this.savePricing({ ...this.pricing, aiuUsd: v }))),
+      this.row('Prix d’une requête premium', 'En $ par requête premium Copilot supplémentaire ; vide = aucun prix', this.priceInput(p.premiumUsd, true, (v) => this.savePricing({ ...this.pricing, premiumUsd: v }))),
+      this.title('Modèles Claude'),
+      h('div', { class: 'st-note' }, '$ par million de tokens. Un tarif modifié ici l’emporte sur celui que Claude Code garde en cache (~/.claude.json).'),
+      h('div', { class: 'st-rates' }, head, ...rows),
+      this.api ? null : h('div', { class: 'st-note' }, 'Enregistrement indisponible hors de l’application.')
+    ]
   }
 
   private colors(): Child[] {

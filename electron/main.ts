@@ -6,12 +6,17 @@ import { claudeRoot } from './claudeCode'
 import { SessionManager, type WatcherSink } from './watcher'
 import { DemoEngine } from './demo'
 import { SysMonitor } from './sysmon'
+import { loadPricing, savePricing, watchPricing } from './pricing'
+import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../shared/pricing'
 
 const sys = new SysMonitor()
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let requested: 'auto' | 'demo' = process.env.NEURAL_DEMO === '1' ? 'demo' : 'auto'
 let current: 'live' | 'demo' | null = null
+/** Derniers tarifs lus dans `pricing.json` (défauts tant que la lecture n'a pas abouti). */
+let pricing: Pricing = DEFAULT_PRICING
+let stopPricing: (() => void) | null = null
 
 // File d'attente d'événements envoyée par lots de 50 ms.
 let queue: NeuralEvent[] = []
@@ -58,6 +63,11 @@ function claudeConfig(v: unknown): NonNullable<AppConfig['claude']> {
   return { enabled: o.enabled !== false, mode, online: o.online !== false }
 }
 const demo = new DemoEngine(makeSink('demo'))
+
+function setPricing(p: Pricing) {
+  pricing = p
+  send('neural:pricing', p)
+}
 
 function setCurrent(mode: 'live' | 'demo') {
   if (current === mode) return
@@ -186,6 +196,7 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
       current = null
       evaluateMode()
       if (sys.last) send('neural:sys', sys.last)
+      send('neural:pricing', pricing)
     })
     ipcMain.on('neural:set-mode', (_e, m: 'auto' | 'demo') => {
       requested = m === 'demo' ? 'demo' : 'auto'
@@ -203,6 +214,17 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
           hidden: Array.isArray(c.hidden) ? c.hidden : [],
           claude: claudeConfig(c.claude)
         })
+    })
+    // Tarifs modifiés dans les réglages : normalisés puis écrits ; la relecture renvoie l'état du fichier au renderer.
+    // Les écritures passent l'une après l'autre : chacune relit la liste userModels laissée par la précédente.
+    let saving = Promise.resolve()
+    ipcMain.on('neural:set-pricing', (_e, p: unknown, userModels: unknown) => {
+      const models = Array.isArray(userModels) ? userModels.filter((m): m is string => typeof m === 'string') : []
+      saving = saving
+        .then(() => savePricing(normalizePricing(p), undefined, models))
+        .then(() => loadPricing())
+        .then(setPricing)
+        .catch((err) => console.error('[neural] tarifs non enregistrés', err))
     })
     ipcMain.handle('neural:list-sessions', () => live.listAvailable())
     ipcMain.handle('neural:refresh-sessions', async () => {
@@ -231,6 +253,8 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
 
     live.start()
     sys.start((m) => send('neural:sys', m))
+    loadPricing().then(setPricing).catch(() => {})
+    stopPricing = watchPricing(setPricing)
     setInterval(evaluateMode, 3000)
     createWindow()
     createTray()
@@ -241,6 +265,7 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
     live.stop()
     demo.stop()
     sys.stop()
+    stopPricing?.()
     app.quit()
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())
