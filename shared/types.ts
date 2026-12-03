@@ -119,6 +119,9 @@ export function sourceOf(id: string): SessionSource {
   return 'copilot'
 }
 
+/** Badge de 2 caractères affiché devant le nom d'une session, selon sa source. */
+export const SOURCE_BADGE: Record<SessionSource, string> = { copilot: 'CP', vscode: 'VS', claude: 'CC' }
+
 export interface SessionInfo {
   id: string
   cwd: string

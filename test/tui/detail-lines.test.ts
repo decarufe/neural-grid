@@ -3,9 +3,14 @@ import type { EventLine } from '../../tui/feed'
 import { detailHeader, logLines, summaryLines, toolsLines } from '../../tui/ui/detail-lines'
 import { helpLines, notificationLines } from '../../tui/ui/overlay-lines'
 import { C } from '../../tui/ui/lines'
-import { detail, flat, NOW } from './fixtures'
+import { detail, flat, NOW, row } from './fixtures'
 
 describe('détail d’une session', () => {
+  it('session Claude Code sans plan : progression et ETA affichent —', () => {
+    const lines = summaryLines(detail({ row: row({ source: 'claude', ratio: 0, etaMs: null }), progress: null }), NOW, 100)
+    expect(lines.map((l) => l.map((s) => s.text).join('')).join('\n')).toMatch(/PROGRESSION\s+—/)
+  })
+
   it('en-tête : session, état, modèle, durées, onglet actif en inverse', () => {
     const lines = detailHeader(detail(), 'tools', NOW)
     expect(lines).toHaveLength(3)

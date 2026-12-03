@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
-import type { Category, NeuralEvent, RunKind } from '../../shared/types'
+import { SOURCE_BADGE, sourceOf, type Category, type NeuralEvent, type RunKind } from '../../shared/types'
 import { CAT_COLOR, MACHINE_COLOR, RUN_KINDS, RUN_META, subKey, type RunStat, type SessionState, type Store, type ToolStat } from '../state'
 import { fmt, fmtDur, sparkline } from '../hud/charts'
 import { focusTexture, glowTexture, ringTexture } from './fx'
@@ -928,8 +928,8 @@ export class NeuralGraph {
   describe(n: GNode): string {
     const s = n.cluster ? this.store.sessions.get(n.cluster.id) : undefined
     const row = (k: string, v: string) => `<div class="tt-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`
-    const head = (title: string, sub: string, color: string) =>
-      `<div class="tt-head" style="--c:${color}"><b>${esc(title)}</b><span>${esc(sub)}</span></div>`
+    const head = (title: string, sub: string, color: string, src = '') =>
+      `<div class="tt-head" style="--c:${color}"><b>${esc(title)}</b><span>${src ? `<b class="src">${esc(src)}</b>` : ''}${esc(sub)}</span></div>`
     if (n.kind === 'hub') {
       const all = this.store.list()
       const nano = all.reduce((a, x) => a + x.nano, 0)
@@ -943,7 +943,7 @@ export class NeuralGraph {
     switch (n.kind) {
       case 'core':
         return (
-          head(s.name, s.cwd || 'session', s.color) +
+          head(s.name, s.cwd || 'session', s.color, SOURCE_BADGE[sourceOf(s.id)]) +
           row('Modèle', `${s.model || '—'}${s.effort ? ' [' + s.effort + ']' : ''}`) +
           row('Crédits', `${s.credits.toFixed(2)} AIU`) +
           row('Requêtes LLM', String([...s.models.values()].reduce((a, m) => a + m.calls, 0))) +

@@ -72,7 +72,7 @@ export function summaryLines(vm: DetailVM, now: number, width = 80): Line[] {
       ...kv('FIN', p.endTs != null ? hms(p.endTs, false) : '—'), sep(),
       ...kv('COÛT PROJETÉ', vm.row.projected != null ? `≈${vm.row.projected.toFixed(1)} AIU` : '—', C.waiting)
     ])
-  } else out.push([{ text: 'Aucune progression connue.', color: C.label }])
+  } else out.push([{ text: vm.row.source === 'claude' ? '—' : 'Aucune progression connue.', color: C.label }])
   out.push([], ...tokenGraph(vm.series, width, 4))
 
   const e = vm.estimate

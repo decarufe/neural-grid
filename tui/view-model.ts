@@ -1,5 +1,5 @@
 // View-models de la TUI : ce que la vue globale et le détail d'une session affichent, calculé depuis un instantané du Feed.
-import type { EstimateInfo, ProgressInfo, RunKind, TodoItem } from '../shared/types'
+import { sourceOf, type EstimateInfo, type ProgressInfo, type RunKind, type SessionSource, type TodoItem } from '../shared/types'
 import type { RunningCounts, RunningItem } from '../shared/activity'
 import type { WaitReason } from '../src/alerts'
 import { BUCKET_MS, RUN_KINDS, RUN_META, type SessionState } from '../src/state'
@@ -12,6 +12,7 @@ import type { EventLine, FeedSnapshot } from './feed'
 
 export interface SessionRow {
   id: string
+  source: SessionSource
   /** position dans la liste, à partir de 1 */
   index: number
   name: string
@@ -125,6 +126,7 @@ function buildRows(snap: FeedSnapshot, now: number): { rows: SessionRow[]; byId:
     const p = s.progress
     return {
       id: s.id,
+      source: sourceOf(s.id),
       index: 0,
       name: s.name,
       color: s.color,

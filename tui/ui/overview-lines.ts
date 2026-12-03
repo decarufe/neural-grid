@@ -1,4 +1,5 @@
 // Vue globale : une ligne par session, totaux, alertes, estimation globale, compilation et tests.
+import { SOURCE_BADGE } from "../../shared/types";
 import { fmt, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
 import type { RunningCounts } from "../../shared/activity";
 import { CAT_COLOR } from "../../src/state";
@@ -32,6 +33,8 @@ const W = {
   spark: 12,
   logName: 14,
 };
+/** Badge de source (2 caractères et une espace) devant le nom, pris sur la largeur du nom */
+const BADGE_W = 3;
 /** Gouttière à gauche du graphique global (échelle) */
 const GUTTER = 8;
 /** Lignes de journal sans hauteur imposée */
@@ -319,7 +322,8 @@ function rowLine(r: SessionRow, lay: Layout, selected: boolean): Line {
       bold: selected,
     },
     { text: fit(st.label, W.status), color: st.color, bold: true },
-    { text: fit(r.name, lay.nameW), color: r.color, bold: true },
+    { text: SOURCE_BADGE[r.source] + " ", color: C.label },
+    { text: fit(r.name, lay.nameW - BADGE_W), color: r.color, bold: true },
   ];
   if (cols.includes("model"))
     segs.push({ text: fit(r.model || "…", W.model), color: C.text });

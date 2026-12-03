@@ -5,6 +5,27 @@ import { flat, NOW, overview, row, SERIES } from "./fixtures";
 import { C, SELECTED_BG } from "../../tui/ui/lines";
 
 describe("lignes de la vue globale", () => {
+  it("chaque ligne de session porte son badge de source", () => {
+    const vm = overview({ rows: [row({ id: "cc:1", name: "demo", source: "claude" }), row({ id: "x", index: 2, name: "web-ui", source: "copilot" })] });
+    const t = overviewLines(vm, 120, "cc:1").map((l) => l.map((s) => s.text).join(""));
+    expect(t.find((l) => l.includes("demo"))).toMatch(/CC demo/);
+    expect(t.find((l) => l.includes("web-ui"))).toMatch(/CP web-ui/);
+  });
+
+  it("le badge de la ligne sélectionnée est teinté et la ligne ne s'élargit pas", () => {
+    const vm = overview({ rows: [row({ id: "cc:1", name: "un-nom-de-session-tres-long", source: "claude" })] });
+    for (const width of [120, 90, 70]) {
+      const sel = overviewLines(vm, width, "cc:1");
+      const other = overviewLines(vm, width, null);
+      const idx = (ls: typeof sel) => ls.findIndex((l) => l.some((s) => s.text.includes("CC ")));
+      const a = sel[idx(sel)];
+      const b = other[idx(other)];
+      expect(a.find((s) => s.text.includes("CC "))!.bg).toBe(SELECTED_BG);
+      expect(a.every((s) => s.bg === SELECTED_BG)).toBe(true);
+      expect(flat([a])[0].length).toBe(flat([b])[0].length);
+    }
+  });
+
   it("bar et colonnes optionnelles", () => {
     expect(bar(0.5, 4)).toBe("██░░");
     expect(bar(2, 3)).toBe("███");

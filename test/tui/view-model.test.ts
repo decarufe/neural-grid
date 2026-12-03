@@ -28,6 +28,13 @@ function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: Even
 }
 
 describe('overviewVM', () => {
+  it('chaque ligne porte la source déduite de l’identifiant', () => {
+    const st = new Store()
+    st.setInfos([info('cc:abc'), info('vsc:1'), info('plain')])
+    const vm = overviewVM(snap(st), NOW)
+    expect(Object.fromEntries(vm.rows.map((r) => [r.id, r.source]))).toEqual({ 'cc:abc': 'claude', 'vsc:1': 'vscode', plain: 'copilot' })
+  })
+
   it('tri : alerte, en cours, attente, terminée, dormante', () => {
     const st = new Store()
     st.setInfos([info('dorm', { dormant: true, lastActivity: NOW }), info('done'), info('wait'), info('work'), info('perm', { lastActivity: NOW - 99_000 })])
