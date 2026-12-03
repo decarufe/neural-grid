@@ -1,5 +1,5 @@
 // View-models de la TUI : ce que la vue globale et le détail d'une session affichent, calculé depuis un instantané du Feed.
-import { sourceOf, type EstimateInfo, type ProgressInfo, type RunKind, type SessionSource, type TodoItem } from '../shared/types'
+import { sourceOf, type ClaudeUsageView, type EstimateInfo, type ProgressInfo, type RunKind, type SessionSource, type TodoItem } from '../shared/types'
 import type { RunningCounts, RunningItem } from '../shared/activity'
 import type { WaitReason } from '../src/alerts'
 import { BUCKET_MS, RUN_KINDS, RUN_META, type SessionState } from '../src/state'
@@ -79,6 +79,8 @@ export interface OverviewVM {
   log: LogLine[]
   /** numéro de séquence du journal du Feed (lignes ajoutées depuis le démarrage) */
   logSeq: number
+  /** utilisation de l'abonnement Claude (jauge sous la ligne crédits) ; null sans relevé */
+  claude: ClaudeUsageView | null
 }
 
 export interface DetailVM {
@@ -206,7 +208,8 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
       const s = snap.store.sessions.get(l.sessionId)
       return { ts: l.ts, sessionId: l.sessionId, name: s?.name ?? l.sessionId.slice(0, 8), color: s?.color ?? GONE_COLOR, text: l.text }
     }),
-    logSeq: snap.eventSeq
+    logSeq: snap.eventSeq,
+    claude: snap.claude
   }
 }
 

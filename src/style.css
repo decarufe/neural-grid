@@ -149,6 +149,23 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .substats div, .ops div { display: flex; flex-direction: column; }
 label { font-size: 9px; letter-spacing: 1.5px; color: var(--dim); }
 .substats b, .ops b { font: 600 15px var(--display); color: var(--text); }
+/* Jauge d'abonnement Claude (panneau AI CREDITS) */
+.claude-gauge { display: flex; flex-direction: column; gap: 2px; margin: 0 0 4px; font-size: 10px; }
+.claude-gauge.hidden { display: none; }
+.cg-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.cg-head b { font: 600 10px var(--display); letter-spacing: 2px; color: var(--cyan); }
+.cg-head span { color: var(--text); }
+.cg-head em { margin-left: auto; color: var(--dim); font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cg-err { font-style: normal; opacity: 0.7; }
+.cg-win { display: grid; grid-template-columns: 22px minmax(40px, 1fr) 34px max-content; gap: 6px; align-items: center; }
+.cg-win label { font-size: 9px; }
+.cg-bar { height: 6px; border: 1px solid var(--line); background: rgba(0, 240, 255, 0.06); }
+.cg-bar i { display: block; height: 100%; background: var(--cyan); box-shadow: 0 0 6px var(--cyan); }
+.cg-win b { font-weight: 600; color: var(--text); text-align: right; }
+.cg-win em { color: var(--dim); font-style: normal; white-space: nowrap; }
+.cg-win.hot .cg-bar i { background: var(--red); box-shadow: 0 0 6px var(--red); }
+.cg-win.hot b { color: var(--red); }
+.cg-extra { color: var(--amber); }
 .chart { width: 100%; display: block; }
 #c-credits { height: 78px; }
 #c-tokens { height: 64px; }

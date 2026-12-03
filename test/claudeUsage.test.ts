@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import {
   ClaudeUsageClient, USAGE_URL, detectClaudeMode, parseUtilization, readCachedUsage, type UsageDeps
 } from '../electron/claudeUsage'
+import type { ClaudeUsageView } from '../shared/types'
+import { claudeGaugeHtml } from '../src/hud/hud'
 
 // Dépendances injectées, système de fichiers en mémoire : aucun vrai fichier de Claude, aucun appel réseau.
 const NOW = Date.parse('2026-12-02T12:00:00Z')
@@ -323,5 +325,55 @@ describe('garde-fous du source', () => {
   it('aucun renouvellement de jeton ni journalisation', () => {
     expect(src).not.toMatch(/refresh/i)
     expect(src).not.toMatch(/console\./)
+  })
+})
+
+describe('jauge du dashboard (panneau AI CREDITS)', () => {
+  const L = new Date(2026, 11, 2, 14, 32, 5).getTime()
+  const V: ClaudeUsageView = {
+    mode: 'subscription',
+    five: { pct: 58, resetsAt: new Date(2026, 11, 2, 16, 40).getTime() },
+    seven: { pct: 31, resetsAt: null },
+    extra: null,
+    fetchedAt: L - 20_000,
+    source: 'online'
+  }
+  const txt = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+
+  it('deux barres, remise et âge du relevé', () => {
+    const html = claudeGaugeHtml(V, L)
+    expect(txt(html)).toBe('CLAUDE abonnement relevé il y a 20 s 5 h 58 % remise 16:40 7 j 31 %')
+    expect(html.match(/class="cg-win/g)).toHaveLength(2)
+    expect(html).toContain('width:58%')
+    expect(html).not.toContain('hot')
+  })
+
+  it('classe hot au-delà de 80 %, seulement sur la fenêtre concernée', () => {
+    const html = claudeGaugeHtml({ ...V, seven: { pct: 81, resetsAt: null } }, L)
+    expect(html.match(/cg-win hot/g)).toHaveLength(1)
+    expect(html).toMatch(/cg-win hot"><label>7 j/)
+    expect(claudeGaugeHtml({ ...V, five: { pct: 80, resetsAt: null } }, L)).not.toContain('hot')
+  })
+
+  it('vue sans fenêtre masquée, même avec une erreur (jamais connecté à Claude) ; mode API sans jauge', () => {
+    expect(claudeGaugeHtml(null, L)).toBe('')
+    expect(claudeGaugeHtml({ mode: 'unknown', five: null, seven: null, extra: null, fetchedAt: null, source: null, error: 'jeton expiré' }, L)).toBe('')
+    const api = claudeGaugeHtml({ ...V, mode: 'api' }, L)
+    expect(txt(api)).toBe('CLAUDE API coût réel au tarif API')
+    expect(api).not.toContain('cg-win')
+  })
+
+  it('erreur nettoyée et échappée après l’âge ; usage supplémentaire', () => {
+    const html = claudeGaugeHtml({ ...V, error: '<HTTP 429>', extra: { used: 12.4, limit: 50, currency: 'USD' } }, L)
+    expect(html).toContain('&lt;HTTP 429&gt;')
+    expect(txt(html)).toContain('relevé il y a 20 s · &lt;HTTP 429&gt;')
+    expect(txt(html)).toMatch(/suppl\. 12\.40 \/ 50\.00 USD$/)
+  })
+})
+
+describe('le jeton ne sort jamais du client', () => {
+  const read = (...p: string[]) => readFileSync(join(__dirname, '..', ...p), 'utf8')
+  it.each([['electron', 'main.ts'], ['electron', 'preload.ts'], ['tui', 'feed.ts'], ['src', 'main.ts'], ['src', 'hud', 'hud.ts']])('%s/%s ne lit ni ne transmet le jeton', (...p) => {
+    expect(read(...p)).not.toMatch(/credentials|accessToken|claudeAiOauth/)
   })
 })

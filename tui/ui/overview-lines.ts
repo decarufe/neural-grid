@@ -1,6 +1,6 @@
 // Vue globale : une ligne par session, totaux, alertes, estimation globale, compilation et tests.
-import { SOURCE_BADGE } from "../../shared/types";
-import { fmt, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
+import { SOURCE_BADGE, type ClaudeUsageView, type UsageWindow } from "../../shared/types";
+import { fmt, fmtAgo, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
 import type { RunningCounts } from "../../shared/activity";
 import { CAT_COLOR } from "../../src/state";
 import { toneColor } from "../../src/event-text";
@@ -147,6 +147,54 @@ function creditsLine(vm: OverviewVM, width: number): Line {
     : [];
   const build = () => [...total, ...optional.flat(), ...incomplete];
   while (optional.length && segsWidth(build()) > width) optional.pop();
+  return build();
+}
+
+/** Largeur des barres de la jauge Claude et seuil de la couleur d'alerte (en %). */
+const GAUGE_W = 10;
+const GAUGE_HOT = 80;
+
+function gaugeWindow(label: string, w: UsageWindow): Seg[] {
+  const color = w.pct > GAUGE_HOT ? C.alert : C.title;
+  return [
+    { text: "   " + label + " ", color: C.label },
+    { text: "▕" + bar(w.pct / 100, GAUGE_W) + "▏", color },
+    { text: ` ${Math.round(w.pct)} %`, color, bold: true },
+  ];
+}
+
+/**
+ * Jauge d'abonnement Claude (fenêtres de 5 h et de 7 jours), sous la ligne crédits. Mode API : coût réel, pas de jauge.
+ * Vue sans fenêtre → null (ligne masquée), même avec une erreur : un utilisateur jamais connecté à Claude ne voit rien.
+ * Quand la largeur manque, l'usage supplémentaire, l'erreur, l'âge du relevé, les remises puis le mode tombent ; jamais
+ * les deux pourcentages.
+ */
+export function claudeGaugeLine(v: ClaudeUsageView, now: number, width: number): Line | null {
+  const head: Seg = { text: "CLAUDE", color: C.title, bold: true };
+  if (v.mode === "api")
+    return [head, { text: "  API", color: C.text }, { text: "   coût réel au tarif API", color: C.label }];
+  if (!v.five && !v.seven) return null;
+  const parts = {
+    mode: [{ text: "  " + (v.mode === "subscription" ? "abonnement" : "mode inconnu"), color: C.text }] as Seg[],
+    five: v.five ? gaugeWindow("5 h", v.five) : [],
+    reset5: v.five?.resetsAt != null ? [{ text: "  remise " + hmDay(v.five.resetsAt, now), color: C.label }] : [],
+    seven: v.seven ? gaugeWindow("7 j", v.seven) : [],
+    reset7: v.seven?.resetsAt != null ? [{ text: "  remise " + hmDay(v.seven.resetsAt, now), color: C.label }] : [],
+    age: v.fetchedAt != null ? [{ text: `   relevé il y a ${fmtAgo(now - v.fetchedAt)}`, color: C.label }] : [],
+    error: v.error ? [{ text: (v.fetchedAt != null ? " · " : "   ") + v.error, color: C.label, dim: true }] : [],
+    extra: v.extra
+      ? [
+          {
+            text: `   suppl. ${v.extra.used.toFixed(2)}${v.extra.limit != null ? " / " + v.extra.limit.toFixed(2) : ""} ${v.extra.currency}`,
+            color: C.waiting,
+          },
+        ]
+      : [],
+  };
+  const order = ["mode", "five", "reset5", "seven", "reset7", "age", "error", "extra"] as const;
+  const drop: (keyof typeof parts)[] = ["extra", "error", "age", "reset7", "reset5", "mode"];
+  const build = () => [head, ...order.flatMap((k) => parts[k])];
+  while (drop.length && segsWidth(build()) > width) parts[drop.shift()!] = [];
   return build();
 }
 
@@ -446,22 +494,22 @@ interface Budget {
   rowsShown: number;
   /** lignes de journal sous son titre ; -1 : pas de journal */
   logLimit: number;
-  singles: { tokens: boolean; skills: boolean; est: boolean; runs: boolean };
+  singles: { claude: boolean; tokens: boolean; skills: boolean; est: boolean; runs: boolean };
 }
 
 /**
  * Avec `height`, la place se répartit par priorité : en-tête, crédits et pied > alertes > au moins 3 sessions >
- * (journal focalisé : son titre et 5 lignes) > lignes tokens, skills, estimation et runs > graphique (4 lignes, sinon 1)
- * > autres sessions tant que le journal garde 5 lignes > journal.
+ * (journal focalisé : son titre et 5 lignes) > lignes jauge Claude, tokens, skills, estimation et runs > graphique
+ * (4 lignes, sinon 1) > autres sessions tant que le journal garde 5 lignes > journal.
  */
-function budget(vm: OverviewVM, hasEst: boolean, height: number | undefined, logFocused: boolean): Budget {
+function budget(vm: OverviewVM, hasEst: boolean, hasGauge: boolean, height: number | undefined, logFocused: boolean): Budget {
   if (height == null)
     return {
       alerts: alertLines(vm),
       graphRows: 4,
       rowsShown: vm.rows.length,
       logLimit: LOG_LINES,
-      singles: { tokens: true, skills: true, est: hasEst, runs: true },
+      singles: { claude: hasGauge, tokens: true, skills: true, est: hasEst, runs: true },
     };
   let left = height - 3; // en-tête, crédits, pied
   const alerts = alertLines(vm, Math.max(0, left - 2));
@@ -476,7 +524,7 @@ function budget(vm: OverviewVM, hasEst: boolean, height: number | undefined, log
   const reserved = logFocused ? Math.min(left, 1 + LOG_KEEP) : 0;
   left -= reserved;
   const take = () => (left > 0 ? (left--, true) : false);
-  const singles = { tokens: take(), skills: take(), est: hasEst && take(), runs: take() };
+  const singles = { claude: hasGauge && take(), tokens: take(), skills: take(), est: hasEst && take(), runs: take() };
   const graphRows = left >= 4 ? 4 : left >= 1 ? 1 : 0;
   left -= graphRows;
   if (n > rowsShown) {
@@ -489,12 +537,13 @@ function budget(vm: OverviewVM, hasEst: boolean, height: number | undefined, log
 }
 
 /** Lignes visibles du journal focalisé (une page pour PgPréc / PgSuiv), au moins 1. */
-export function logPageSize(vm: OverviewVM, _width: number, height: number): number {
-  return Math.max(1, budget(vm, !!vm.estimate, height, true).logLimit);
+export function logPageSize(vm: OverviewVM, width: number, height: number): number {
+  const gauge = vm.claude ? claudeGaugeLine(vm.claude, vm.now, width) : null;
+  return Math.max(1, budget(vm, !!vm.estimate, !!gauge, height, true).logLimit);
 }
 
 /**
- * Lignes de la vue globale, de haut en bas : en-tête, crédits, tokens, graphique 10 min, alertes, sessions, skills,
+ * Lignes de la vue globale, de haut en bas : en-tête, crédits, jauge Claude, tokens, graphique 10 min, alertes, sessions, skills,
  * estimation, compilation et tests, journal combiné, pied. Avec `height`, la place se répartit selon `budget` ; les
  * sessions qui ne tiennent pas laissent place à une fenêtre centrée sur la sélection.
  */
@@ -507,7 +556,8 @@ export function overviewLines(
 ): Line[] {
   const lay = layout(width);
   const est = estimateLine(vm);
-  const { alerts, graphRows, rowsShown, logLimit, singles } = budget(vm, !!est, height, !!log?.focused);
+  const gauge = vm.claude ? claudeGaugeLine(vm.claude, vm.now, width) : null;
+  const { alerts, graphRows, rowsShown, logLimit, singles } = budget(vm, !!est, !!gauge, height, !!log?.focused);
 
   const body: Line[] = [];
   if (!vm.rows.length) {
@@ -545,6 +595,7 @@ export function overviewLines(
   return [
     headerLine(vm),
     creditsLine(vm, width),
+    ...(singles.claude && gauge ? [gauge] : []),
     ...(singles.tokens ? [tokensLine(vm)] : []),
     ...(graphRows ? tokenGraph(vm.tokens.series, width, graphRows) : []),
     ...alerts,

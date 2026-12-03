@@ -1,6 +1,8 @@
 // Pipeline de données sans interface : sources (sessions Copilot et Claude Code, ou démo) → Store, alertes, notifications et journal.
 // Reprend le câblage de electron/main.ts (sources étiquetées) et de src/main.ts (ingestion), sans DOM ni Electron.
-import type { NeuralEvent } from "../shared/types";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { sourceOf, type ClaudeUsageView, type NeuralEvent } from "../shared/types";
 import {
   copilotHome,
   SessionManager,
@@ -18,7 +20,8 @@ import { NotificationCenter, type Notice } from "../src/notifications";
 import { describeEvent, type EventText } from "../src/event-text";
 import type { ClaudeMode } from "../src/cost";
 import { DEFAULT_PRICING, type Pricing } from "../shared/pricing";
-import { loadPricing, watchPricing } from "../electron/pricing";
+import { loadPricing, neuralHome, watchPricing } from "../electron/pricing";
+import { ClaudeUsageClient } from "../electron/claudeUsage";
 
 export interface FeedOptions {
   mode: "live" | "demo";
@@ -34,6 +37,16 @@ export interface FeedOptions {
   throttleMs?: number;
   /** mesure CPU/RAM ; défaut true */
   sys?: boolean;
+  /** facturation Claude Code imposée ; défaut 'auto' (détectée) */
+  claudeMode?: "auto" | "api" | "subscription";
+  /** autorise l'appel en ligne de la jauge d'utilisation Claude ; défaut false (cache local seulement) */
+  claudeOnline?: boolean;
+}
+
+/** Ce que le Feed utilise du client d'utilisation Claude (voir ClaudeUsageClient) ; le jeton n'en sort jamais. */
+export interface ClaudeUsageSource {
+  setOptions(o: { online: boolean; override: "auto" | "api" | "subscription"; wanted: boolean }): void;
+  tick(): Promise<ClaudeUsageView>;
 }
 
 export interface Source {
@@ -46,6 +59,8 @@ export interface FeedDeps {
   /** `claudeDir` : racine de Claude Code à lire, null avec `claude: false` */
   createLive?: (sink: WatcherSink, claudeDir: string | null) => Source;
   createDemo?: (sink: WatcherSink) => Source;
+  /** client d'utilisation Claude (défaut : ClaudeUsageClient sur claudeRoot(), ~/.claude.json et neuralHome()) */
+  createClaudeUsage?: () => ClaudeUsageSource;
   /** emplacement des tarifs (défauts : neuralHome() et ~/.claude.json) ; les tests y passent un dossier temporaire */
   pricing?: { dir?: string; claudeJson?: string; intervalMs?: number };
 }
@@ -66,8 +81,10 @@ export interface FeedSnapshot {
   unacked: number;
   /** tarifs de <neuralHome>/pricing.json, relus quand le fichier change ; DEFAULT_PRICING avant le premier chargement */
   pricing: Pricing;
-  /** facturation Claude Code ; toujours 'unknown' pour l'instant */
+  /** facturation Claude Code détectée par la jauge ; 'unknown' avant le premier relevé ou avec claude: false */
   claudeMode: ClaudeMode;
+  /** utilisation de l'abonnement Claude (vue nettoyée, sans jeton) ; null avant le premier relevé ou avec claude: false */
+  claude: ClaudeUsageView | null;
   /** d'où viennent les sessions (affiché quand la liste est vide) */
   source: { home: string; retentionMin: number; claudeRoot: string | null };
   /** lignes ajoutées au journal depuis le démarrage : monotone, non borné par EVENT_RING */
@@ -89,6 +106,8 @@ export function liveEstimator(aiEstimate: boolean): ModelEstimator | undefined {
 /** Nombre de lignes conservées dans le journal. */
 export const EVENT_RING = 2000;
 const TICK_MS = 500;
+/** Relève de la jauge Claude ; le client limite lui-même les appels en ligne à un par minute pour la machine. */
+export const CLAUDE_USAGE_MS = 15_000;
 
 export class Feed {
   private current: "live" | "demo";
@@ -102,6 +121,10 @@ export class Feed {
   private sys: SysMonitor | null = null;
   private pricing: Pricing = DEFAULT_PRICING;
   private stopPricing: (() => void) | null = null;
+  private usage: ClaudeUsageSource | null = null;
+  private usageTimer: NodeJS.Timeout | null = null;
+  private usageBusy = false;
+  private claude: ClaudeUsageView | null = null;
   private stopped = false;
   private tickTimer: NodeJS.Timeout | null = null;
   private changeTimer: NodeJS.Timeout | null = null;
@@ -157,6 +180,37 @@ export class Feed {
       this.sys.start((m) => this.store.machine.onSys(m));
     }
     this.startPricing();
+    this.startUsage();
+  }
+
+  /** Jauge Claude : un relevé tout de suite puis toutes les 15 s, seulement si les sessions Claude Code sont suivies. */
+  private startUsage(): void {
+    if (!this.claudeDir) return;
+    this.usage ??= this.deps.createClaudeUsage
+      ? this.deps.createClaudeUsage()
+      : new ClaudeUsageClient({ claudeDir: this.claudeDir, claudeJson: join(homedir(), ".claude.json"), stateDir: neuralHome() });
+    this.usageTimer = setInterval(() => this.tickUsage(), CLAUDE_USAGE_MS);
+    this.tickUsage();
+  }
+
+  private tickUsage(): void {
+    const usage = this.usage;
+    if (!usage || this.usageBusy || this.stopped) return;
+    this.usageBusy = true;
+    usage.setOptions({
+      online: this.opts.claudeOnline === true,
+      override: this.opts.claudeMode ?? "auto",
+      wanted: this.current === "live" && this.store.infos.some((i) => sourceOf(i.id) === "claude"),
+    });
+    usage
+      .tick()
+      .then((v) => {
+        if (this.stopped) return;
+        this.claude = v;
+        this.changed();
+      })
+      .catch(() => {})
+      .finally(() => (this.usageBusy = false));
   }
 
   private startPricing(): void {
@@ -174,6 +228,8 @@ export class Feed {
     this.stopped = true;
     this.stopPricing?.();
     this.stopPricing = null;
+    if (this.usageTimer) clearInterval(this.usageTimer);
+    this.usageTimer = null;
     if (this.tickTimer) clearInterval(this.tickTimer);
     if (this.changeTimer) clearTimeout(this.changeTimer);
     this.tickTimer = this.changeTimer = null;
@@ -211,7 +267,8 @@ export class Feed {
       notices: [...this.notices.list],
       unacked: this.notices.pending.length,
       pricing: this.pricing,
-      claudeMode: "unknown",
+      claudeMode: this.claude?.mode ?? "unknown",
+      claude: this.claude,
       source: {
         home: this.home,
         retentionMin: this.opts.retentionMin,

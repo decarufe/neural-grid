@@ -493,7 +493,7 @@ describe("SessionManager : sessions Claude Code", () => {
     expect(totals(events)).toEqual(before);
   });
 
-  it("claude.enabled = false : aucune session Claude Code", async () => {
+  it("claude.enabled = false : aucune session Claude Code ; hasClaudeSessions suit les sessions cc: suivies", async () => {
     const { copilotDir, claudeDir } = fixture();
     let sessions: SessionInfo[] = [];
     const m = new SessionManager(
@@ -503,12 +503,15 @@ describe("SessionManager : sessions Claude Code", () => {
       [],
       claudeDir,
     );
+    expect(m.hasClaudeSessions()).toBe(false);
     m.setConfig(cfg());
     await m.refresh();
     expect(sessions.map((s) => s.id)).toEqual(["cc:s1"]);
+    expect(m.hasClaudeSessions()).toBe(true);
     m.setConfig(cfg({ claude: { enabled: false, mode: "auto", online: true } }));
     await m.refresh();
     expect(sessions).toEqual([]);
+    expect(m.hasClaudeSessions()).toBe(false);
     expect(await m.listAvailable()).toEqual([]);
   });
 

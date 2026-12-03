@@ -187,6 +187,8 @@ export interface AppConfig {
   hidden: string[]
   /** sessions Claude Code : suivi (`enabled`), mode de facturation et appel en ligne de la jauge d'utilisation */
   claude?: { enabled: boolean; mode: 'auto' | 'api' | 'subscription'; online: boolean }
+  /** jauge Claude visible dans le dashboard (panneau AI CREDITS affiché) : le relevé en ligne est utile même sans session */
+  claudeGauge?: boolean
 }
 
 /** Une fenêtre d'utilisation de l'abonnement Claude : pourcentage consommé (0–100) et date de remise à zéro (ms). */
@@ -229,6 +231,8 @@ export interface NeuralApi {
   onSys(cb: (m: SysMetrics) => void): () => void
   /** tarifs partagés (`pricing.json`), envoyés au démarrage du renderer et à chaque changement du fichier */
   onPricing(cb: (p: Pricing) => void): () => void
+  /** utilisation de l'abonnement Claude (canal `neural:claude-usage`) : vue nettoyée, jamais le jeton */
+  onClaudeUsage(cb: (v: ClaudeUsageView) => void): () => void
   setMode(mode: 'auto' | 'demo'): void
   setDemoSpeed(speed: number): void
   setConfig(cfg: AppConfig): void

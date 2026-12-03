@@ -16,6 +16,7 @@ function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: Even
     mode: 'live',
     pricing,
     claudeMode: 'unknown',
+    claude: null,
     eventSeq,
     store,
     alerts: [...waiting].map(([sessionId, reason]) => ({ key: sessionId, sessionId, reason, since: NOW - 42_000, acked: false })),
@@ -31,6 +32,12 @@ function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: Even
 }
 
 describe('overviewVM', () => {
+  it('transmet la vue d’utilisation Claude du Feed (jauge)', () => {
+    const view = { mode: 'subscription' as const, five: { pct: 58, resetsAt: null }, seven: null, extra: null, fetchedAt: NOW, source: 'cache' as const }
+    expect(overviewVM({ ...snap(new Store()), claudeMode: 'subscription', claude: view }, NOW).claude).toEqual(view)
+    expect(overviewVM(snap(new Store()), NOW).claude).toBeNull()
+  })
+
   it('hasProgress : vrai seulement si un plan ou une estimation existe', () => {
     const st = new Store()
     st.setInfos([info('a'), info('b')])

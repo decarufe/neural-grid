@@ -56,6 +56,7 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
       line('api', 'api-server', '#00f0ff', 5_000, '✎', 'edit', 'EDIT src/db/schema.ts')
     ],
     logSeq: 4,
+    claude: null,
     ...over
   }
 }

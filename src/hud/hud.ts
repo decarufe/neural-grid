@@ -1,8 +1,8 @@
-import { SOURCE_BADGE, sourceOf, type ProgressInfo, type TodoItem, type TodoStatus } from '../../shared/types'
+import { SOURCE_BADGE, sourceOf, type ClaudeUsageView, type ProgressInfo, type TodoItem, type TodoStatus, type UsageWindow } from '../../shared/types'
 import type { SettingsStore } from '../settings'
 import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
-import { hmDay, hms } from '../../shared/format'
+import { fmtAgo, hmDay, hms } from '../../shared/format'
 import { aggregateTools, creditTotals, globalEstimate, projectedCost, tokenFlux } from '../derive'
 import { DEFAULT_PRICING, type Pricing } from '../../shared/pricing'
 import {
@@ -74,8 +74,36 @@ class Tween {
   }
 }
 
-/** Facturation Claude : inconnue tant que la jauge d'utilisation ne la détecte pas. */
-const CLAUDE_MODE: ClaudeMode = 'unknown'
+/** Seuil de la couleur d'alerte de la jauge Claude (en %). */
+const GAUGE_HOT = 80
+
+function gaugeWindow(label: string, w: UsageWindow, now: number): string {
+  const pct = Math.max(0, Math.min(100, w.pct))
+  const reset = w.resetsAt != null ? `remise ${hmDay(w.resetsAt, now)}` : ''
+  return `<div class="cg-win${w.pct > GAUGE_HOT ? ' hot' : ''}"><label>${label}</label><span class="cg-bar"><i style="width:${Math.round(pct)}%"></i></span><b>${Math.round(w.pct)} %</b><em>${reset}</em></div>`
+}
+
+/**
+ * Jauge d'abonnement Claude du panneau AI CREDITS : deux barres (5 h, 7 jours), remise, âge du relevé, classe `hot`
+ * au-delà de 80 %. Mode API : coût réel, pas de jauge. Vue sans fenêtre → '' (masquée), même avec une erreur : un
+ * utilisateur jamais connecté à Claude ne voit rien.
+ */
+export function claudeGaugeHtml(v: ClaudeUsageView | null, now: number): string {
+  if (!v) return ''
+  if (v.mode === 'api') return '<div class="cg-head"><b>CLAUDE</b><span>API</span><em>coût réel au tarif API</em></div>'
+  if (!v.five && !v.seven) return ''
+  const age = v.fetchedAt != null ? `relevé il y a ${fmtAgo(now - v.fetchedAt)}` : ''
+  const err = v.error ? `<i class="cg-err">${age ? ' · ' : ''}${esc(v.error)}</i>` : ''
+  const extra = v.extra
+    ? `<div class="cg-extra">suppl. ${v.extra.used.toFixed(2)}${v.extra.limit != null ? ' / ' + v.extra.limit.toFixed(2) : ''} ${esc(v.extra.currency)}</div>`
+    : ''
+  return (
+    `<div class="cg-head"><b>CLAUDE</b><span>${v.mode === 'subscription' ? 'abonnement' : 'mode inconnu'}</span><em>${age}${err}</em></div>` +
+    (v.five ? gaugeWindow('5 h', v.five, now) : '') +
+    (v.seven ? gaugeWindow('7 j', v.seven, now) : '') +
+    extra
+  )
+}
 /** Légende de l'unité à côté du total (le montant en $ porte déjà son symbole). */
 const UNIT_CAPTION: Record<Unit, string> = { tokens: 'TOKENS', aiu: 'AIU', usd: 'USD' }
 
@@ -103,6 +131,9 @@ export class Hud {
   private creditsUnit: Unit | null = null
   /** tarifs partagés, reçus du processus principal */
   pricing: Pricing = DEFAULT_PRICING
+  /** utilisation de l'abonnement Claude reçue du processus principal (vue nettoyée, sans jeton) */
+  claude: ClaudeUsageView | null = null
+  private gaugeHtml = ''
   private tabsHtml = ''
   private estHtml = ''
   private todosHtml = ''
@@ -147,6 +178,11 @@ export class Hud {
     return all
   }
 
+  /** Facturation Claude détectée par la jauge d'utilisation : convertit les tokens Claude en $ (estimés sauf en API). */
+  private get claudeMode(): ClaudeMode {
+    return this.claude?.mode ?? 'unknown'
+  }
+
   render(now: number) {
     const sessions = this.scope()
     const all = this.store.list()
@@ -171,7 +207,7 @@ export class Hud {
 
   private renderTabs(all: SessionState[]) {
     const unit = this.settings.value.cost.unit
-    const total = costTotals(all, unit, this.pricing, CLAUDE_MODE, Date.now()).total
+    const total = costTotals(all, unit, this.pricing, this.claudeMode, Date.now()).total
     // Total partiel : la marque remplace le nombre de sessions, les sessions exclues sont nommées au survol
     const count = total.excluded.length
       ? `<span class="incomplete" title="${esc(total.excluded.join(', '))}">${incompleteText(total.excluded.length)}</span>`
@@ -190,7 +226,7 @@ export class Hud {
       parts.push(`<div class="tab ${state} ${badge ? 'busy-on' : ''} ${wait ? 'alert' : ''} ${this.focus === s.id ? 'active' : ''}" data-id="${esc(s.id)}" style="--c:${s.color}">
         <span class="key">${i < 9 ? i + 1 : ''}</span>
         <div class="t1"><span class="dot"></span><b class="src">${SOURCE_BADGE[sourceOf(s.id)]}</b>${esc(s.name)}</div>
-        <div class="t2"><span>${badge}${esc(s.model || '…')}</span><b>${formatAmount(sessionAmount(s, unit, this.pricing, CLAUDE_MODE), unit)}</b></div>
+        <div class="t2"><span>${badge}${esc(s.model || '…')}</span><b>${formatAmount(sessionAmount(s, unit, this.pricing, this.claudeMode), unit)}</b></div>
         <div class="bar ${!p && sourceOf(s.id) === 'claude' ? 'none' : ''}"><i style="width:${Math.round((p?.ratio ?? 0) * 100)}%"></i></div></div>`)
     })
     const html = parts.join('')
@@ -202,13 +238,13 @@ export class Hud {
 
   private renderCredits(sessions: SessionState[], now: number) {
     const unit = this.settings.value.cost.unit
-    const cost = costTotals(sessions, unit, this.pricing, CLAUDE_MODE, now)
+    const cost = costTotals(sessions, unit, this.pricing, this.claudeMode, now)
     for (const b of $('credits-units').querySelectorAll<HTMLElement>('button')) b.classList.toggle('on', b.dataset.unit === unit)
     $('credits-unit').textContent = UNIT_CAPTION[unit]
     // Aucune session convertible : « — », ou l'invite à régler le prix d'un AIU si c'est lui qui manque
     const big = $('credits-total')
     const empty = sessions.length > 0 && cost.total.excluded.length >= sessions.length
-    const hint = empty && aiuPriceMissing(sessions, unit, this.pricing, CLAUDE_MODE)
+    const hint = empty && aiuPriceMissing(sessions, unit, this.pricing, this.claudeMode)
     big.classList.toggle('hint', hint)
     if (empty) big.textContent = hint ? AIU_PRICE_HINT : '—'
     else this.credits.set(cost.total.value, (v) => formatAmount({ value: v, estimated: cost.total.estimated }, unit), unit !== this.creditsUnit)
@@ -219,6 +255,7 @@ export class Hud {
     mark.textContent = excluded.length ? incompleteText(excluded.length) : ''
     mark.title = excluded.join(', ')
     $('credits-premium').textContent = fmtPremium(cost.premium)
+    this.renderGauge(now)
     $('credits-rate').textContent = formatTotal(cost.ratePerMin, sessions.length, unit)
 
     // Courbe : historique des crédits (AIU), quelle que soit l'unité affichée
@@ -256,6 +293,16 @@ export class Hud {
     drawCredits($('c-credits') as HTMLCanvasElement, series, window0, now, proj)
   }
 
+  /** Jauge Claude sous les sous-totaux ; masquée si le suivi Claude Code est désactivé. */
+  private renderGauge(now: number) {
+    const html = this.settings.value.claude.enabled ? claudeGaugeHtml(this.claude, now) : ''
+    if (html === this.gaugeHtml) return
+    this.gaugeHtml = html
+    const el = $('credits-claude')
+    el.innerHTML = html
+    el.classList.toggle('hidden', !html)
+  }
+
   private renderTokens(sessions: SessionState[], now: number) {
     const t1 = Math.floor(now / BUCKET_MS) * BUCKET_MS
     const t0 = t1 - WINDOW_MS
@@ -286,7 +333,7 @@ export class Hud {
 
   private renderModels(sessions: SessionState[]) {
     const unit = this.settings.value.cost.unit
-    const list = modelAmounts(sessions, unit, this.pricing, CLAUDE_MODE)
+    const list = modelAmounts(sessions, unit, this.pricing, this.claudeMode)
     const sum = list.reduce((a, v) => a + (v.amount.value ?? 0), 0)
     const colors = ['#00f0ff', '#ff2bd6', '#ffb300', '#39ff88', '#8a7dff', '#ff5a3c']
     const slices = list.map((v, i) => ({ value: v.amount.value ?? 0, color: colors[i % colors.length] }))

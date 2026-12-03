@@ -71,7 +71,8 @@ function pushConfig() {
     autoDiscover: s.sessions.autoDiscover,
     pinned: s.sessions.pinned,
     hidden: s.sessions.hidden,
-    claude: { ...s.claude }
+    claude: { ...s.claude },
+    claudeGauge: s.panels.credits
   }
   const json = JSON.stringify(cfg)
   if (json === lastConfig) return
@@ -182,6 +183,8 @@ if (api) {
     hud.pricing = p
     settingsPanel.setPricing(p)
   })
+  // Seule la vue nettoyée de l'utilisation Claude arrive ici (jamais le jeton)
+  api.onClaudeUsage((v) => (hud.claude = v))
   api.onEstimates((list) => {
     store.setEstimates(list)
     alerts.onEstimates(list)

@@ -323,6 +323,8 @@ export class SettingsPanel {
       this.row('Nombre maximal de sessions', 'Au-delà, seules les plus récentes de la fenêtre de rétention sont affichées', this.range(['sessions', 'maxSessions'], 1, 30, 1, (v) => String(v))),
       this.row('Notification du bureau', 'Nouvelle session ou réponse attendue, quand la fenêtre n’a pas le focus', this.toggle_(['alert', 'desktop'])),
       this.row('Sessions Claude Code', 'Suit aussi les sessions de ~/.claude/projects (ou $CLAUDE_CONFIG_DIR)', this.toggle_(['claude', 'enabled'])),
+      this.row('Mode Claude', 'Facturation de Claude Code : auto (détectée), API (coût réel) ou abonnement (équivalent API + jauge 5 h / 7 j)', this.select(['claude', 'mode'], [['auto', 'auto'], ['api', 'API'], ['subscription', 'abonnement']])),
+      this.row('Interroger l’utilisation Claude en ligne', 'Au plus un appel par minute pour la machine ; désactivé : cache local de Claude Code seulement', this.toggle_(['claude', 'online'])),
       this.title('Choisir les sessions à suivre'),
       ...this.sessionPicker()
     ]

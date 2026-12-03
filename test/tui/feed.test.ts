@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { NeuralEvent, SessionInfo } from "../../shared/types";
+import type { ClaudeUsageView, NeuralEvent, SessionInfo } from "../../shared/types";
 import { sourceOf } from "../../shared/types";
 import type { WatcherSink } from "../../electron/watcher";
 import { claudeRoot } from "../../electron/claudeCode";
@@ -11,6 +11,7 @@ import {
   EVENT_RING,
   Feed,
   liveEstimator,
+  type ClaudeUsageSource,
   type FeedOptions,
   type Source,
 } from "../../tui/feed";
@@ -46,7 +47,30 @@ class FakeSource implements Source {
   }
 }
 
-function setup(opts: Partial<FeedOptions> = {}) {
+const VIEW: ClaudeUsageView = {
+  mode: "subscription",
+  five: { pct: 58, resetsAt: null },
+  seven: { pct: 31, resetsAt: null },
+  extra: null,
+  fetchedAt: 1,
+  source: "online",
+};
+
+/** Client d'utilisation factice : aucun fichier de Claude lu, aucun appel réseau. */
+class FakeUsage implements ClaudeUsageSource {
+  options: Parameters<ClaudeUsageSource["setOptions"]>[0][] = [];
+  ticks = 0;
+  constructor(public view: ClaudeUsageView = VIEW) {}
+  setOptions(o: Parameters<ClaudeUsageSource["setOptions"]>[0]) {
+    this.options.push(o);
+  }
+  async tick() {
+    this.ticks++;
+    return this.view;
+  }
+}
+
+function setup(opts: Partial<FeedOptions> = {}, usage = new FakeUsage()) {
   const live = new FakeSource();
   const demo = new FakeSource();
   const feed = new Feed(
@@ -54,11 +78,12 @@ function setup(opts: Partial<FeedOptions> = {}) {
     {
       createLive: (sink, claudeDir) => ((live.sink = sink), (live.claudeDir = claudeDir), live),
       createDemo: (sink) => ((demo.sink = sink), demo),
+      createClaudeUsage: () => usage,
       pricing: NO_PRICING,
     },
   );
   feed.start();
-  return { feed, live, demo };
+  return { feed, live, demo, usage };
 }
 
 const info = (id: string): SessionInfo => ({
@@ -228,6 +253,68 @@ describe("Feed", () => {
     off.feed.stop();
   });
 
+  it("le Feed publie la vue d’utilisation Claude sans jamais exposer le jeton", async () => {
+    const { feed, usage } = setup({ claude: true, claudeMode: "subscription", claudeOnline: true });
+    expect(feed.snapshot().claude).toBeNull();
+    expect(feed.snapshot().claudeMode).toBe("unknown");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usage.ticks).toBe(1);
+    // exactement la vue nettoyée renvoyée par tick() : aucun autre champ
+    expect(feed.snapshot().claude).toEqual(VIEW);
+    expect(Object.keys(feed.snapshot().claude!).sort()).toEqual(Object.keys(VIEW).sort());
+    expect(feed.snapshot().claudeMode).toBe("subscription");
+    feed.stop();
+  });
+
+  it("tick() toutes les 15 s ; wanted suit les sessions cc: suivies ; mode et accès réseau transmis", async () => {
+    const { feed, live, usage } = setup({ claude: true, claudeMode: "api", claudeOnline: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usage.options.at(-1)).toEqual({ online: false, override: "api", wanted: false });
+    live.sink.sessions([info("cc:1")]);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(usage.ticks).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(usage.ticks).toBe(2);
+    expect(usage.options.at(-1)).toEqual({ online: false, override: "api", wanted: true });
+    live.sink.sessions([info("x")]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(usage.options.at(-1)?.wanted).toBe(false);
+    feed.stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(usage.ticks).toBe(3);
+  });
+
+  it("défauts : mode auto, aucun appel en ligne sans claudeOnline", async () => {
+    const { feed, usage } = setup({ claude: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usage.options.at(-1)).toEqual({ online: false, override: "auto", wanted: false });
+    feed.stop();
+  });
+
+  it("avec claude: false, aucun client d’utilisation ni jauge", async () => {
+    let created = 0;
+    const feed = new Feed(OPTS, {
+      createLive: () => new FakeSource(),
+      createDemo: () => new FakeSource(),
+      createClaudeUsage: () => (created++, new FakeUsage()),
+      pricing: NO_PRICING,
+    });
+    feed.start();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(created).toBe(0);
+    expect(feed.snapshot().claude).toBeNull();
+    feed.stop();
+  });
+
+  it("une erreur seule (jamais connecté à Claude) est publiée telle quelle, mode inconnu", async () => {
+    const never: ClaudeUsageView = { mode: "unknown", five: null, seven: null, extra: null, fetchedAt: null, source: null, error: "jeton expiré" };
+    const { feed } = setup({ claude: true }, new FakeUsage(never));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(feed.snapshot().claude).toEqual(never);
+    expect(feed.snapshot().claudeMode).toBe("unknown");
+    feed.stop();
+  });
+
   it("stop arrête les sources et les minuteries", () => {
     const { feed, live } = setup();
     const cb = vi.fn();
@@ -301,7 +388,7 @@ describe("Feed : intégration avec SessionManager", () => {
     );
     const saved = process.env.CLAUDE_CONFIG_DIR;
     process.env.CLAUDE_CONFIG_DIR = cc;
-    const feed = new Feed({ ...OPTS, home, claude: true }, { pricing: NO_PRICING });
+    const feed = new Feed({ ...OPTS, home, claude: true }, { pricing: NO_PRICING, createClaudeUsage: () => new FakeUsage() });
     try {
       expect(feed.snapshot().source.claudeRoot).toBe(cc);
       const ids = await new Promise<string[]>((resolve, reject) => {

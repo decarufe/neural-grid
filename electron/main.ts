@@ -1,12 +1,14 @@
 import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, globalShortcut } from 'electron'
 import { join } from 'node:path'
-import type { AppConfig, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import { homedir } from 'node:os'
+import type { AppConfig, ClaudeUsageView, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { vscodeUserDirs } from './vscodeChat'
 import { claudeRoot } from './claudeCode'
 import { SessionManager, type WatcherSink } from './watcher'
 import { DemoEngine } from './demo'
 import { SysMonitor } from './sysmon'
-import { loadPricing, savePricing, watchPricing } from './pricing'
+import { loadPricing, neuralHome, savePricing, watchPricing } from './pricing'
+import { ClaudeUsageClient } from './claudeUsage'
 import { DEFAULT_PRICING, normalizePricing, type Pricing } from '../shared/pricing'
 
 const sys = new SysMonitor()
@@ -63,6 +65,31 @@ function claudeConfig(v: unknown): NonNullable<AppConfig['claude']> {
   return { enabled: o.enabled !== false, mode, online: o.online !== false }
 }
 const demo = new DemoEngine(makeSink('demo'))
+
+// Jauge d'utilisation Claude : le client lit le jeton lui-même et ne renvoie qu'une vue nettoyée ; il limite les appels
+// en ligne à un par minute pour toute la machine (fichier d'état partagé avec la TUI).
+const usage = new ClaudeUsageClient({ claudeDir: claudeRoot(), claudeJson: join(homedir(), '.claude.json'), stateDir: neuralHome() })
+const USAGE_MS = 15_000
+let claudeCfg = claudeConfig(undefined)
+/** jauge visible dans le dashboard (panneau AI CREDITS affiché), reçu avec la configuration */
+let claudeGauge = false
+let lastUsage: ClaudeUsageView | null = null
+let usageBusy = false
+
+/** Un relevé : en ligne seulement si une session Claude Code est suivie ou si la jauge est visible. */
+function tickUsage() {
+  if (usageBusy || !claudeCfg.enabled) return
+  usageBusy = true
+  usage.setOptions({ online: claudeCfg.online, override: claudeCfg.mode, wanted: live.hasClaudeSessions() || claudeGauge })
+  usage
+    .tick()
+    .then((v) => {
+      lastUsage = v
+      send('neural:claude-usage', v)
+    })
+    .catch(() => {})
+    .finally(() => (usageBusy = false))
+}
 
 function setPricing(p: Pricing) {
   pricing = p
@@ -197,6 +224,7 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
       evaluateMode()
       if (sys.last) send('neural:sys', sys.last)
       send('neural:pricing', pricing)
+      if (lastUsage) send('neural:claude-usage', lastUsage)
     })
     ipcMain.on('neural:set-mode', (_e, m: 'auto' | 'demo') => {
       requested = m === 'demo' ? 'demo' : 'auto'
@@ -204,16 +232,20 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
     })
     ipcMain.on('neural:demo-speed', (_e, s: number) => demo.setSpeed(Number(s) || 1))
     ipcMain.on('neural:config', (_e, c: AppConfig) => {
-      if (c && typeof c === 'object')
-        live.setConfig({
-          maxSessions: Number(c.maxSessions),
-          retentionMin: Number(c.retentionMin),
-          aiEstimate: c.aiEstimate !== false,
-          autoDiscover: c.autoDiscover !== false,
-          pinned: Array.isArray(c.pinned) ? c.pinned : [],
-          hidden: Array.isArray(c.hidden) ? c.hidden : [],
-          claude: claudeConfig(c.claude)
-        })
+      if (!c || typeof c !== 'object') return
+      claudeCfg = claudeConfig(c.claude)
+      claudeGauge = c.claudeGauge === true
+      live.setConfig({
+        maxSessions: Number(c.maxSessions),
+        retentionMin: Number(c.retentionMin),
+        aiEstimate: c.aiEstimate !== false,
+        autoDiscover: c.autoDiscover !== false,
+        pinned: Array.isArray(c.pinned) ? c.pinned : [],
+        hidden: Array.isArray(c.hidden) ? c.hidden : [],
+        claude: claudeCfg
+      })
+      // Mode, accès réseau ou visibilité changés : la jauge suit tout de suite (le client garde sa limite d'un appel par minute)
+      tickUsage()
     })
     // Tarifs modifiés dans les réglages : normalisés puis écrits ; la relecture renvoie l'état du fichier au renderer.
     // Les écritures passent l'une après l'autre : chacune relit la liste userModels laissée par la précédente.
@@ -256,6 +288,7 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
     loadPricing().then(setPricing).catch(() => {})
     stopPricing = watchPricing(setPricing)
     setInterval(evaluateMode, 3000)
+    setInterval(tickUsage, USAGE_MS)
     createWindow()
     createTray()
     globalShortcut.register('F11', () => win?.isFocused() && win.setFullScreen(!win.isFullScreen()))

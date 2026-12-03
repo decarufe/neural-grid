@@ -15,6 +15,7 @@ const api: NeuralApi = {
   onSys: (cb) => on('neural:sys', cb),
   onEstimates: (cb) => on('neural:estimates', cb),
   onPricing: (cb) => on('neural:pricing', cb),
+  onClaudeUsage: (cb) => on('neural:claude-usage', cb),
   setMode: (m) => ipcRenderer.send('neural:set-mode', m),
   setDemoSpeed: (s) => ipcRenderer.send('neural:demo-speed', s),
   setConfig: (c) => ipcRenderer.send('neural:config', c),

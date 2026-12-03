@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bar, optionalColumns } from "../../tui/ui/lines";
-import { logPageSize, logView, overviewLines } from "../../tui/ui/overview-lines";
+import { claudeGaugeLine, logPageSize, logView, overviewLines } from "../../tui/ui/overview-lines";
+import type { ClaudeUsageView } from "../../shared/types";
 import { flat, NOW, overview, row, SERIES } from "./fixtures";
 import { C, SELECTED_BG } from "../../tui/ui/lines";
 
@@ -423,5 +424,71 @@ describe("consommation, graphiques, skills et journal combiné", () => {
 
   it("terminal très bas : la page du journal vaut au moins 1", () => {
     expect(logPageSize(overview(), 100, 5)).toBe(1);
+  });
+});
+
+describe("jauge d'abonnement Claude", () => {
+  const V: ClaudeUsageView = {
+    mode: "subscription",
+    five: { pct: 58, resetsAt: new Date(2026, 11, 2, 16, 40).getTime() },
+    seven: { pct: 31, resetsAt: null },
+    extra: null,
+    fetchedAt: NOW - 20_000,
+    source: "online",
+  };
+  const text = (l: ReturnType<typeof claudeGaugeLine>) => l!.map((s) => s.text).join("");
+
+  it("jauge Claude : fenêtres 5 h et 7 j, remise et âge du relevé", () => {
+    expect(text(claudeGaugeLine(V, NOW, 120))).toBe(
+      "CLAUDE  abonnement   5 h ▕██████░░░░▏ 58 %  remise 16:40   7 j ▕███░░░░░░░▏ 31 %   relevé il y a 20 s",
+    );
+  });
+
+  it("jauge au-delà de 80 % en couleur d’alerte ; vue vide masquée ; mode API sans jauge", () => {
+    const hot = claudeGaugeLine({ ...V, five: { pct: 92, resetsAt: null } }, NOW, 120)!;
+    expect(hot.find((s) => s.text.includes("92 %"))?.color).toBe(C.alert);
+    expect(hot.find((s) => s.text.includes("31 %"))?.color).not.toBe(C.alert);
+    expect(claudeGaugeLine({ ...V, five: null, seven: null }, NOW, 120)).toBeNull();
+    expect(text(claudeGaugeLine({ ...V, mode: "api" }, NOW, 120))).toMatch(/^CLAUDE {2}API/);
+    expect(text(claudeGaugeLine({ ...V, mode: "api" }, NOW, 120))).toBe("CLAUDE  API   coût réel au tarif API");
+  });
+
+  it("une erreur seule ne fait jamais apparaître la jauge (jamais connecté à Claude)", () => {
+    const never: ClaudeUsageView = { mode: "unknown", five: null, seven: null, extra: null, fetchedAt: null, source: null, error: "jeton expiré" };
+    expect(claudeGaugeLine(never, NOW, 120)).toBeNull();
+    const t = flat(overviewLines(overview({ claude: never }), 120, "web"));
+    expect(t.some((l) => l.includes("CLAUDE") || l.includes("jeton"))).toBe(false);
+    expect(t).toEqual(flat(overviewLines(overview({ claude: null }), 120, "web")));
+  });
+
+  it("erreur atténuée après l’âge du relevé ; usage supplémentaire", () => {
+    const l = claudeGaugeLine({ ...V, error: "HTTP 429", extra: { used: 12.4, limit: 50, currency: "USD" } }, NOW, 200)!;
+    expect(text(l)).toMatch(/relevé il y a 20 s · HTTP 429   suppl\. 12\.40 \/ 50\.00 USD$/);
+    expect(l.find((s) => s.text.includes("HTTP 429"))?.dim).toBe(true);
+    expect(text(claudeGaugeLine({ ...V, extra: { used: 3, limit: null, currency: "EUR" } }, NOW, 200))).toMatch(/ {3}suppl\. 3\.00 EUR$/);
+  });
+
+  it("terminal étroit : la jauge tient dans la largeur, les deux pourcentages restent", () => {
+    const full = { ...V, error: "réseau", extra: { used: 12.4, limit: 50, currency: "USD" } };
+    for (const width of [100, 80, 70]) {
+      const t = text(claudeGaugeLine(full, NOW, width));
+      expect([...t].length).toBeLessThanOrEqual(width);
+      expect(t).toContain("58 %");
+      expect(t).toContain("31 %");
+    }
+  });
+
+  it("la vue globale affiche la jauge sous la ligne crédits", () => {
+    const t = overviewLines(overview({ claude: V }), 120, "web").map((l) => l.map((s) => s.text).join(""));
+    expect(t[2]).toMatch(/^CLAUDE {2}abonnement/);
+  });
+
+  it("la jauge compte dans le budget de hauteur", () => {
+    for (const height of [12, 15, 24]) {
+      const lines = overviewLines(overview({ claude: V }), 120, "web", height);
+      expect(lines.length).toBeLessThanOrEqual(height);
+      expect(flat(lines)[lines.length - 1]).toContain("[q] quitter");
+    }
+    expect(flat(overviewLines(overview({ claude: V }), 120, "web", 24))[2]).toMatch(/^CLAUDE/);
   });
 });

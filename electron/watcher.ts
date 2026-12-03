@@ -460,6 +460,12 @@ export class SessionManager {
     return false;
   }
 
+  /** Au moins une session Claude Code (`cc:`) est suivie : la jauge d'utilisation Claude peut interroger en ligne. */
+  hasClaudeSessions(): boolean {
+    for (const id of this.tracked.keys()) if (sourceOf(id) === "claude") return true;
+    return false;
+  }
+
   /**
    * Mode live justifié : au moins une session suivie, ou (en découverte automatique) au moins une session non masquée
    * sur le disque, même trop ancienne pour la fenêtre de rétention. La démo ne démarre donc pas après une période

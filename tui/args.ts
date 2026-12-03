@@ -7,6 +7,10 @@ export interface TuiOptions {
   retentionMin: number
   vscode: boolean
   claude: boolean
+  /** facturation Claude Code : détectée (`auto`) ou imposée (`--claude-mode auto|api|abonnement`) */
+  claudeMode: 'auto' | 'api' | 'subscription'
+  /** autorise l'appel en ligne de la jauge d'utilisation Claude (`--no-claude-online` : cache local seulement) */
+  claudeOnline: boolean
   aiEstimate: boolean
   bell: boolean
   home?: string
@@ -24,10 +28,14 @@ Options :
   --retention <min>   durée de rétention en minutes (15 à 10080, défaut 60)
   --no-vscode         ignore les sessions Copilot Chat de VS Code
   --no-claude         ignore les sessions Claude Code
+  --claude-mode <m>   facturation Claude : auto, api ou abonnement (défaut auto)
+  --no-claude-online  jauge Claude lue dans le cache local seulement (aucun appel réseau)
   --ai-estimate       active l'estimation de fin par le modèle (appels payants)
   --no-bell           pas de cloche du terminal pour les alertes critiques
   --home <dossier>    dossier de Copilot CLI (prioritaire sur COPILOT_HOME)
   -h, --help          affiche cette aide`
+
+const CLAUDE_MODES = new Map<string, TuiOptions['claudeMode']>([['auto', 'auto'], ['api', 'api'], ['abonnement', 'subscription']])
 
 function intIn(name: string, raw: string | undefined, def: number, lo: number, hi: number): number | string {
   if (raw === undefined) return def
@@ -50,6 +58,8 @@ export function parseTuiArgs(argv: string[]): ParseResult {
         retention: { type: 'string' },
         vscode: { type: 'boolean', default: true },
         claude: { type: 'boolean', default: true },
+        'claude-mode': { type: 'string' },
+        'claude-online': { type: 'boolean', default: true },
         'ai-estimate': { type: 'boolean', default: false },
         bell: { type: 'boolean', default: true },
         home: { type: 'string' },
@@ -66,12 +76,16 @@ export function parseTuiArgs(argv: string[]): ParseResult {
   if (typeof max === 'string') return { ok: false, help: false, message: max }
   const retention = intIn('--retention', values.retention, 60, 15, 10080)
   if (typeof retention === 'string') return { ok: false, help: false, message: retention }
+  const claudeMode = CLAUDE_MODES.get(values['claude-mode'] ?? 'auto')
+  if (!claudeMode) return { ok: false, help: false, message: `--claude-mode attend auto, api ou abonnement (reçu : « ${values['claude-mode']} »).` }
   const options: TuiOptions = {
     demo: !!values.demo,
     maxSessions: max,
     retentionMin: retention,
     vscode: values.vscode !== false,
     claude: values.claude !== false,
+    claudeMode,
+    claudeOnline: values['claude-online'] !== false,
     aiEstimate: !!values['ai-estimate'],
     bell: values.bell !== false
   }
