@@ -224,11 +224,11 @@ function build(s: StopStep, width: number, height: number): Built {
 }
 
 /** Lignes de l'étape courante de l'arrêt ; aucune n'est plus large que `width`. */
-export function stopLines(s: StopStep, now: number, width: number, height = Infinity): Line[] {
+export function stopLines(s: StopStep, width: number, height = Infinity): Line[] {
   return build(s, width, height).lines
 }
 
 /** Indice (dans `stopLines`) de la ligne du curseur, pour la garder visible. */
-export function stopCursorLine(s: StopStep, now: number, width: number): number {
+export function stopCursorLine(s: StopStep, width: number): number {
   return build(s, width, Infinity).cursorLine
 }

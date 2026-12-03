@@ -123,9 +123,9 @@ function candidateRow(doc: Doc, c: CandidateView, box: HTMLInputElement): HTMLEl
 
 /**
  * Liste des candidats, une case par processus (cochée si présélectionné) et le bouton explicite d'arrêt, désactivé sans
- * case cochée. `now` n'est pas utilisé : l'âge est celui du relevé. Échap et un clic hors du panneau appellent `onCancel`.
+ * case cochée ; l'âge affiché est celui du relevé. Échap et un clic hors du panneau appellent `onCancel`.
  */
-export function renderStopPanel(host: HTMLElement, result: StopView, _now: number, handlers: StopHandlers, opts: StopPanelOpts = {}): void {
+export function renderStopPanel(host: HTMLElement, result: StopView, handlers: StopHandlers, opts: StopPanelOpts = {}): void {
   const doc = opts.doc ?? document
   const cancel = button(doc, 'cmd-close', 'Annuler', handlers.onCancel)
   if (!result.ok) {

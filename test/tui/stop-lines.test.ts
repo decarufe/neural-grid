@@ -7,7 +7,7 @@ import { NOW } from './fixtures'
 
 const C = (over: Partial<CandidateView> = {}): CandidateView => ({ token: 't'.repeat(32), pid: 18244, name: 'node.exe', cmd: 'node C:\\w\\vitest.mjs run', ageMs: 872_000, descendants: 3, preselected: true, ...over })
 const txt = (lines: Line[]) => lines.map((l) => l.map((s) => s.text).join(''))
-const all = (s: StopStep, width = 120) => txt(stopLines(s, NOW, width)).join('\n')
+const all = (s: StopStep, width = 120) => txt(stopLines(s, width)).join('\n')
 
 describe('stopTargetOptions', () => {
   const rec: CommandRec = { callId: 'c1', label: 'pnpm test', since: NOW - 1000, end: null, success: null }
@@ -26,11 +26,11 @@ describe('stopTargetOptions', () => {
 describe('stopLines', () => {
   it('cible : options, curseur, aide des touches', () => {
     const options = stopTargetOptions({ callId: 'c1', label: 'x', since: 0, end: null, success: null }, undefined)
-    const t = txt(stopLines({ step: 'target', options, cursor: 1 }, NOW, 120))
+    const t = txt(stopLines({ step: 'target', options, cursor: 1 }, 120))
     expect(t.join('\n')).toContain('[Entrée]')
     expect(t.find((l) => l.includes('cette commande'))).toMatch(/^ {3}cette commande/)
     expect(t.find((l) => l.includes("l'agent entier"))).toMatch(/^ ▸ l'agent entier/)
-    for (const l of stopLines({ step: 'target', options, cursor: 1 }, NOW, 30)) expect(lineWidth(l)).toBeLessThanOrEqual(30)
+    for (const l of stopLines({ step: 'target', options, cursor: 1 }, 30)) expect(lineWidth(l)).toBeLessThanOrEqual(30)
   })
   it('relevé en cours', () => expect(all({ step: 'loading' })).toContain('relevé des processus…'))
 
@@ -53,7 +53,7 @@ describe('stopLines', () => {
     const none = all({ step: 'confirm', chosen: [C({ descendants: 0 })], target: 'command' })
     expect(none).not.toContain('descendant')
     const evil = C({ cmd: 'node\n\t a\u001b]52;c;ZXZpbA==\u0007 \u001b[2J  b ' + 'z'.repeat(300) })
-    const lines = stopLines({ step: 'confirm', chosen: [evil], target: 'command' }, NOW, 60)
+    const lines = stopLines({ step: 'confirm', chosen: [evil], target: 'command' }, 60)
     const joined = txt(lines).join('\n')
     expect(joined).toContain('« node a]52;c;ZXZpbA== [2J b')
     expect(joined).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/)
@@ -63,14 +63,14 @@ describe('stopLines', () => {
 
   it('candidats : cases, avertissements, raisons, aucune ligne trop large', () => {
     const r: CandidatesResult = { ok: true, candidates: [C(), C({ pid: 150, name: 'pwsh.exe', warning: 'shell', preselected: false })] }
-    const t = txt(stopLines({ step: 'candidates', result: r, checked: new Set([18244]), cursor: 0 }, NOW, 80))
+    const t = txt(stopLines({ step: 'candidates', result: r, checked: new Set([18244]), cursor: 0 }, 80))
     expect(t.some((l) => l.includes('[x] 18244'))).toBe(true)
     expect(t.some((l) => l.includes('[ ] 150'))).toBe(true)
     expect(t.join('\n')).toContain('arrête toutes les commandes de ce shell')
     expect(t.join('\n')).toContain('lancé il y a 14m 32s')
     expect(t.join('\n')).toContain('+3 descendants')
     expect(t.join('\n')).toContain('[t]')
-    for (const l of stopLines({ step: 'candidates', result: r, checked: new Set(), cursor: 1 }, NOW, 60)) expect(lineWidth(l)).toBeLessThanOrEqual(60)
+    for (const l of stopLines({ step: 'candidates', result: r, checked: new Set(), cursor: 1 }, 60)) expect(lineWidth(l)).toBeLessThanOrEqual(60)
     const agent: CandidatesResult = { ok: true, candidates: [C({ warning: 'agent', preselected: false })] }
     expect(all({ step: 'candidates', result: agent, checked: new Set(), cursor: 0 })).toContain('la session sera fermée ; le tour en cours est perdu')
   })
@@ -116,9 +116,9 @@ describe('état de l’arrêt', () => {
   })
   it('stopCursorLine retrouve la ligne du curseur dans les lignes rendues', () => {
     const s = moveStop(cands(3), 1)
-    const lines = txt(stopLines(s, NOW, 80))
-    expect(lines[stopCursorLine(s, NOW, 80)]).toContain('▸')
-    expect(lines[stopCursorLine(s, NOW, 80)]).toContain('101')
+    const lines = txt(stopLines(s, 80))
+    expect(lines[stopCursorLine(s, 80)]).toContain('▸')
+    expect(lines[stopCursorLine(s, 80)]).toContain('101')
   })
 })
 
@@ -132,7 +132,7 @@ describe('confirmation et hauteur du terminal', () => {
     expect(confirmFits(s, 100, 3)).toBe(false)
     for (const width of [80, 100]) for (let h = 8; h <= 40; h++) {
       expect(confirmFits(s, width, h)).toBe(true)
-      const lines = stopLines(s, NOW, width, h)
+      const lines = stopLines(s, width, h)
       const t = txt(lines).join('\n')
       expect(lines.length).toBeLessThanOrEqual(h)
       expect(t).toContain('Arrêter ces 7 processus ?')
@@ -147,15 +147,15 @@ describe('confirmation et hauteur du terminal', () => {
   it('un seul processus tient dans une hauteur minimale ; sans place, la confirmation est refusée et n’affiche pas o / N', () => {
     const one = confirm([C()], 'command')
     expect(confirmFits(one, 100, 3)).toBe(true)
-    expect(stopLines(one, NOW, 100, 3).length).toBeLessThanOrEqual(3)
+    expect(stopLines(one, 100, 3).length).toBeLessThanOrEqual(3)
     const tight = confirm([C({ warning: 'shell' }), C({ pid: 2 })], 'subagent')
     expect(confirmFits(tight, 100, 3)).toBe(false)
-    const t = txt(stopLines(tight, NOW, 100, 3)).join('\n')
+    const t = txt(stopLines(tight, 100, 3)).join('\n')
     expect(t).toContain('agrandissez le terminal')
     expect(t).not.toContain('o / N')
   })
   it('sans hauteur donnée, tout est montré', () => {
-    const t = txt(stopLines(confirm(many(4), 'command'), NOW, 100)).join('\n')
+    const t = txt(stopLines(confirm(many(4), 'command'), 100)).join('\n')
     for (let i = 0; i < 4; i++) expect(t).toContain(`Arrêter ${1000 + i} proc${i}.exe`)
     expect(t).not.toContain('autres processus')
   })
@@ -170,20 +170,20 @@ describe('confirmation : la commande est coupée, jamais la durée ni les descen
 
   it('commande de 250 caractères ou plus à 80 colonnes : durée et descendants visibles, avec ou sans hauteur', () => {
     for (const n of [250, 400, 5000]) for (const h of [undefined, 12, 5, 4]) {
-      const lines = stopLines(confirm([long(n)]), NOW, 80, h)
+      const lines = stopLines(confirm([long(n)]), 80, h)
       const [e] = entries(lines)
       expect(e, `n=${n} h=${h}`).toContain(SUFFIX)
       expect(e).toContain('…')
       for (const l of lines) expect(lineWidth(l)).toBeLessThanOrEqual(80)
       if (h) expect(lines.length).toBeLessThanOrEqual(h)
     }
-    expect(entries(stopLines(confirm([long(20)]), NOW, 80))[0]).not.toContain('…') // une commande courte reste entière
+    expect(entries(stopLines(confirm([long(20)]), 80))[0]).not.toContain('…') // une commande courte reste entière
   })
 
   it('toute entrée affichée garde son suffixe, à toute hauteur et largeur, ou la confirmation est refusée', () => {
     const s = confirm([long(300, 4001), long(300, 4002), long(10, 4003)])
     for (const width of [30, 50, 80]) for (let h = 1; h <= 30; h++) {
-      const lines = stopLines(s, NOW, width, h)
+      const lines = stopLines(s, width, h)
       const shown = entries(lines)
       if (!confirmFits(s, width, h)) { expect(txt(lines).join('\n')).not.toContain('o / N'); continue }
       expect(lines.length, `w=${width} h=${h}`).toBeLessThanOrEqual(h)
@@ -197,12 +197,12 @@ describe('confirmation : la commande est coupée, jamais la durée ni les descen
   it('hauteur juste suffisante : la première entrée tient sur une ligne avec son suffixe ; en dessous, refus', () => {
     const one = confirm([long(300)])
     expect(confirmFits(one, 80, 2)).toBe(true)
-    const [e] = entries(stopLines(one, NOW, 80, 2))
+    const [e] = entries(stopLines(one, 80, 2))
     expect(e).toContain(SUFFIX); expect(e).toContain('…')
     expect(confirmFits(one, 80, 1)).toBe(false)
     // largeur trop étroite pour le suffixe sur la hauteur donnée
     expect(confirmFits(one, 20, 3)).toBe(false)
     expect(confirmFits(one, 20, 8)).toBe(true)
-    expect(entries(stopLines(one, NOW, 20, 8))[0]).toContain(SUFFIX)
+    expect(entries(stopLines(one, 20, 8))[0]).toContain(SUFFIX)
   })
 })

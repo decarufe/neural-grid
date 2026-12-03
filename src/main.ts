@@ -213,7 +213,6 @@ function openStop(sessionId: string, target: StopTarget, all = false) {
     renderStopPanel(
       cmdHost,
       isCandidatesResult(r) ? r : { ok: false, reason: 'format inconnu' },
-      Date.now(),
       { onStop: confirmStop, onCancel, onAll: () => openStop(sessionId, target, true) },
       { target: target.kind, all }
     )
@@ -227,7 +226,7 @@ function confirmStop(tokens: string[]) {
   const show = (r: unknown) => {
     if (mine !== cmdRequest) return
     if (isStopReport(r)) renderStopReport(cmdHost, r, { onClose: closeCommand })
-    else renderStopPanel(cmdHost, { ok: false, reason: 'format inconnu' }, Date.now(), { onStop: confirmStop, onCancel: closeCommand, onAll: closeCommand }, { all: true })
+    else renderStopPanel(cmdHost, { ok: false, reason: 'format inconnu' }, { onStop: confirmStop, onCancel: closeCommand, onAll: closeCommand }, { all: true })
   }
   if (!api) return show(null)
   api.stopProcesses(tokens).then(show, () => show(null))

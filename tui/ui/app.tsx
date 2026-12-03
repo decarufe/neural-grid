@@ -273,7 +273,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     body = view.overlay === 'help' ? helpLines()
       : view.overlay === 'config' ? configLines(snap.settings, snap.forced, view.configCursor, width, snap.configFile)
       : view.overlay === 'commands' ? commandListLines(cmdList, agentName, cmdCursor, now, width, canStop)
-      : view.overlay === 'stop' ? stopLines(stop ?? { step: 'loading' }, now, width, height)
+      : view.overlay === 'stop' ? stopLines(stop ?? { step: 'loading' }, width, height)
       : view.overlay === 'command' ? (cmdDetail ? commandViewLines(cmdDetail, agentName(('agentId' in cmdDetail ? cmdDetail.agentId : undefined) ?? openCall?.agentId), now, width, cmdSession?.info?.dormant ? cmdLastActivity : undefined) : commandLoadingLines())
       : notificationLines(snap.notices, now)
     scrolls = true
@@ -288,7 +288,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     maxScrollRef.current = max
     const scroll = view.overlay === 'config' ? Math.min(max, Math.max(0, configItemLine(view.configCursor) - height + 1))
       : view.overlay === 'commands' ? Math.min(max, Math.max(0, commandCursorLine(cmdList, cmdCursor) - height + 1))
-      : view.overlay === 'stop' ? Math.min(max, Math.max(0, stopCursorLine(stop ?? { step: 'loading' }, now, width) - height + 1))
+      : view.overlay === 'stop' ? Math.min(max, Math.max(0, stopCursorLine(stop ?? { step: 'loading' }, width) - height + 1))
       : Math.min(view.scroll, max)
     shown = body.slice(scroll, scroll + height)
   } else maxScrollRef.current = 0

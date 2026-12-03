@@ -29,7 +29,7 @@ describe("panneau d'arrêt", () => {
   it('texte inerte, Annuler a le focus, bouton explicite avec le PID', () => {
     const { doc, host, h, d } = setup()
     const hd = handlers()
-    renderStopPanel(h, { ok: true, candidates: [cand({ cmd: '<script>x</script>' })] }, 0, hd, { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand({ cmd: '<script>x</script>' })] }, hd, { doc: d })
     expect(host.querySelector('script')).toBeNull()
     expect(host.textContent).toContain('<script>x</script>')
     expect(doc.activeElement?.textContent).toBe('Annuler')
@@ -40,7 +40,7 @@ describe("panneau d'arrêt", () => {
 
   it('contrôles bidi et séparateurs Unicode retirés de la commande et du nom (même nettoyage que la TUI)', () => {
     const { host, h, d } = setup()
-    renderStopPanel(h, { ok: true, candidates: [cand({ name: 'no\u202ede.exe', cmd: 'node a.js \u2066--x\u2069\u2028\x1b' })] }, 0, handlers(), { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand({ name: 'no\u202ede.exe', cmd: 'node a.js \u2066--x\u2069\u2028\x1b' })] }, handlers(), { doc: d })
     expect(host.textContent).toContain('node.exe')
     expect(host.textContent).toContain('node a.js --x')
     expect(host.textContent).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u2028\u2029\x1b]/)
@@ -48,7 +48,7 @@ describe("panneau d'arrêt", () => {
 
   it('une ligne par candidat : case cochée si présélectionné, PID, nom, commande, âge, descendants', () => {
     const { host, h, d } = setup()
-    renderStopPanel(h, { ok: true, candidates: [cand(), cand({ token: 'b'.repeat(32), pid: 7, name: 'pwsh.exe', cmd: 'pwsh -NoLogo', ageMs: 4000, descendants: 1, preselected: false })] }, 0, handlers(), { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand(), cand({ token: 'b'.repeat(32), pid: 7, name: 'pwsh.exe', cmd: 'pwsh -NoLogo', ageMs: 4000, descendants: 1, preselected: false })] }, handlers(), { doc: d })
     const boxes = host.querySelectorAll('input')
     expect(boxes.map((b) => b.checked)).toEqual([true, false])
     expect(boxes.every((b) => b.type === 'checkbox')).toBe(true)
@@ -66,7 +66,7 @@ describe("panneau d'arrêt", () => {
   it('Échap sur le panneau et clic sur le fond appellent onCancel ; un clic dans le panneau, non', () => {
     const { host, h, d } = setup()
     const hd = handlers()
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, hd, { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, hd, { doc: d })
     host.dispatchEvent(key('Escape'))
     expect(hd.onCancel).toHaveBeenCalledTimes(1)
     host.dispatchEvent(key('Enter'))
@@ -84,7 +84,7 @@ describe("panneau d'arrêt", () => {
   it('Annuler appelle onCancel', () => {
     const { host, h, d } = setup()
     const hd = handlers()
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, hd, { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, hd, { doc: d })
     byText(host, 'Annuler').click()
     expect(hd.onCancel).toHaveBeenCalledTimes(1)
     expect(hd.onStop).not.toHaveBeenCalled()
@@ -92,15 +92,15 @@ describe("panneau d'arrêt", () => {
 
   it('aucune case cochée : bouton désactivé ; avertissement du shell ; refus affiché', () => {
     const { host, h, d } = setup()
-    renderStopPanel(h, { ok: true, candidates: [cand({ token: 'b'.repeat(32), pid: 150, name: 'pwsh.exe', cmd: 'pwsh', ageMs: 1000, descendants: 0, preselected: false, warning: 'shell' })] }, 0, handlers(), { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand({ token: 'b'.repeat(32), pid: 150, name: 'pwsh.exe', cmd: 'pwsh', ageMs: 1000, descendants: 0, preselected: false, warning: 'shell' })] }, handlers(), { doc: d })
     const stop = byText(host, (t) => t.startsWith('Arrêter'))
     expect(stop.disabled).toBe(true)
     stop.click()
     expect(host.textContent).toContain('arrête toutes les commandes de ce shell')
-    renderStopPanel(h, { ok: false, reason: 'non pris en charge' }, 0, handlers(), { doc: d })
+    renderStopPanel(h, { ok: false, reason: 'non pris en charge' }, handlers(), { doc: d })
     expect(host.textContent).toContain('arrêt impossible : non pris en charge')
     expect(buttons(host).map((b) => b.textContent)).toEqual(['Annuler'])
-    renderStopPanel(h, { ok: false, reason: 'neural-grid dépend de cet agent' }, 0, handlers(), { doc: d })
+    renderStopPanel(h, { ok: false, reason: 'neural-grid dépend de cet agent' }, handlers(), { doc: d })
     expect(host.textContent).toContain('arrêt impossible : neural-grid dépend de cet agent')
   })
 
@@ -111,7 +111,7 @@ describe("panneau d'arrêt", () => {
       ok: true,
       candidates: [cand({ token: 't1'.padEnd(32, '0'), pid: 11, preselected: false }), cand({ token: 't2'.padEnd(32, '0'), pid: 22, preselected: false }), cand({ token: 't3'.padEnd(32, '0'), pid: 33, preselected: true })]
     }
-    renderStopPanel(h, list, 0, hd, { doc: d })
+    renderStopPanel(h, list, hd, { doc: d })
     const boxes = host.querySelectorAll('input')
     const label = () => byText(host, (t) => t.startsWith('Arrêter')).textContent
     expect(label()).toBe('Arrêter le processus 33')
@@ -135,7 +135,7 @@ describe("panneau d'arrêt", () => {
   it('aucun candidat : message, et « voir tous les processus de l\'agent » appelle onAll', () => {
     const { host, h, d } = setup()
     const hd = handlers()
-    renderStopPanel(h, { ok: true, candidates: [], empty: true }, 0, hd, { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [], empty: true }, hd, { doc: d })
     expect(host.textContent).toContain('aucun processus correspondant')
     byText(host, "voir tous les processus de l'agent").click()
     expect(hd.onAll).toHaveBeenCalledTimes(1)
@@ -144,22 +144,22 @@ describe("panneau d'arrêt", () => {
 
   it('le lien « voir tous » existe aussi avec des candidats, et disparaît quand la liste complète est déjà affichée', () => {
     const { host, h, d } = setup()
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, handlers(), { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, handlers(), { doc: d })
     expect(byText(host, "voir tous les processus de l'agent")).toBeTruthy()
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, handlers(), { doc: d, all: true })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, handlers(), { doc: d, all: true })
     expect(byText(host, "voir tous les processus de l'agent")).toBeUndefined()
   })
 
   it('avertissements : agent, shell, et note selon la cible', () => {
     const { host, h, d } = setup()
-    renderStopPanel(h, { ok: true, candidates: [cand({ warning: 'agent' })] }, 0, handlers(), { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand({ warning: 'agent' })] }, handlers(), { doc: d })
     expect(host.textContent).toContain('la session sera fermée ; le tour en cours est perdu')
     expect(host.textContent).not.toContain('le sous-agent continue')
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, handlers(), { doc: d, target: 'subagent' })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, handlers(), { doc: d, target: 'subagent' })
     expect(host.textContent).toContain('le sous-agent continue : ses commandes arrêtées lui reviennent en échec')
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, handlers(), { doc: d, target: 'agent' })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, handlers(), { doc: d, target: 'agent' })
     expect(host.textContent).toContain('la session sera fermée ; le tour en cours est perdu')
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, handlers(), { doc: d, target: 'command' })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, handlers(), { doc: d, target: 'command' })
     expect(host.textContent).not.toContain('le sous-agent continue')
     expect(host.textContent).not.toContain('la session sera fermée')
   })
@@ -168,8 +168,8 @@ describe("panneau d'arrêt", () => {
     const { host, h, d } = setup()
     const first = handlers()
     const second = handlers()
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, first, { doc: d })
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, second, { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, first, { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, second, { doc: d })
     host.dispatchEvent(key('Escape'))
     expect(first.onCancel).not.toHaveBeenCalled()
     expect(second.onCancel).toHaveBeenCalledTimes(1)
@@ -178,7 +178,7 @@ describe("panneau d'arrêt", () => {
     host.dispatchEvent(key('Escape'))
     host.dispatchEvent({ type: 'click', bubbles: true })
     expect(second.onCancel).toHaveBeenCalledTimes(1)
-    renderStopPanel(h, { ok: true, candidates: [cand()] }, 0, second, { doc: d })
+    renderStopPanel(h, { ok: true, candidates: [cand()] }, second, { doc: d })
     closeCommandPanel(h)
     host.dispatchEvent(key('Escape'))
     expect(second.onCancel).toHaveBeenCalledTimes(1)
