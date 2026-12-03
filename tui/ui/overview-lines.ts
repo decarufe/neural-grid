@@ -3,6 +3,7 @@ import { fmt, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
 import type { RunningCounts } from "../../shared/activity";
 import { CAT_COLOR } from "../../src/state";
 import { toneColor } from "../../src/event-text";
+import type { NavState } from "../nav";
 import type { LogLine, OverviewVM, SessionRow } from "../view-model";
 import { barChart, sparkline } from "./chart";
 import {
@@ -191,12 +192,59 @@ function skillsLine(vm: OverviewVM): Line {
   return out;
 }
 
-/** Journal combiné : la ligne la plus récente en haut, préfixée par sa session. */
-function combinedLog(log: LogLine[], limit: number): Line[] {
-  const out: Line[] = [[{ text: "JOURNAL · toutes les sessions", color: C.title, bold: true }]];
+/** Affichage du journal combiné : focus, lignes au-dessus de la plus récente, lignes arrivées pendant le défilement. */
+export interface LogView {
+  focused: boolean;
+  offset: number;
+  fresh: number;
+}
+
+const LOG_TITLE = "JOURNAL · toutes les sessions";
+
+/**
+ * LogView de la vue globale. Pendant un défilement, le décalage suit les lignes arrivées depuis son début
+ * (`vm.logSeq - nav.logSeq`) : les lignes affichées ne bougent pas.
+ */
+export function logView(vm: OverviewVM, nav: Pick<NavState, "focus" | "logScroll" | "logSeq">): LogView {
+  const fresh = nav.logScroll > 0 ? Math.max(0, vm.logSeq - nav.logSeq) : 0;
+  return { focused: nav.focus === "log", offset: nav.logScroll > 0 ? nav.logScroll + fresh : 0, fresh };
+}
+
+/** Titre du journal ; focalisé, il porte l'indicateur de position et se raccourcit pour qu'il tienne dans `width`. */
+function logTitle(view: LogView | undefined, position: string, width: number): Line {
+  if (!view?.focused)
+    return [
+      { text: LOG_TITLE, color: C.title, bold: true },
+      { text: "  Tab journal", color: C.label, dim: true },
+    ];
+  const hint = "  ↑↓ PgPréc PgSuiv · Tab sessions";
+  const full = "▶ " + LOG_TITLE;
+  const title =
+    [full + hint, full, "▶ JOURNAL"].find((t) => [...t].length + [...position].length <= width) ?? "▶ JOURNAL";
+  return [
+    { text: title, color: C.title, bold: true },
+    ...(position ? [{ text: position, color: C.title }] : []),
+  ];
+}
+
+/**
+ * Journal combiné : la ligne la plus récente en haut, préfixée par sa session. `view.offset` lignes récentes sont
+ * sautées (borné à la page la plus ancienne).
+ */
+function combinedLog(log: LogLine[], limit: number, view?: LogView, width = Infinity): Line[] {
+  const n = log.length;
+  const page = Math.max(0, limit);
+  const offset = Math.max(0, Math.min(view?.offset ?? 0, n - page));
+  const shown = log.slice(Math.max(0, n - offset - page), n - offset).reverse();
+  let position = "";
+  if (view?.focused && n) {
+    position = `  lignes ${offset + 1}–${offset + shown.length} / ${n}`;
+    if (view.fresh > 0) position += `  +${view.fresh} nouvelles`;
+  }
+  const out: Line[] = [logTitle(view, position, width)];
   if (limit <= 0) return out;
-  if (!log.length) return [...out, [{ text: "(aucun événement)", color: C.label }]];
-  for (const l of log.slice(-limit).reverse())
+  if (!n) return [...out, [{ text: "(aucun événement)", color: C.label }]];
+  for (const l of shown)
     out.push([
       { text: hms(l.ts) + "  ", color: C.label },
       { text: fit(l.name, W.logName), color: l.color, bold: true },
@@ -341,11 +389,12 @@ function runsLine(vm: OverviewVM): Line {
   return out;
 }
 
-export function footerLine(unacked: number): Line {
+export function footerLine(unacked: number, logFocused = false): Line {
   const keys: [string, string][] = [
-    ["↑↓", "choisir"],
+    ["↑↓", logFocused ? "défiler" : "choisir"],
     ["Entrée", "détail"],
     ["1-9", "aller"],
+    ["Tab", logFocused ? "sessions" : "journal"],
     ["a", "acquitter"],
     ["n", `notifications${unacked ? ` (${unacked})` : ""}`],
     ["d", "démo"],
@@ -358,49 +407,75 @@ export function footerLine(unacked: number): Line {
   ]);
 }
 
+/** Répartition de la hauteur entre les blocs de la vue globale. */
+interface Budget {
+  alerts: Line[];
+  graphRows: 0 | 1 | 4;
+  rowsShown: number;
+  /** lignes de journal sous son titre ; -1 : pas de journal */
+  logLimit: number;
+  singles: { tokens: boolean; skills: boolean; est: boolean; runs: boolean };
+}
+
+/**
+ * Avec `height`, la place se répartit par priorité : en-tête, crédits et pied > alertes > au moins 3 sessions >
+ * (journal focalisé : son titre et 5 lignes) > lignes tokens, skills, estimation et runs > graphique (4 lignes, sinon 1)
+ * > autres sessions tant que le journal garde 5 lignes > journal.
+ */
+function budget(vm: OverviewVM, hasEst: boolean, height: number | undefined, logFocused: boolean): Budget {
+  if (height == null)
+    return {
+      alerts: alertLines(vm),
+      graphRows: 4,
+      rowsShown: vm.rows.length,
+      logLimit: LOG_LINES,
+      singles: { tokens: true, skills: true, est: hasEst, runs: true },
+    };
+  let left = height - 3; // en-tête, crédits, pied
+  const alerts = alertLines(vm, Math.max(0, left - 2));
+  left -= alerts.length;
+  const n = vm.rows.length;
+  let rowsShown = n;
+  if (n) {
+    rowsShown = Math.max(1, Math.min(3, n, left - 1));
+    left = Math.max(0, left - 1 - rowsShown);
+  } else left = Math.max(0, left - 3);
+  // Le journal focalisé doit montrer des lignes : il passe avant les lignes simples et le graphique.
+  const reserved = logFocused ? Math.min(left, 1 + LOG_KEEP) : 0;
+  left -= reserved;
+  const take = () => (left > 0 ? (left--, true) : false);
+  const singles = { tokens: take(), skills: take(), est: hasEst && take(), runs: take() };
+  const graphRows = left >= 4 ? 4 : left >= 1 ? 1 : 0;
+  left -= graphRows;
+  if (n > rowsShown) {
+    const extra = Math.min(n - rowsShown, Math.max(0, left + reserved - 1 - LOG_KEEP));
+    rowsShown += extra;
+    left -= extra;
+  }
+  left += reserved;
+  return { alerts, graphRows, rowsShown, logLimit: left >= 2 ? left - 1 : -1, singles };
+}
+
+/** Lignes visibles du journal focalisé (une page pour PgPréc / PgSuiv), au moins 1. */
+export function logPageSize(vm: OverviewVM, _width: number, height: number): number {
+  return Math.max(1, budget(vm, !!vm.estimate, height, true).logLimit);
+}
+
 /**
  * Lignes de la vue globale, de haut en bas : en-tête, crédits, tokens, graphique 10 min, alertes, sessions, skills,
- * estimation, compilation et tests, journal combiné, pied.
- *
- * Avec `height`, la place se répartit par priorité : en-tête, crédits et pied > alertes > au moins 3 sessions >
- * lignes tokens, skills, estimation et runs > graphique (4 lignes, sinon 1) > autres sessions tant que le journal garde
- * 5 lignes > journal. Les sessions qui ne tiennent pas laissent place à une fenêtre centrée sur la sélection.
+ * estimation, compilation et tests, journal combiné, pied. Avec `height`, la place se répartit selon `budget` ; les
+ * sessions qui ne tiennent pas laissent place à une fenêtre centrée sur la sélection.
  */
 export function overviewLines(
   vm: OverviewVM,
   width: number,
   selectedId: string | null,
   height?: number,
+  log?: LogView,
 ): Line[] {
   const lay = layout(width);
   const est = estimateLine(vm);
-  let alerts: Line[];
-  let graphRows: 0 | 1 | 4 = 4;
-  let rowsShown = vm.rows.length;
-  /** lignes de journal sous son titre ; -1 : pas de journal */
-  let logLimit = LOG_LINES;
-  let singles = { tokens: true, skills: true, est: !!est, runs: true };
-
-  if (height != null) {
-    let left = height - 3; // en-tête, crédits, pied
-    alerts = alertLines(vm, Math.max(0, left - 2));
-    left -= alerts.length;
-    const n = vm.rows.length;
-    if (n) {
-      rowsShown = Math.max(1, Math.min(3, n, left - 1));
-      left = Math.max(0, left - 1 - rowsShown);
-    } else left = Math.max(0, left - 3);
-    const take = () => (left > 0 ? (left--, true) : false);
-    singles = { tokens: take(), skills: take(), est: !!est && take(), runs: take() };
-    graphRows = left >= 4 ? 4 : left >= 1 ? 1 : 0;
-    left -= graphRows;
-    if (n > rowsShown) {
-      const extra = Math.min(n - rowsShown, Math.max(0, left - 1 - LOG_KEEP));
-      rowsShown += extra;
-      left -= extra;
-    }
-    logLimit = left >= 2 ? left - 1 : -1;
-  } else alerts = alertLines(vm);
+  const { alerts, graphRows, rowsShown, logLimit, singles } = budget(vm, !!est, height, !!log?.focused);
 
   const body: Line[] = [];
   if (!vm.rows.length) {
@@ -443,7 +518,7 @@ export function overviewLines(
     ...(singles.skills ? [skillsLine(vm)] : []),
     ...(singles.est && est ? [est] : []),
     ...(singles.runs ? [runsLine(vm)] : []),
-    ...(logLimit >= 0 ? combinedLog(vm.log, logLimit) : []),
-    footerLine(vm.unacked),
+    ...(logLimit >= 0 ? combinedLog(vm.log, logLimit, log, width) : []),
+    footerLine(vm.unacked, !!log?.focused),
   ];
 }

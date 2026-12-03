@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { initialNav, navReduce, type NavAction, type NavState } from '../../tui/nav'
+import { clampLogScroll, initialNav, navReduce, type NavAction, type NavState } from '../../tui/nav'
 import { row } from './fixtures'
 
 const rows = [row({ id: 'a', index: 1 }), row({ id: 'b', index: 2 }), row({ id: 'c', index: 3 })]
+const ROWS = rows
+const ctx = { logSeq: 100, logPage: 10 }
 const run = (actions: NavAction[], r = rows, start: NavState = initialNav) => actions.reduce((s, a) => navReduce(s, a, r), start)
 
 describe('navigation', () => {
@@ -80,5 +82,72 @@ describe('navigation', () => {
     }
     expect(tabs(1, 3)).toEqual(['tools', 'log', 'summary'])
     expect(tabs(-1, 1)).toEqual(['log'])
+  })
+  it('Tab sur la vue globale bascule le focus vers le journal puis revient', () => {
+    const a = navReduce(initialNav, { type: 'tab', dir: 1 }, ROWS, ctx)
+    expect(a.focus).toBe('log')
+    const b = navReduce({ ...a, logScroll: 4, logSeq: 90 }, { type: 'tab', dir: 1 }, ROWS, ctx)
+    expect(b).toMatchObject({ focus: 'sessions', logScroll: 0, logSeq: 0 })
+    expect(navReduce(initialNav, { type: 'tab', dir: -1 }, ROWS, ctx).focus).toBe('log')
+    const help = { ...initialNav, overlay: 'help' as const }
+    expect(navReduce(help, { type: 'tab', dir: 1 }, ROWS, ctx)).toBe(help)
+  })
+
+  it('journal focalisé : ↑ remonte, PgSuiv/PgPréc par page, Début revient au plus récent', () => {
+    const f = { ...initialNav, focus: 'log' as const }
+    const up = navReduce(f, { type: 'up' }, ROWS, ctx)
+    expect(up).toMatchObject({ logScroll: 1, logSeq: 100, selectedId: f.selectedId })
+    expect(navReduce(up, { type: 'page', dir: -1 }, ROWS, ctx).logScroll).toBe(11)
+    expect(navReduce(up, { type: 'page', dir: 1 }, ROWS, ctx).logScroll).toBe(0)
+    expect(navReduce({ ...up, logScroll: 7 }, { type: 'home' }, ROWS, ctx)).toMatchObject({ logScroll: 0, logSeq: 0 })
+  })
+
+  it('journal focalisé : le numéro de séquence est pris au premier défilement seulement', () => {
+    const f = { ...initialNav, focus: 'log' as const }
+    const up = navReduce(f, { type: 'up' }, ROWS, ctx)
+    const later = navReduce(up, { type: 'up' }, ROWS, { logSeq: 130, logPage: 10 })
+    expect(later).toMatchObject({ logScroll: 2, logSeq: 100 })
+    expect(navReduce({ ...up, logScroll: 1 }, { type: 'down' }, ROWS, ctx)).toMatchObject({ logScroll: 0, logSeq: 0 })
+    expect(navReduce(f, { type: 'down' }, ROWS, ctx)).toBe(f)
+    expect(navReduce(f, { type: 'page', dir: -1 }, ROWS, ctx)).toMatchObject({ logScroll: 10, logSeq: 100 })
+  })
+
+  it('journal focalisé : la sélection des sessions ne bouge pas, Entrée et 1–9 restent actifs', () => {
+    const f = navReduce(run([{ type: 'sync' }]), { type: 'tab', dir: 1 }, ROWS, ctx)
+    expect(navReduce(f, { type: 'down' }, ROWS, ctx).selectedId).toBe('a')
+    expect(navReduce(f, { type: 'open' }, ROWS, ctx).screen).toEqual({ name: 'detail', id: 'a', tab: 'summary' })
+    expect(navReduce(f, { type: 'jump', index: 2 }, ROWS, ctx).screen).toEqual({ name: 'detail', id: 'b', tab: 'summary' })
+  })
+
+  it('Échap rend le focus aux sessions et recale le journal', () => {
+    const r = navReduce({ ...initialNav, focus: 'log', logScroll: 3, logSeq: 50 }, { type: 'back' }, ROWS, ctx)
+    expect(r).toMatchObject({ focus: 'sessions', logScroll: 0, logSeq: 0, screen: { name: 'overview' } })
+    const o = navReduce({ ...initialNav, focus: 'log', logScroll: 3, logSeq: 50, overlay: 'help' }, { type: 'back' }, ROWS, ctx)
+    expect(o).toMatchObject({ overlay: 'none', focus: 'log', logScroll: 3 })
+  })
+
+  it('détail et surcouche : PgPréc/PgSuiv défilent par page, Début revient en haut', () => {
+    const d = run([{ type: 'sync' }, { type: 'open' }])
+    const p = navReduce(d, { type: 'page', dir: 1 }, ROWS, ctx)
+    expect(p.scroll).toBe(10)
+    expect(navReduce(p, { type: 'page', dir: -1 }, ROWS, ctx).scroll).toBe(0)
+    expect(navReduce({ ...p, scroll: 4 }, { type: 'page', dir: -1 }, ROWS, ctx).scroll).toBe(0)
+    expect(navReduce(p, { type: 'home' }, ROWS, ctx).scroll).toBe(0)
+    const help = { ...initialNav, overlay: 'help' as const }
+    expect(navReduce(help, { type: 'page', dir: 1 }, ROWS, ctx).scroll).toBe(10)
+    const o = run([{ type: 'sync' }])
+    expect(navReduce(o, { type: 'page', dir: 1 }, ROWS, ctx)).toBe(o)
+    expect(navReduce(o, { type: 'home' }, ROWS, ctx)).toBe(o)
+  })
+
+  it('clampLogScroll borne le défilement au plus ancien, sans quitter le mode défilé', () => {
+    const s = { ...initialNav, focus: 'log' as const, logScroll: 90, logSeq: 100 }
+    // 60 lignes, page de 10, 5 nouvelles depuis le début du défilement : au plus 60 - 10 - 5
+    expect(clampLogScroll(s, { logSeq: 105, logPage: 10 }, 60).logScroll).toBe(45)
+    expect(clampLogScroll(s, { logSeq: 200, logPage: 10 }, 60)).toMatchObject({ logScroll: 1, logSeq: 100 })
+    expect(clampLogScroll(s, { logSeq: 100, logPage: 10 }, 8)).toMatchObject({ logScroll: 0, logSeq: 0 })
+    const ok = { ...s, logScroll: 3 }
+    expect(clampLogScroll(ok, { logSeq: 100, logPage: 10 }, 60)).toBe(ok)
+    expect(clampLogScroll(initialNav, { logSeq: 100, logPage: 10 }, 0)).toBe(initialNav)
   })
 })

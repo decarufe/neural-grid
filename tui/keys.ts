@@ -7,6 +7,9 @@ export type Command = NavAction | { type: 'quit' } | { type: 'ack' } | { type: '
 export function keyToCommand(input: string, key: Key): Command | null {
   if (key.upArrow || input === 'k') return { type: 'up' }
   if (key.downArrow || input === 'j') return { type: 'down' }
+  if (key.pageUp) return { type: 'page', dir: -1 }
+  if (key.pageDown) return { type: 'page', dir: 1 }
+  if (key.home) return { type: 'home' }
   if (key.tab) return { type: 'tab', dir: key.shift ? -1 : 1 }
   if (key.return || key.rightArrow || input === 'l') return { type: 'open' }
   if (key.escape || key.leftArrow || key.backspace || key.delete || input === 'h') return { type: 'back' }
@@ -29,7 +32,9 @@ export const KEY_HELP: [string, string][] = [
   ['Entrée / → / l', 'ouvrir le détail de la session'],
   ['Échap / ← / h / Retour arrière', 'fermer la surcouche, revenir à la vue globale'],
   ['1 – 9', 'ouvrir le détail de la session n'],
-  ['Tab / Maj+Tab', 'onglet suivant / précédent'],
+  ['Tab / Maj+Tab', 'détail : onglet suivant / précédent'],
+  ['Tab', 'vue globale : sessions ⇄ journal'],
+  ['PgPréc / PgSuiv / Début', 'défiler par page / revenir au plus récent'],
   ['?', 'aide'],
   ['n', 'notifications'],
   ['a', 'acquitter les alertes et les notifications'],

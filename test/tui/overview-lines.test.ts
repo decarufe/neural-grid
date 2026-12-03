@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bar, optionalColumns } from "../../tui/ui/lines";
-import { overviewLines } from "../../tui/ui/overview-lines";
-import { flat, overview, row, SERIES } from "./fixtures";
+import { logPageSize, logView, overviewLines } from "../../tui/ui/overview-lines";
+import { flat, NOW, overview, row, SERIES } from "./fixtures";
 import { C, SELECTED_BG } from "../../tui/ui/lines";
 
 describe("lignes de la vue globale", () => {
@@ -177,7 +177,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
   it("journal combiné préfixé par la session, le plus récent en haut, échecs en rouge", () => {
     const lines = overviewLines(overview(), 120, null);
     const t = flat(lines);
-    const at = t.indexOf("JOURNAL · toutes les sessions");
+    const at = t.findIndex((l) => l.startsWith("JOURNAL · toutes les sessions"));
     expect(at).toBeGreaterThan(0);
     expect(t[at + 1]).toBe("14:32:00  api-server      ✎ EDIT src/db/schema.ts");
     expect(t[at + 2]).toContain("web-ui");
@@ -191,7 +191,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
   it("sans hauteur : au plus 8 lignes de journal", () => {
     const log = Array.from({ length: 30 }, (_, i) => ({ ts: i, sessionId: "web", name: "web-ui", color: "#fff", text: { icon: "·", tone: "system" as const, text: "e" + i, error: false } }));
     const t = flat(overviewLines(overview({ log }), 120, null));
-    const at = t.indexOf("JOURNAL · toutes les sessions");
+    const at = t.findIndex((l) => l.startsWith("JOURNAL · toutes les sessions"));
     expect(t.slice(at + 1, -1)).toHaveLength(8);
     expect(t[at + 1]).toContain("e29");
   });
@@ -203,7 +203,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     expect(t[t.length - 1]).toContain("[q] quitter");
     expect(t.join("\n")).toContain("depuis 42s");
     expect(t.some((l) => l.includes("api-server") && l.includes("58%"))).toBe(true);
-    const at = t.indexOf("JOURNAL · toutes les sessions");
+    const at = t.findIndex((l) => l.startsWith("JOURNAL · toutes les sessions"));
     expect(at).toBeGreaterThan(0);
     expect(t[at + 1]).toContain("EDIT src/db/schema.ts");
   });
@@ -221,7 +221,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     const log = Array.from({ length: 30 }, (_, i) => ({ ts: i, sessionId: "s1", name: "sess-1", color: "#fff", text: { icon: "·", tone: "system" as const, text: "evt" + i, error: false } }));
     const t = flat(overviewLines(overview({ rows, log }), 120, "s0", 40));
     expect(t.length).toBe(40);
-    const at = t.indexOf("JOURNAL · toutes les sessions");
+    const at = t.findIndex((l) => l.startsWith("JOURNAL · toutes les sessions"));
     expect(t.slice(at + 1, -1)).toHaveLength(5);
     expect(t.filter((l) => /^ [ ▸] /.test(l) && l.includes("sess-")).length).toBeGreaterThan(3);
   });
@@ -230,5 +230,70 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     for (const l of flat(overviewLines(overview(), 80, "api", 24)).slice(2, -1))
       if (l.includes("api-server") && l.includes("58%")) expect([...l].length).toBeLessThanOrEqual(80);
     expect(SERIES).toHaveLength(61);
+  });
+  const LOG60 = Array.from({ length: 60 }, (_, i) => ({ ts: NOW - (60 - i) * 1000, sessionId: "web", name: "web-ui", color: "#00f0ff", text: { icon: "❯", tone: "command" as const, text: `ligne ${i}`, error: false } }));
+
+  it("journal non focalisé : le titre invite à Tab, sans indicateur ; le pied propose [Tab] journal", () => {
+    const lines = overviewLines(overview({ log: LOG60, logSeq: 60 }), 120, "web", 30);
+    const t = flat(lines);
+    const title = lines[t.findIndex((l) => l.startsWith("JOURNAL · toutes les sessions"))];
+    expect(title.map((s) => s.text).join("")).toBe("JOURNAL · toutes les sessions  Tab journal");
+    expect(title[title.length - 1]).toMatchObject({ text: "  Tab journal", dim: true });
+    expect(t.some((l) => l.includes("lignes "))).toBe(false);
+    expect(t[t.length - 1]).toContain("[Tab] journal");
+    expect(t.some((l) => l.includes("ligne 59"))).toBe(true);
+  });
+
+  it("journal focalisé : titre en évidence, indicateur de position et nouvelles lignes", () => {
+    const vm = overview({ log: LOG60, logSeq: 60 });
+    const lines = overviewLines(vm, 100, "web", 30, { focused: true, offset: 11, fresh: 3 });
+    const text = lines.map((l) => l.map((s) => s.text).join(""));
+    expect(text.some((t) => t.startsWith("▶ JOURNAL · toutes les sessions") && t.includes("↑↓ PgPréc PgSuiv · Tab sessions"))).toBe(true);
+    expect(text.some((t) => /lignes 12–\d+ \/ 60/.test(t) && t.includes("+3 nouvelles"))).toBe(true);
+    expect(text.some((t) => t.includes("ligne 48"))).toBe(true); // 60 - 1 - 11
+    expect(text.some((t) => t.includes("ligne 59"))).toBe(false);
+    expect(lines).toHaveLength(30);
+    const title = lines[text.findIndex((t) => t.startsWith("▶ JOURNAL"))];
+    expect(title[0]).toMatchObject({ color: C.title, bold: true });
+    expect(text[text.length - 1]).toContain("[Tab] sessions");
+    // l'indicateur couvre exactement les lignes affichées
+    const page = logPageSize(vm, 100, 30);
+    expect(text.some((t) => t.includes(`lignes 12–${11 + page} / 60`))).toBe(true);
+    expect(text.filter((t) => /^\d\d:\d\d:\d\d  web-ui/.test(t))).toHaveLength(page);
+  });
+
+  it("journal focalisé dans un terminal de 60×12 : hauteur respectée", () => {
+    const lines = overviewLines(overview({ log: LOG60, logSeq: 60 }), 60, "web", 12, { focused: true, offset: 0, fresh: 0 });
+    expect(lines).toHaveLength(12);
+  });
+
+  it("60×12 avec nouvelles lignes : l'indicateur tient dans la largeur, le titre se raccourcit", () => {
+    const vm = overview({ log: LOG60, logSeq: 60 });
+    const lines = overviewLines(vm, 60, "web", 12, { focused: true, offset: 20, fresh: 7 });
+    expect(lines).toHaveLength(12);
+    const t = flat(lines);
+    const title = t.find((l) => l.startsWith("▶ JOURNAL"))!;
+    expect([...title].length).toBeLessThanOrEqual(60);
+    expect(title).toMatch(/lignes 21–\d+ \/ 60/);
+    expect(title).toContain("+7 nouvelles");
+    expect(logPageSize(vm, 60, 12)).toBeGreaterThanOrEqual(1);
+  });
+
+  it("le décalage est borné au plus ancien : la dernière page montre la ligne 0", () => {
+    const vm = overview({ log: LOG60, logSeq: 60 });
+    const page = logPageSize(vm, 100, 30);
+    const t = flat(overviewLines(vm, 100, "web", 30, { focused: true, offset: 999, fresh: 0 }));
+    expect(t.some((l) => l.includes(`lignes ${61 - page}–60 / 60`))).toBe(true);
+    expect(t.some((l) => l.endsWith("ligne 0"))).toBe(true);
+  });
+
+  it("logView : décalage stable quand des lignes arrivent pendant le défilement", () => {
+    expect(logView(overview({ logSeq: 80 }), { focus: "sessions", logScroll: 0, logSeq: 0 })).toEqual({ focused: false, offset: 0, fresh: 0 });
+    expect(logView(overview({ logSeq: 80 }), { focus: "log", logScroll: 0, logSeq: 0 })).toEqual({ focused: true, offset: 0, fresh: 0 });
+    expect(logView(overview({ logSeq: 80 }), { focus: "log", logScroll: 4, logSeq: 75 })).toEqual({ focused: true, offset: 9, fresh: 5 });
+  });
+
+  it("terminal très bas : la page du journal vaut au moins 1", () => {
+    expect(logPageSize(overview(), 100, 5)).toBe(1);
   });
 });

@@ -57,6 +57,8 @@ export interface FeedSnapshot {
   unacked: number;
   /** d'où viennent les sessions (affiché quand la liste est vide) */
   source: { home: string; retentionMin: number };
+  /** lignes ajoutées au journal depuis le démarrage : monotone, non borné par EVENT_RING */
+  eventSeq: number;
   /** lignes du journal, les plus récentes à la fin */
   events(sessionId?: string, limit?: number): EventLine[];
 }
@@ -81,6 +83,7 @@ export class Feed {
   private readonly notices = new NotificationCenter();
   private readonly alerts: AlertManager;
   private ring: EventLine[] = [];
+  private eventSeq = 0;
   private live: Source | null = null;
   private demo: Source | null = null;
   private sys: SysMonitor | null = null;
@@ -174,6 +177,7 @@ export class Feed {
       notices: [...this.notices.list],
       unacked: this.notices.pending.length,
       source: { home: this.home, retentionMin: this.opts.retentionMin },
+      eventSeq: this.eventSeq,
       events(sessionId?: string, limit?: number) {
         const list = sessionId
           ? ring.filter((l) => l.sessionId === sessionId)
@@ -274,8 +278,10 @@ export class Feed {
       this.store.machine.onEvent(e);
       this.alerts.onEvent(e);
       const text = describeEvent(e);
-      if (text)
+      if (text) {
         this.ring.push({ ts: e.ts, sessionId: e.sessionId, text, event: e });
+        this.eventSeq++;
+      }
     }
     this.ring.sort((a, b) => a.ts - b.ts);
     if (this.ring.length > EVENT_RING)

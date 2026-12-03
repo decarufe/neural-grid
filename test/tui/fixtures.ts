@@ -48,6 +48,7 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
       line('web', 'web-ui', '#ff2bd6', 10_000, '❯', 'command', 'FAIL bash pnpm test', true),
       line('api', 'api-server', '#00f0ff', 5_000, '✎', 'edit', 'EDIT src/db/schema.ts')
     ],
+    logSeq: 4,
     ...over
   }
 }

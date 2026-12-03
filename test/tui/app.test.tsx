@@ -15,6 +15,7 @@ function fakeFeed(): FeedLike & { ack: ReturnType<typeof vi.fn>; setMode: Return
   const snap: FeedSnapshot = {
     mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0,
     source: { home: '/h', retentionMin: 60 },
+    eventSeq: 0,
     events: () => []
   }
   return { mode: 'live', snapshot: () => snap, onChange: () => () => {}, ack: vi.fn(), setMode: vi.fn() }
@@ -172,7 +173,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     const both = [info('alpha-svc', now), info('beta-app', now - 60_000)]
     store.setInfos(both)
     const cbs = new Set<() => void>()
-    const snap: FeedSnapshot = { mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60 }, events: () => [] }
+    const snap: FeedSnapshot = { mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60 }, eventSeq: 0, events: () => [] }
     const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {} }
     const changed = () => cbs.forEach((cb) => cb())
     const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
@@ -188,6 +189,51 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     changed()
     await tick()
     expect(lastFrame()).not.toContain('RÉSUMÉ')
+  })
+
+  it('Tab focalise le journal de la vue globale : ↑ et PgPréc remontent, la position tient quand des lignes arrivent, Échap revient', async () => {
+    const store = new Store()
+    const now = Date.now()
+    store.setInfos([info('alpha-svc', now), info('beta-app', now - 60_000)])
+    const lines = Array.from({ length: 80 }, (_, i) => ({ ts: now - 100_000 + i * 1000, sessionId: 'alpha-svc', text: { icon: '·', tone: 'system' as const, text: `evt-${i}.`, error: false } }))
+    const cbs = new Set<() => void>()
+    const snap: FeedSnapshot = {
+      mode: 'live', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, source: { home: '/h', retentionMin: 60 },
+      eventSeq: lines.length,
+      events: (id, limit) => (limit != null ? lines.slice(-limit) : lines).filter((l) => !id || l.sessionId === id)
+    }
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {} }
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    await tick()
+    expect(lastFrame()).toContain('JOURNAL · toutes les sessions  Tab journal')
+    expect(lastFrame()).toContain('evt-79.')
+    stdin.write('\t')
+    await tick()
+    expect(lastFrame()).toContain('▶ JOURNAL')
+    expect(lastFrame()).toContain('[Tab] sessions')
+    expect(lastFrame()).toMatch(/lignes 1–\d+ \/ 80/)
+    stdin.write('\u001B[A')
+    await tick()
+    expect(lastFrame()).not.toContain('evt-79.')
+    expect(lastFrame()).toContain('evt-78.')
+    expect(lastFrame()).toMatch(/lignes 2–\d+ \/ 80/)
+    // trois lignes arrivent : la vue ne bouge pas, l'indicateur les signale
+    for (let i = 80; i < 83; i++) lines.push({ ts: now + i, sessionId: 'alpha-svc', text: { icon: '·', tone: 'system' as const, text: `evt-${i}.`, error: false } })
+    snap.eventSeq = lines.length
+    cbs.forEach((cb) => cb())
+    await tick()
+    expect(lastFrame()).toContain('evt-78.')
+    expect(lastFrame()).not.toContain('evt-79.')
+    expect(lastFrame()).toContain('+3 nouvelles')
+    expect(lastFrame()).toMatch(/lignes 5–\d+ \/ 83/)
+    stdin.write('\u001B[5~')
+    await tick()
+    expect(lastFrame()).not.toContain('evt-78.')
+    stdin.write('\u001B')
+    await tick()
+    expect(lastFrame()).toContain('JOURNAL · toutes les sessions  Tab journal')
+    expect(lastFrame()).toContain('evt-82.')
+    expect(lastFrame()).not.toContain('nouvelles')
   })
 
   it('le cadre laisse une ligne libre sous la hauteur du terminal', async () => {

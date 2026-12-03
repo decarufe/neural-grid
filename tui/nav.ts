@@ -1,4 +1,4 @@
-// Navigation de la TUI : écran courant, sélection (suivie par id), surcouche, défilement. Réducteur pur.
+// Navigation de la TUI : écran courant, sélection (suivie par id), surcouche, défilement, focus du journal. Réducteur pur.
 import type { SessionRow } from './view-model'
 
 export type DetailTab = 'summary' | 'tools' | 'log'
@@ -9,6 +9,18 @@ export interface NavState {
   selectedId: string | null
   overlay: 'none' | 'help' | 'notifications'
   scroll: number
+  /** vue globale : ce qui reçoit ↑↓ et PgPréc/PgSuiv */
+  focus: 'sessions' | 'log'
+  /** lignes du journal combiné au-dessus de la plus récente */
+  logScroll: number
+  /** numéro de séquence du journal quand le défilement a commencé ; 0 si logScroll === 0 */
+  logSeq: number
+}
+
+/** Contexte du journal combiné : séquence courante du Feed et hauteur visible (une page). */
+export interface LogCtx {
+  logSeq: number
+  logPage: number
 }
 
 export type NavAction =
@@ -19,17 +31,47 @@ export type NavAction =
   | { type: 'jump'; index: number }
   | { type: 'tab'; dir: 1 | -1 }
   | { type: 'overlay'; which: 'help' | 'notifications' }
+  | { type: 'page'; dir: 1 | -1 }
+  | { type: 'home' }
   | { type: 'sync' }
 
 export const TABS: DetailTab[] = ['summary', 'tools', 'log']
 
-export const initialNav: NavState = { screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0 }
+export const initialNav: NavState = {
+  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, focus: 'sessions', logScroll: 0, logSeq: 0
+}
+
+/** sans contexte (tests, appels anciens) : une page de 10 lignes */
+const NO_CTX: LogCtx = { logSeq: 0, logPage: 10 }
 
 const detail = (id: string): Screen => ({ name: 'detail', id, tab: 'summary' })
 
+/** Nouveau décalage du journal ; le numéro de séquence est figé au premier défilement et oublié au retour à 0. */
+function moveLog(state: NavState, logScroll: number, ctx: LogCtx): NavState {
+  const v = Math.max(0, logScroll)
+  if (v === state.logScroll) return state
+  if (v === 0) return { ...state, logScroll: 0, logSeq: 0 }
+  return { ...state, logScroll: v, logSeq: state.logScroll === 0 ? ctx.logSeq : state.logSeq }
+}
+
+const blurLog = (state: NavState): NavState => ({ ...state, focus: 'sessions', logScroll: 0, logSeq: 0 })
+
+/**
+ * Borne le défilement du journal à la page la plus ancienne (`logLen` lignes, dont les nouvelles depuis le début du
+ * défilement). Reste en mode défilé (au moins 1) tant que le journal dépasse une page.
+ */
+export function clampLogScroll(state: NavState, ctx: LogCtx, logLen: number): NavState {
+  if (state.logScroll === 0) return state
+  const fresh = Math.max(0, ctx.logSeq - state.logSeq)
+  const max = logLen <= ctx.logPage ? 0 : Math.max(1, logLen - ctx.logPage - fresh)
+  if (state.logScroll <= max) return state
+  return max === 0 ? { ...state, logScroll: 0, logSeq: 0 } : { ...state, logScroll: max }
+}
+
 /** Réduit une action. Renvoie le même objet quand rien ne change (sync est envoyé à chaque rendu). */
-export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]): NavState {
+export function navReduce(state: NavState, action: NavAction, rows: SessionRow[], ctx: LogCtx = NO_CTX): NavState {
   const scrolling = state.overlay !== 'none' || state.screen.name === 'detail'
+  const logOn = !scrolling && state.focus === 'log'
   switch (action.type) {
     case 'sync': {
       let s = state
@@ -50,6 +92,7 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
         const scroll = Math.max(0, state.scroll + d)
         return scroll === state.scroll ? state : { ...state, scroll }
       }
+      if (logOn) return moveLog(state, state.logScroll - d, ctx)
       const i = rows.findIndex((r) => r.id === state.selectedId)
       const next = rows[Math.max(0, Math.min(rows.length - 1, (i < 0 ? 0 : i) + d))]
       return next && next.id !== state.selectedId ? { ...state, selectedId: next.id } : state
@@ -61,6 +104,7 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
     case 'back':
       if (state.overlay !== 'none') return { ...state, overlay: 'none', scroll: 0 }
       if (state.screen.name === 'detail') return { ...state, screen: { name: 'overview' }, selectedId: state.screen.id, scroll: 0 }
+      if (state.focus === 'log') return blurLog(state)
       return state
     case 'jump': {
       const r = rows[action.index - 1]
@@ -68,11 +112,20 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
       return { ...state, screen: detail(r.id), selectedId: r.id, overlay: 'none', scroll: 0 }
     }
     case 'tab': {
-      if (state.screen.name !== 'detail' || state.overlay !== 'none') return state
+      if (state.overlay !== 'none') return state
+      if (state.screen.name === 'overview') return state.focus === 'log' ? blurLog(state) : { ...state, focus: 'log' }
       const i = TABS.indexOf(state.screen.tab)
       const tab = TABS[(i + action.dir + TABS.length) % TABS.length]
       return { ...state, screen: { ...state.screen, tab }, scroll: 0 }
     }
+    case 'page': {
+      if (logOn) return moveLog(state, state.logScroll - action.dir * ctx.logPage, ctx)
+      const scroll = Math.max(0, state.scroll + action.dir * ctx.logPage)
+      return !scrolling || scroll === state.scroll ? state : { ...state, scroll }
+    }
+    case 'home':
+      if (logOn) return moveLog(state, 0, ctx)
+      return scrolling && state.scroll !== 0 ? { ...state, scroll: 0 } : state
     case 'overlay':
       return { ...state, overlay: state.overlay === action.which ? 'none' : action.which, scroll: 0 }
   }

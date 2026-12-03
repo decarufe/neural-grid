@@ -3,15 +3,16 @@ import type { NeuralEvent, ProgressInfo, SessionInfo } from '../../shared/types'
 import { Store } from '../../src/state'
 import type { WaitReason } from '../../src/alerts'
 import type { EventLine, FeedSnapshot } from '../../tui/feed'
-import { detailVM, overviewVM } from '../../tui/view-model'
+import { detailVM, MAX_LOG, overviewVM } from '../../tui/view-model'
 
 const NOW = 1_700_000_000_000
 const info = (id: string, over: Partial<SessionInfo> = {}): SessionInfo => ({ id, cwd: '/w/' + id, project: id, lastActivity: NOW - 1000, active: true, dormant: false, demo: false, ...over })
 const progress = (id: string, over: Partial<ProgressInfo> = {}): ProgressInfo => ({ sessionId: id, items: [], done: 0, total: 0, ratio: 0, etaMs: null, rough: false, state: 'working', ...over })
 
-function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: EventLine[] = []): FeedSnapshot {
+function snap(store: Store, waiting = new Map<string, WaitReason>(), lines: EventLine[] = [], eventSeq = lines.length): FeedSnapshot {
   return {
     mode: 'live',
+    eventSeq,
     store,
     alerts: [...waiting].map(([sessionId, reason]) => ({ key: sessionId, sessionId, reason, since: NOW - 42_000, acked: false })),
     waiting,
@@ -115,18 +116,25 @@ const usage = (id: string, ts: number, over: Partial<UsageEvent> = {}): UsageEve
 const line = (sessionId: string, ts: number, text: string): EventLine => ({ ts, sessionId, text: { icon: '·', tone: 'system', text, error: false } })
 
 describe('consommation, journal combiné et skills', () => {
-  it('log mélange les sessions avec leur nom et leur couleur, 60 lignes au plus', () => {
+  it('log mélange les sessions avec leur nom et leur couleur, 500 lignes au plus', () => {
     const st = new Store()
     st.setInfos([info('api-server'), info('web-ui')])
-    const lines = Array.from({ length: 70 }, (_, i) => line(i % 2 ? 'web-ui' : 'api-server', NOW - 70_000 + i * 1000, 'e' + i))
+    const lines = Array.from({ length: 520 }, (_, i) => line(i % 2 ? 'web-ui' : 'api-server', NOW - 520_000 + i * 1000, 'e' + i))
     lines.push(line('gone-session-123', NOW, 'orpheline'))
     const vm = overviewVM(snap(st, new Map(), lines), NOW)
-    expect(vm.log).toHaveLength(60)
+    expect(vm.log).toHaveLength(500)
     const last = vm.log[vm.log.length - 1]
     expect(last).toMatchObject({ sessionId: 'gone-session-123', name: 'gone-ses' })
     const prev = vm.log[vm.log.length - 2]
-    expect(prev).toMatchObject({ sessionId: 'web-ui', name: 'web-ui', color: st.get('web-ui').color, text: { text: 'e69' } })
+    expect(prev).toMatchObject({ sessionId: 'web-ui', name: 'web-ui', color: st.get('web-ui').color, text: { text: 'e519' } })
     expect(new Set(vm.log.map((l) => l.name))).toEqual(new Set(['api-server', 'web-ui', 'gone-ses']))
+  })
+
+  it('le journal de la vue globale garde 500 lignes et le numéro de séquence du Feed', () => {
+    expect(MAX_LOG).toBe(500)
+    const st = new Store()
+    st.setInfos([info('a')])
+    expect(overviewVM(snap(st, new Map(), [line('a', NOW, 'x')], 742), NOW).logSeq).toBe(742)
   })
 
   it('tokens globaux : totaux, série 10 min, consommation sur la fenêtre et pic', () => {

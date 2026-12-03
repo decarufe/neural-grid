@@ -112,6 +112,20 @@ describe("Feed", () => {
     feed.stop();
   });
 
+  it("eventSeq compte toutes les lignes ajoutées, au-delà de EVENT_RING", () => {
+    const { feed, live } = setup();
+    expect(feed.snapshot().eventSeq).toBe(0);
+    live.sink.events(
+      Array.from({ length: EVENT_RING + 5 }, (_, i) => tool("s1", "c" + i)),
+    );
+    const snap = feed.snapshot();
+    expect(snap.events().length).toBe(EVENT_RING);
+    expect(snap.eventSeq).toBe(EVENT_RING + 5);
+    live.sink.events([tool("s1", "encore")]);
+    expect(feed.snapshot().eventSeq).toBe(EVENT_RING + 6);
+    feed.stop();
+  });
+
   it("trie les rejeux par horodatage avant la troncature du journal", () => {
     const { feed, live } = setup();
     live.sink.events([tool("s-new", "new", 200), tool("s-old", "old", 100)]);

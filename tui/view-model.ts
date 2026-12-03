@@ -66,8 +66,10 @@ export interface OverviewVM {
   /** series : tokens/min par seau de 10 s ; last10 : tokens consommés sur la fenêtre ; peakPerMin : max de la série */
   tokens: TokenTotals & { series: number[]; last10: number; peakPerMin: number }
   skills: SkillAgg[]
-  /** 60 dernières lignes, toutes sessions, les plus récentes à la fin */
+  /** MAX_LOG dernières lignes, toutes sessions, les plus récentes à la fin */
   log: LogLine[]
+  /** numéro de séquence du journal du Feed (lignes ajoutées depuis le démarrage) */
+  logSeq: number
 }
 
 export interface DetailVM {
@@ -103,7 +105,7 @@ const RANK: Record<SessionStatus, number> = { permission: 0, question: 0, workin
 const NO_RUNNING: RunningCounts = { subagents: 0, commands: 0, tools: 0 }
 export const MAX_FILES = 15
 export const MAX_EVENTS = 200
-export const MAX_LOG = 60
+export const MAX_LOG = 500
 /** couleur d'une ligne de journal dont la session n'est plus suivie */
 const GONE_COLOR = '#7f8c99'
 
@@ -188,7 +190,8 @@ export function overviewVM(snap: FeedSnapshot, now: number): OverviewVM {
     log: snap.events(undefined, MAX_LOG).map((l) => {
       const s = snap.store.sessions.get(l.sessionId)
       return { ts: l.ts, sessionId: l.sessionId, name: s?.name ?? l.sessionId.slice(0, 8), color: s?.color ?? GONE_COLOR, text: l.text }
-    })
+    }),
+    logSeq: snap.eventSeq
   }
 }
 

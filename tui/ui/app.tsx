@@ -2,10 +2,10 @@
 import { useEffect, useReducer, useRef, useState, type JSX } from 'react'
 import { useInput, useStdout } from 'ink'
 import type { FeedSnapshot } from '../feed'
-import { initialNav, navReduce, type NavAction, type NavState } from '../nav'
+import { clampLogScroll, initialNav, navReduce, type LogCtx, type NavAction, type NavState } from '../nav'
 import { keyToCommand } from '../keys'
 import { detailVM, overviewVM, type SessionRow } from '../view-model'
-import { footerLine, overviewLines } from './overview-lines'
+import { footerLine, logPageSize, logView, overviewLines } from './overview-lines'
 import { detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
 import { helpLines, notificationLines } from './overlay-lines'
 import { LineView } from './line-view'
@@ -38,6 +38,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   const [nav, setNav] = useState<NavState>(initialNav)
   const rowsRef = useRef<SessionRow[]>([])
   const maxScrollRef = useRef(0)
+  const logRef = useRef<{ ctx: LogCtx; len: number }>({ ctx: { logSeq: 0, logPage: 1 }, len: 0 })
 
   useEffect(() => feed.onChange(refresh), [feed])
   useEffect(() => {
@@ -49,6 +50,9 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   const snap = feed.snapshot()
   const vm = overviewVM(snap, now)
   rowsRef.current = vm.rows
+  const width = stdout?.columns ?? 100
+  const termRows = stdout?.rows ?? 24
+  const height = Math.max(3, termRows - CHROME_ROWS)
   // La sélection suit un id : chaque rendu resynchronise l'état avec les lignes courantes.
   const view = navReduce(nav, { type: 'sync' }, vm.rows)
   // … et garde le résultat : un détail fermé parce que sa session a disparu ne se rouvre pas à son retour.
@@ -57,7 +61,8 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   })
   const dispatch = (a: NavAction) =>
     setNav((prev) => {
-      const next = navReduce(navReduce(prev, { type: 'sync' }, rowsRef.current), a, rowsRef.current)
+      const { ctx, len } = logRef.current
+      const next = clampLogScroll(navReduce(navReduce(prev, { type: 'sync' }, rowsRef.current), a, rowsRef.current, ctx), ctx, len)
       return next.scroll > maxScrollRef.current ? { ...next, scroll: maxScrollRef.current } : next
     })
 
@@ -70,9 +75,6 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     else dispatch(cmd)
   })
 
-  const width = stdout?.columns ?? 100
-  const termRows = stdout?.rows ?? 24
-  const height = Math.max(3, termRows - CHROME_ROWS)
   const d = view.screen.name === 'detail' ? detailVM(snap, view.screen.id, now) : null
 
   let top: Line[]
@@ -84,7 +86,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     body = view.screen.tab === 'summary' ? summaryLines(d, now, width) : view.screen.tab === 'tools' ? toolsLines(d, now) : logLines(d)
     footer = detailFooter(vm.unacked)
   } else {
-    const all = overviewLines(vm, width, view.selectedId, termRows - 1)
+    const all = overviewLines(vm, width, view.selectedId, termRows - 1, logView(vm, view))
     top = all.slice(0, 2)
     body = all.slice(2, -1)
     footer = all[all.length - 1] ?? footerLine(vm.unacked)
@@ -94,6 +96,9 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     body = view.overlay === 'help' ? helpLines() : notificationLines(snap.notices, now)
     scrolls = true
   }
+
+  // Une page vaut la hauteur visible : le corps défilant (détail, surcouche) ou le journal de la vue globale.
+  logRef.current = { ctx: { logSeq: vm.logSeq, logPage: scrolls ? height : logPageSize(vm, width, termRows - 1) }, len: vm.log.length }
 
   let shown = body
   if (scrolls) {

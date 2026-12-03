@@ -31,4 +31,9 @@ describe('touches', () => {
     expect(keyToCommand('q', K())).toEqual({ type: 'quit' })
     expect(keyToCommand('x', K())).toBeNull()
   })
+  it('PgPréc, PgSuiv et Début', () => {
+    expect(keyToCommand('', K({ pageUp: true }))).toEqual({ type: 'page', dir: -1 })
+    expect(keyToCommand('', K({ pageDown: true }))).toEqual({ type: 'page', dir: 1 })
+    expect(keyToCommand('', K({ home: true }))).toEqual({ type: 'home' })
+  })
 })
