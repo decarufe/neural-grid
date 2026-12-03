@@ -110,8 +110,17 @@ describe('relevé des processus', () => {
   it('listProcesses : ps ailleurs que sous Windows', async () => {
     const exec = vi.fn(async () => '  412     1 Wed Dec  3 04:29:50 2026 /usr/bin/node a\n')
     const out = await listProcesses({ platform: 'linux', exec })
-    expect(exec).toHaveBeenCalledWith('ps', ['-A', '-ww', '-o', 'pid=,ppid=,lstart=,command='], { timeout: 10_000, maxBuffer: 16 * 1024 * 1024 })
+    expect(exec).toHaveBeenCalledWith('ps', ['-A', '-ww', '-o', 'pid=,ppid=,lstart=,command='], expect.objectContaining({ timeout: 10_000, maxBuffer: 16 * 1024 * 1024 }))
     expect(out.map((p) => p.pid)).toEqual([412])
+  })
+
+  it('listProcesses : ps lancé en locale C (lstart en anglais quelle que soit la langue du système)', async () => {
+    const exec = vi.fn(async (_f: string, _a: string[], _o: { env?: NodeJS.ProcessEnv }) => '')
+    await listProcesses({ platform: 'darwin', exec })
+    const env = exec.mock.calls[0][2].env
+    expect(env?.LC_ALL).toBe('C')
+    expect(env?.LANG).toBe('C')
+    expect(env?.PATH).toBe(process.env.PATH)
   })
 })
 

@@ -12,7 +12,11 @@ export interface Proc {
   created: number
 }
 
-export type ExecFn = (file: string, args: string[], opts: { timeout: number; maxBuffer: number }) => Promise<string>
+export type ExecFn = (
+  file: string,
+  args: string[],
+  opts: { timeout: number; maxBuffer: number; env?: NodeJS.ProcessEnv }
+) => Promise<string>
 
 export const PS_TIMEOUT_MS = 10_000
 export const PS_MAX_BUFFER = 16 * 1024 * 1024
@@ -41,7 +45,9 @@ export async function listProcesses(deps: { platform?: NodeJS.Platform; exec: Ex
         await deps.exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WIN_PS_SCRIPT], opts)
       )
     }
-    return parsePs(await deps.exec('ps', ['-A', '-ww', '-o', 'pid=,ppid=,lstart=,command='], opts))
+    // `lstart` suit la locale (LC_TIME) : en locale C, son format anglais reste celui que `PS_LINE` attend.
+    const env = { ...process.env, LC_ALL: 'C', LANG: 'C' }
+    return parsePs(await deps.exec('ps', ['-A', '-ww', '-o', 'pid=,ppid=,lstart=,command='], { ...opts, env }))
   } catch {
     return []
   }
