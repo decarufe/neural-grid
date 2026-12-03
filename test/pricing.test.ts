@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_PRICING, normalizePricing, rateFor } from '../shared/pricing'
@@ -95,6 +95,47 @@ describe('fichier de tarifs', () => {
     expect(await loadPricing(join(dir, 'sub'), none)).toEqual(p)
     writeFileSync(join(dir, 'pricing.json'), '{cassé')
     expect(await loadPricing(dir, none)).toEqual(DEFAULT_PRICING)
+  })
+})
+
+describe('savePricing et userModels', () => {
+  const cacheFor = (model: string): string => {
+    const cj = join(tmp(), 'claude.json')
+    writeFileSync(cj, JSON.stringify({
+      additionalModelCostsCache: {
+        [model]: { inputTokens: 1, outputTokens: 2, promptCacheWriteTokens: 3, promptCacheWrite1hTokens: 4, promptCacheReadTokens: 5 }
+      }
+    }))
+    return cj
+  }
+
+  it('conserve les userModels existants : le cache de claude.json ne reprend pas le dessus', async () => {
+    const dir = tmp()
+    writeFileSync(join(dir, 'pricing.json'), JSON.stringify({ claude: { 'claude-x': rate(7) }, userModels: ['claude-x'] }))
+    const cj = cacheFor('claude-x')
+    const p = await loadPricing(dir, cj)
+    expect(p.claude['claude-x']).toEqual(rate(7))
+    await savePricing(p, dir)
+    expect((await loadPricing(dir, cj)).claude['claude-x']).toEqual(rate(7))
+  })
+
+  it('ajoute les modèles passés à ceux déjà fixés (union sans doublon)', async () => {
+    const dir = tmp()
+    writeFileSync(join(dir, 'pricing.json'), JSON.stringify({ userModels: ['claude-x', 'claude-y'] }))
+    await savePricing({ ...DEFAULT_PRICING, claude: { ...DEFAULT_PRICING.claude, 'claude-y': rate(8) } }, dir, ['claude-y', 'claude-z'])
+    const saved = JSON.parse(readFileSync(join(dir, 'pricing.json'), 'utf8'))
+    expect([...saved.userModels].sort()).toEqual(['claude-x', 'claude-y', 'claude-z'])
+    const cj = cacheFor('claude-y')
+    expect((await loadPricing(dir, cj)).claude['claude-y']).toEqual(rate(8))
+  })
+
+  it('fichier absent ou illisible : pas de liste précédente, seuls les modèles passés sont fixés', async () => {
+    const dir = tmp()
+    await savePricing(DEFAULT_PRICING, dir)
+    expect(JSON.parse(readFileSync(join(dir, 'pricing.json'), 'utf8')).userModels).toEqual([])
+    writeFileSync(join(dir, 'pricing.json'), '{cassé')
+    await savePricing(DEFAULT_PRICING, dir, ['claude-y'])
+    expect(JSON.parse(readFileSync(join(dir, 'pricing.json'), 'utf8')).userModels).toEqual(['claude-y'])
   })
 })
 

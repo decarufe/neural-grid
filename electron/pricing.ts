@@ -51,13 +51,21 @@ export async function loadPricing(dir = neuralHome(), claudeJson = join(homedir(
   return pricing
 }
 
-/** Écriture atomique : fichier temporaire puis `rename`. */
-export async function savePricing(p: Pricing, dir = neuralHome()): Promise<void> {
+const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((m): m is string => typeof m === 'string') : [])
+
+/**
+ * Écriture atomique : fichier temporaire puis `rename`. Conserve la liste `userModels` du fichier existant (absent ou
+ * illisible : aucune liste précédente) et y ajoute `userModels` (union sans doublon) : ces modèles gardent leurs
+ * tarifs face à `additionalModelCostsCache`.
+ */
+export async function savePricing(p: Pricing, dir = neuralHome(), userModels: string[] = []): Promise<void> {
   await fs.mkdir(dir, { recursive: true })
   const file = join(dir, FILE)
+  const previous = await readJson(file)
+  const pinned = [...new Set([...stringList(isObj(previous) ? previous.userModels : undefined), ...stringList(userModels)])]
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
   try {
-    await fs.writeFile(tmp, JSON.stringify(p, null, 2), 'utf8')
+    await fs.writeFile(tmp, JSON.stringify({ ...p, userModels: pinned }, null, 2), 'utf8')
     await fs.rename(tmp, file)
   } catch (e) {
     await fs.rm(tmp, { force: true })
