@@ -14,6 +14,8 @@ import { NeuralGraph } from './net/graph'
 import { NeuralScene } from './net/scene'
 import { Hud } from './hud/hud'
 import { EventLog } from './hud/log'
+import { closeCommandPanel, renderCommandLoading, renderCommandPanel } from './hud/command-panel'
+import { isCommandDetail } from '../shared/command-text'
 
 declare global {
   interface Window {
@@ -158,6 +160,36 @@ document.addEventListener('pointerdown', (e) => {
   const el = (e.target as HTMLElement).closest('[data-path]') as HTMLElement | null
   if (el?.dataset.path) api?.openFile(el.dataset.path, el.dataset.line ? Number(el.dataset.line) : undefined)
 })
+// Panneau Commande : un clic sur une commande demande au processus principal son texte complet et sa sortie (lus à la
+// demande, jamais gardés ici). Seuls deux identifiants partent ; la réponse est validée avant d'être affichée, et rien
+// de son contenu n'est journalisé. pointerdown, comme ci-dessus : la liste est réécrite chaque seconde.
+const cmdHost = document.getElementById('cmd-panel')!
+let cmdRequest = 0
+const cmdIsOpen = () => cmdHost.childNodes.length > 0
+function closeCommand() {
+  cmdRequest++ // une réponse en retard n'est plus affichée
+  closeCommandPanel(cmdHost)
+}
+function openCommand(sessionId: string, callId: string) {
+  const s = store.sessions.get(sessionId)
+  const rec = s?.commandLog.find((c) => c.callId === callId)
+  const label = rec?.label ?? 'commande'
+  const agentName = rec?.agentId ? s?.agents.get(rec.agentId)?.name : undefined
+  const onClose = closeCommand
+  const mine = ++cmdRequest
+  renderCommandLoading(cmdHost, { label, onClose })
+  const show = (r: unknown) => {
+    if (mine !== cmdRequest) return
+    renderCommandPanel(cmdHost, isCommandDetail(r) ? r : { unavailable: 'format inconnu' }, { label, agentName, now: Date.now(), onClose })
+  }
+  if (!api) return show({ unavailable: 'introuvable' })
+  api.commandDetail(sessionId, callId).then(show, () => show({ unavailable: 'introuvable' }))
+}
+document.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  const el = (e.target as HTMLElement).closest('[data-cmd]') as HTMLElement | null
+  if (el?.dataset.cmd && el.dataset.session) openCommand(el.dataset.session, el.dataset.cmd)
+})
 // Bouton « précédent » de la souris
 window.addEventListener('mouseup', (e) => {
   if (e.button === 3) {
@@ -229,6 +261,11 @@ window.addEventListener('keydown', (e) => {
   if (noticesUi.isOpen && !typing && e.key === 'Escape') {
     e.preventDefault()
     noticesUi.close()
+    return
+  }
+  if (cmdIsOpen() && e.key === 'Escape') {
+    e.preventDefault()
+    closeCommand()
     return
   }
   if (settingsPanel.isOpen) {

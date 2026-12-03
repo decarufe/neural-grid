@@ -354,6 +354,35 @@ label { font-size: 9px; letter-spacing: 1.5px; color: var(--dim); }
 .ritem .rbar { grid-column: 2 / -1; height: 2px; position: relative; overflow: hidden; background: color-mix(in srgb, var(--k) 15%, transparent); }
 .ritem .rbar i { position: absolute; top: 0; bottom: 0; width: 30%; background: linear-gradient(90deg, transparent, var(--k), transparent); box-shadow: 0 0 6px var(--k); animation: indeterminate 1.6s linear infinite; }
 .rmore { font-size: 10px; color: var(--dim); }
+/* Commandes cliquables (EN EXÉCUTION, COMMANDES TERMINÉES) */
+.cmd-link { cursor: pointer; }
+.cmd-link:hover .rl, .cmd-link:hover .rt { color: #fff; }
+.running.done { border-color: var(--line); background: transparent; }
+.running.done .run-h { color: var(--dim); }
+.ditem { display: grid; grid-template-columns: 12px 1fr auto; column-gap: 6px; align-items: center; font-size: 11px; color: var(--text); }
+.ditem .di { color: var(--dim); }
+.ditem.ok .di { color: var(--green); }
+.ditem.failed .di { color: var(--red); }
+.ditem .rl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ditem .rl em { color: var(--dim); font-style: normal; }
+.ditem .rt { color: var(--dim); font-variant-numeric: tabular-nums; }
+
+/* Panneau Commande : texte complet et sortie, lus à la demande (contenu inséré par textContent seulement) */
+.cmd-panel { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(0, 4, 10, 0.6); backdrop-filter: blur(3px); -webkit-app-region: no-drag; }
+.cmd-panel:empty { display: none; }
+.cmd-box { display: flex; flex-direction: column; gap: 8px; width: min(900px, 86vw); max-height: 80vh; padding: 12px 14px; background: rgba(3, 10, 18, 0.97); border: 1px solid var(--line); border-left: 3px solid var(--cyan); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.6); font-size: 11px; color: var(--text); }
+.cmd-head { display: flex; justify-content: space-between; align-items: center; }
+.cmd-title { font: 600 12px var(--display); letter-spacing: 2px; color: var(--cyan); }
+.cmd-close { background: none; border: 1px solid var(--line); color: var(--text); font: inherit; padding: 3px 12px; cursor: pointer; }
+.cmd-close:hover, .cmd-close:focus-visible { border-color: var(--cyan); color: #fff; outline: none; }
+.cmd-label, .cmd-info { color: var(--dim); }
+.cmd-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--dim); }
+.cmd-note { color: var(--dim); }
+.cmd-note.warn { color: var(--amber); }
+.cmd-text, .cmd-out { margin: 0; padding: 6px 8px; font: 11px var(--mono); color: var(--text); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
+.cmd-text { max-height: 20vh; color: #fff; }
+.cmd-out { max-height: 40vh; }
+
 @keyframes eq { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
 @keyframes eq2 { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.25); } }
 @keyframes eq3 { 0%, 100% { transform: scaleY(0.6); } 25% { transform: scaleY(0.2); } 75% { transform: scaleY(1); } }

@@ -319,6 +319,12 @@ export interface NeuralApi {
    * processus principal rejette un chemin non absolu et construit lui-même le lien `vscode://file/…`.
    */
   openFile(path: string, line?: number): void
+  /**
+   * Texte complet et sortie d'une commande (canal `neural:command-detail`), lus à la demande par le processus principal
+   * pour l'affichage seulement. Le renderer n'envoie que deux identifiants ; les options (`commands.details`,
+   * `commands.maxLines`) viennent du fichier de configuration. Réponse à valider (`isCommandDetail`) avant affichage.
+   */
+  commandDetail(sessionId: string, callId: string): Promise<unknown>
   ready(): void
   toggleFullscreen(): void
   minimize(): void

@@ -4,7 +4,7 @@ import { BUCKET_MS, CAT_COLOR, NO_SKILL, WINDOW_MS, type SessionState, type Stor
 import { execText, perExecText, skillRows, skillTokensText, skillUsdText, type SkillRowVM } from '../skills'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
 import { fmtAgo, hmDay, hms } from '../../shared/format'
-import { aggregateTools, creditTotals, globalEstimate, projectedCost, tokenFlux } from '../derive'
+import { aggregateTools, commandList, creditTotals, globalEstimate, projectedCost, tokenFlux } from '../derive'
 import { DEFAULT_PRICING, type Pricing } from '../../shared/pricing'
 import {
   AIU_PRICE_HINT, UNITS, aiuPriceMissing, costTotals, excludedSessions, formatAmount, formatTotal, incompleteText, modelAmounts,
@@ -47,8 +47,13 @@ function busyBadge(s: SessionState, now: number): string {
   return parts.length ? `<span class="busy" title="${c.subagents} sous-agent(s), ${c.commands} commande(s), ${c.tools} autre(s) outil(s) en cours">${EQ}${parts.join(' ')}</span>` : ''
 }
 
+/** Attributs (échappés) d'une ligne cliquable qui ouvre le panneau Commande : seuls des identifiants, jamais de chemin. */
+function cmdAttrs(sessionId: string, callId: string): string {
+  return ` data-cmd="${esc(callId)}" data-session="${esc(sessionId)}"`
+}
+
 /** Liste détaillée des sous-agents et commandes en cours d'une session, avec leur durée et une barre animée. */
-function runningList(s: SessionState, now: number): string {
+export function runningList(s: SessionState, now: number): string {
   if (s.info?.dormant) return ''
   const items = s.activity.list(now)
   if (!items.length) return ''
@@ -57,7 +62,8 @@ function runningList(s: SessionState, now: number): string {
     .map((i) => {
       const via = i.agentId && i.kind !== 'subagent' ? `<em>${esc(s.agents.get(i.agentId)?.name ?? 'agent')} ▸</em> ` : ''
       const what = i.kind === 'subagent' ? 'AGENT' : i.kind === 'command' ? 'CMD' : 'OUTIL'
-      return `<div class="ritem" style="--k:${CAT_COLOR[i.category]}">
+      const link = i.kind === 'command' ? cmdAttrs(s.id, i.id) : ''
+      return `<div class="ritem${link ? ' cmd-link' : ''}" style="--k:${CAT_COLOR[i.category]}"${link}>
         <span class="ri">${ICON[i.category] ?? '·'}</span><span class="rk">${what}</span>
         <span class="rl">${via}${esc(i.label.length > 70 ? i.label.slice(0, 69) + '…' : i.label)}</span>
         <span class="rt">${fmtDur(now - i.since)}</span>
@@ -67,6 +73,36 @@ function runningList(s: SessionState, now: number): string {
     .join('')
   const more = items.length > 6 ? `<div class="rmore">+${items.length - 6} autre(s)</div>` : ''
   return `<div class="running"><div class="run-h">${EQ}EN EXÉCUTION <b>${items.length}</b></div>${rows}${more}</div>`
+}
+
+/** Nombre de commandes terminées montrées sous EN EXÉCUTION. */
+const DONE_SHOWN = 10
+const DONE_ICON = { ok: '✓', failed: '✗', unknown: '?' }
+
+/**
+ * Dernières commandes terminées de la session, cliquables. Une session dormante n'exécute plus rien : ses commandes sans
+ * fin vues sont rangées ici, finies à sa dernière activité et sans résultat (icône `?`), comme dans la TUI.
+ */
+export function doneCommandsList(s: SessionState, now: number): string {
+  const { running, done } = commandList(s)
+  const last = s.info?.lastActivity ?? s.lastTs
+  const all = s.info?.dormant
+    ? [...running.map((c) => ({ ...c, end: Math.max(c.since, last), success: null as boolean | null })), ...done].sort((a, b) => b.end! - a.end!)
+    : done
+  if (!all.length) return ''
+  const rows = all
+    .slice(0, DONE_SHOWN)
+    .map((c) => {
+      const kind = c.success === true ? 'ok' : c.success === false ? 'failed' : 'unknown'
+      const via = c.agentId ? `<em>${esc(s.agents.get(c.agentId)?.name ?? 'agent')} ▸</em> ` : ''
+      return `<div class="ditem cmd-link ${kind}"${cmdAttrs(s.id, c.callId)}>
+        <span class="di">${DONE_ICON[kind]}</span>
+        <span class="rl">${via}${esc(c.label.length > 70 ? c.label.slice(0, 69) + '…' : c.label)}</span>
+        <span class="rt">${fmtDur(Math.max(0, c.end! - c.since))}</span>
+      </div>`
+    })
+    .join('')
+  return `<div class="running done"><div class="run-h">COMMANDES TERMINÉES <b>${all.length}</b></div>${rows}</div>`
 }
 
 /** Interpolation douce pour les gros chiffres ; `snap` saute directement à la cible (changement d'unité). */
@@ -527,6 +563,7 @@ export class Hud {
         </div>
         <div class="plan-side">
           ${runningList(focused, now)}
+          ${doneCommandsList(focused, now)}
           <div class="plan-items">${(p?.items ?? [])
             .map((it, i) => `<div class="${it.done ? 'done' : i === curIdx ? 'cur' : 'todo'}">${esc(it.text)}</div>`)
             .join('') || '<div class="todo">Aucun plan.md détecté — estimation par phases</div>'}</div>

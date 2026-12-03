@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, Menu, Notification, Tray, nativeImage, globalShortcut, shell } from 'electron'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import type { AppConfig, ClaudeUsageView, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
+import type { AppConfig, ClaudeUsageView, CommandDetail, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { vscodeUserDirs } from './vscodeChat'
 import { claudeRoot } from './claudeCode'
 import { SessionManager, type WatcherSink } from './watcher'
@@ -289,6 +289,19 @@ if (!process.env.NEURAL_SCREENSHOT && !app.requestSingleInstanceLock()) {
     ipcMain.on('neural:open-file', (_e, p: unknown, l: unknown) => {
       const url = vscodeUrl(p, l)
       if (url) void shell.openExternal(url)
+    })
+    // Vue d'une commande : le renderer n'envoie que deux identifiants ; les options sont lues ici, dans la configuration.
+    // Rien du contenu n'est journalisé : en cas d'erreur, seul le type de l'erreur l'est.
+    ipcMain.handle('neural:command-detail', async (_e, sessionId: unknown, callId: unknown): Promise<CommandDetail> => {
+      const id = (v: unknown): v is string => typeof v === 'string' && v.length >= 1 && v.length <= 200
+      if (!id(sessionId) || !id(callId)) return { unavailable: 'introuvable' }
+      try {
+        const { commands } = (await readConfig()).settings
+        return await live.commandDetail(sessionId, callId, { maxLines: commands.maxLines, enabled: commands.details })
+      } catch (err) {
+        console.error('[neural] commande non lue', err instanceof Error ? err.name : typeof err)
+        return { unavailable: 'format inconnu' }
+      }
     })
     ipcMain.on('neural:fullscreen', () => win?.setFullScreen(!win.isFullScreen()))
     ipcMain.on('neural:minimize', () => win?.minimize())
