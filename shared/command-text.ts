@@ -1,4 +1,4 @@
-import type { CommandDetail, CommandUnavailable } from './types'
+import type { CandidatesResult, CandidateView, CommandDetail, CommandUnavailable, StopReport } from './types'
 
 const UNAVAILABLE: Record<CommandUnavailable, string> = {
   désactivé: 'désactivée dans la configuration',
@@ -33,5 +33,40 @@ export function isCommandDetail(v: unknown): v is CommandDetail {
     Array.isArray(o.lines) &&
     o.lines.every((l) => typeof l === 'string') &&
     isNum(o.hiddenBefore)
+  )
+}
+
+const isCandidate = (v: unknown): v is CandidateView => {
+  if (!v || typeof v !== 'object') return false
+  const o = v as Record<string, unknown>
+  return (
+    typeof o.token === 'string' &&
+    isNum(o.pid) &&
+    typeof o.name === 'string' &&
+    typeof o.cmd === 'string' &&
+    isNum(o.ageMs) &&
+    isNum(o.descendants) &&
+    typeof o.preselected === 'boolean' &&
+    (o.warning === undefined || o.warning === 'shell' || o.warning === 'agent')
+  )
+}
+
+/** Validation de forme de la réponse de `processCandidates` (toute raison de refus est une chaîne, affichée telle quelle). */
+export function isCandidatesResult(v: unknown): v is CandidatesResult {
+  if (!v || typeof v !== 'object') return false
+  const o = v as Record<string, unknown>
+  if (o.ok === false) return typeof o.reason === 'string'
+  return o.ok === true && Array.isArray(o.candidates) && o.candidates.every(isCandidate) && (o.empty === undefined || typeof o.empty === 'boolean')
+}
+
+/** Validation de forme de la réponse de `stopProcesses`. */
+export function isStopReport(v: unknown): v is StopReport {
+  if (!v || typeof v !== 'object') return false
+  const o = v as Record<string, unknown>
+  return (
+    isNum(o.stopped) &&
+    typeof o.changed === 'boolean' &&
+    Array.isArray(o.failures) &&
+    o.failures.every((f) => !!f && typeof f === 'object' && isNum((f as Record<string, unknown>).pid) && typeof (f as Record<string, unknown>).reason === 'string')
   )
 }

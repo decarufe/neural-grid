@@ -15,7 +15,9 @@ import { NeuralScene } from './net/scene'
 import { Hud } from './hud/hud'
 import { EventLog } from './hud/log'
 import { closeCommandPanel, renderCommandLoading, renderCommandPanel } from './hud/command-panel'
-import { isCommandDetail } from '../shared/command-text'
+import { renderStopLoading, renderStopPanel, renderStopReport, stopAvailable } from './hud/stop-panel'
+import { isCandidatesResult, isCommandDetail, isStopReport } from '../shared/command-text'
+import type { StopTarget } from '../shared/types'
 
 declare global {
   interface Window {
@@ -178,9 +180,17 @@ function openCommand(sessionId: string, callId: string) {
   const onClose = closeCommand
   const mine = ++cmdRequest
   renderCommandLoading(cmdHost, { label, onClose })
+  // Boutons d'arrêt : seulement si l'arrêt est proposé (réglage, hors démo, session Copilot CLI ou Claude Code)
+  const agentId = rec?.agentId
+  const stop = stopAvailable(sessionId, settings.value.commands.stop, store.mode)
+    ? {
+        onCommand: () => openStop(sessionId, { kind: 'command', callId }),
+        onSubagent: agentId ? () => openStop(sessionId, { kind: 'subagent', agentId }) : undefined
+      }
+    : undefined
   const show = (r: unknown) => {
     if (mine !== cmdRequest) return
-    renderCommandPanel(cmdHost, isCommandDetail(r) ? r : { unavailable: 'format inconnu' }, { label, agentName, now: Date.now(), onClose })
+    renderCommandPanel(cmdHost, isCommandDetail(r) ? r : { unavailable: 'format inconnu' }, { label, agentName, now: Date.now(), onClose, stop })
   }
   if (!api) return show({ unavailable: 'introuvable' })
   api.commandDetail(sessionId, callId).then(show, () => show({ unavailable: 'introuvable' }))
@@ -189,6 +199,43 @@ document.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return
   const el = (e.target as HTMLElement).closest('[data-cmd]') as HTMLElement | null
   if (el?.dataset.cmd && el.dataset.session) openCommand(el.dataset.session, el.dataset.cmd)
+})
+// Arrêt confirmé (même panneau que la commande). Le principal relève les processus à l'ouverture et émet un jeton par
+// candidat ; seuls l'identifiant de session, la cible et ces jetons repartent, jamais un PID ni un chemin. Rien n'est
+// arrêté avant un clic sur le bouton explicite du panneau ; les réponses sont validées avant d'être affichées.
+function openStop(sessionId: string, target: StopTarget, all = false) {
+  const mine = ++cmdRequest
+  const onCancel = closeCommand
+  renderStopLoading(cmdHost, 'relevé des processus…', onCancel)
+  const show = (r: unknown) => {
+    if (mine !== cmdRequest) return
+    renderStopPanel(
+      cmdHost,
+      isCandidatesResult(r) ? r : { ok: false, reason: 'format inconnu' },
+      Date.now(),
+      { onStop: confirmStop, onCancel, onAll: () => openStop(sessionId, target, true) },
+      { target: target.kind, all }
+    )
+  }
+  if (!api) return show({ ok: false, reason: 'non pris en charge' })
+  api.processCandidates(sessionId, target, all || undefined).then(show, () => show({ ok: false, reason: 'processus principal injoignable' }))
+}
+function confirmStop(tokens: string[]) {
+  const mine = ++cmdRequest
+  renderStopLoading(cmdHost, 'arrêt en cours…')
+  const show = (r: unknown) => {
+    if (mine !== cmdRequest) return
+    if (isStopReport(r)) renderStopReport(cmdHost, r, { onClose: closeCommand })
+    else renderStopPanel(cmdHost, { ok: false, reason: 'format inconnu' }, Date.now(), { onStop: confirmStop, onCancel: closeCommand, onAll: closeCommand }, { all: true })
+  }
+  if (!api) return show(null)
+  api.stopProcesses(tokens).then(show, () => show(null))
+}
+document.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return
+  const el = (e.target as HTMLElement).closest('[data-stop-agent]') as HTMLElement | null
+  const id = el?.dataset.stopAgent
+  if (id && stopAvailable(id, settings.value.commands.stop, store.mode)) openStop(id, { kind: 'agent' })
 })
 // Bouton « précédent » de la souris
 window.addEventListener('mouseup', (e) => {

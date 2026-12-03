@@ -10,7 +10,15 @@ export class MiniText {
 }
 
 type Child = MiniElement | MiniText
-type Listener = (e: { type: string; target: MiniElement }) => void
+/** Événement simulé : `type`, champs libres (`key`…), `target` d'origine, remontée vers les parents si `bubbles`. */
+export interface MiniEvent {
+  type: string
+  target: MiniElement
+  bubbles?: boolean
+  key?: string
+  stopPropagation(): void
+}
+type Listener = (e: MiniEvent) => void
 
 export class MiniElement {
   readonly nodeType = 1
@@ -20,6 +28,8 @@ export class MiniElement {
   title = ''
   type = ''
   disabled = false
+  checked = false
+  parent: MiniElement | null = null
   private listeners = new Map<string, Listener[]>()
 
   constructor(
@@ -45,16 +55,21 @@ export class MiniElement {
   }
 
   private adopt(nodes: (Child | string)[]): Child[] {
-    return nodes.map((n) => (typeof n === 'string' ? new MiniText(n) : n))
+    return nodes.map((n) => {
+      const c = typeof n === 'string' ? new MiniText(n) : n
+      if (c instanceof MiniElement) c.parent = this
+      return c
+    })
   }
   append(...nodes: (Child | string)[]): void {
     this.childNodes.push(...this.adopt(nodes))
   }
   appendChild<T extends Child>(node: T): T {
-    this.childNodes.push(node)
+    this.childNodes.push(...this.adopt([node]))
     return node
   }
   replaceChildren(...nodes: (Child | string)[]): void {
+    for (const c of this.childNodes) if (c instanceof MiniElement) c.parent = null
     this.childNodes = this.adopt(nodes)
   }
 
@@ -76,8 +91,13 @@ export class MiniElement {
   addEventListener(type: string, fn: Listener): void {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn])
   }
-  dispatchEvent(e: { type: string }): boolean {
-    for (const fn of this.listeners.get(e.type) ?? []) fn({ ...e, target: this })
+  /** Comme le DOM : `target` reste l'élément d'origine ; avec `bubbles`, l'événement remonte jusqu'à `stopPropagation`. */
+  dispatchEvent(init: { type: string; bubbles?: boolean; key?: string }): boolean {
+    let stopped = false
+    const e: MiniEvent = { ...init, target: this, stopPropagation: () => (stopped = true) }
+    for (let el: MiniElement | null = this; el && !stopped; el = init.bubbles ? el.parent : null) {
+      for (const fn of el.listeners.get(e.type) ?? []) fn(e)
+    }
     return true
   }
   focus(): void {
@@ -85,7 +105,7 @@ export class MiniElement {
   }
   /** Comme un vrai bouton : sans effet s'il est désactivé. */
   click(): void {
-    if (!this.disabled) this.dispatchEvent({ type: 'click' })
+    if (!this.disabled) this.dispatchEvent({ type: 'click', bubbles: true })
   }
 }
 

@@ -382,6 +382,22 @@ label { font-size: 9px; letter-spacing: 1.5px; color: var(--dim); }
 .cmd-text, .cmd-out { margin: 0; padding: 6px 8px; font: 11px var(--mono); color: var(--text); background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
 .cmd-text { max-height: 20vh; color: #fff; }
 .cmd-out { max-height: 40vh; }
+.cmd-note.ok { color: var(--green); }
+/* Arrêt confirmé : entrées (panneau Commande, en-tête de session) et panneau de confirmation */
+.stop-entry, .stop-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.stop-agent { display: block; margin: 0 0 6px; background: none; border: 1px solid var(--red); color: var(--red); font: 600 10px var(--display); letter-spacing: 1px; padding: 2px 8px; cursor: pointer; }
+.stop-agent:hover, .stop-agent:focus-visible { background: rgba(255, 42, 74, 0.16); color: #fff; outline: none; }
+.stop-box { overflow: auto; }
+.stop-row { display: flex; flex-direction: column; gap: 4px; padding: 6px 0; border-top: 1px solid var(--line); }
+.stop-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; cursor: pointer; }
+.stop-pid { color: #fff; }
+.stop-cmd { max-height: 12vh; }
+.stop-go, .stop-all { background: none; font: inherit; padding: 3px 12px; cursor: pointer; }
+.stop-go { border: 1px solid var(--red); color: var(--red); }
+.stop-go:hover:not(:disabled), .stop-go:focus-visible { background: rgba(255, 42, 74, 0.16); color: #fff; outline: none; }
+.stop-go:disabled { opacity: 0.4; cursor: not-allowed; }
+.stop-all { border: none; color: var(--cyan); text-decoration: underline; }
+.stop-all:hover, .stop-all:focus-visible { color: #fff; outline: none; }
 
 @keyframes eq { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
 @keyframes eq2 { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.25); } }

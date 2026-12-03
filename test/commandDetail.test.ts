@@ -5,7 +5,7 @@ import { promises as fsp } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CommandRef } from '../shared/types'
-import { isCommandDetail, unavailableText } from '../shared/command-text'
+import { isCandidatesResult, isCommandDetail, isStopReport, unavailableText } from '../shared/command-text'
 import {
   cleanText,
   COMMAND_MAX_LINES,
@@ -112,6 +112,42 @@ describe('textes communs', () => {
     expect(isCommandDetail({ ...view, exitCode: '1' })).toBe(false)
     expect(isCommandDetail(null)).toBe(false)
     expect(isCommandDetail('x')).toBe(false)
+  })
+})
+
+describe("validation des réponses d'arrêt", () => {
+  const cand = { token: 'a'.repeat(32), pid: 18244, name: 'node.exe', cmd: 'node x.js', ageMs: 5000, descendants: 3, preselected: true }
+  it('isCandidatesResult : formes valides', () => {
+    expect(isCandidatesResult({ ok: true, candidates: [cand] })).toBe(true)
+    expect(isCandidatesResult({ ok: true, candidates: [{ ...cand, warning: 'shell' }, { ...cand, warning: 'agent' }], empty: true })).toBe(true)
+    expect(isCandidatesResult({ ok: true, candidates: [] })).toBe(true)
+    expect(isCandidatesResult({ ok: false, reason: 'neural-grid dépend de cet agent' })).toBe(true)
+    expect(isCandidatesResult({ ok: false, reason: 'non pris en charge' })).toBe(true)
+  })
+  it('isCandidatesResult : formes invalides', () => {
+    expect(isCandidatesResult(null)).toBe(false)
+    expect(isCandidatesResult('x')).toBe(false)
+    expect(isCandidatesResult({ ok: true })).toBe(false)
+    expect(isCandidatesResult({ ok: true, candidates: 'x' })).toBe(false)
+    expect(isCandidatesResult({ ok: false })).toBe(false)
+    expect(isCandidatesResult({ ok: false, reason: 3 })).toBe(false)
+    expect(isCandidatesResult({ ok: 'oui', candidates: [] })).toBe(false)
+    expect(isCandidatesResult({ ok: true, candidates: [{ ...cand, pid: '1' }] })).toBe(false)
+    expect(isCandidatesResult({ ok: true, candidates: [{ ...cand, token: 1 }] })).toBe(false)
+    expect(isCandidatesResult({ ok: true, candidates: [{ ...cand, preselected: 1 }] })).toBe(false)
+    expect(isCandidatesResult({ ok: true, candidates: [{ ...cand, warning: 'autre' }] })).toBe(false)
+    expect(isCandidatesResult({ ok: true, candidates: [{ ...cand, ageMs: NaN }] })).toBe(false)
+    expect(isCandidatesResult({ ok: true, candidates: [null] })).toBe(false)
+  })
+  it('isStopReport : formes valides et invalides', () => {
+    expect(isStopReport({ stopped: 2, changed: false, failures: [{ pid: 4, reason: 'accès refusé' }] })).toBe(true)
+    expect(isStopReport({ stopped: 0, changed: true, failures: [] })).toBe(true)
+    expect(isStopReport(null)).toBe(false)
+    expect(isStopReport({ stopped: '2', changed: false, failures: [] })).toBe(false)
+    expect(isStopReport({ stopped: 2, changed: 'non', failures: [] })).toBe(false)
+    expect(isStopReport({ stopped: 2, changed: false })).toBe(false)
+    expect(isStopReport({ stopped: 2, changed: false, failures: [{ pid: 'x', reason: 'accès refusé' }] })).toBe(false)
+    expect(isStopReport({ stopped: 2, changed: false, failures: [{ pid: 1, reason: 3 }] })).toBe(false)
   })
 })
 

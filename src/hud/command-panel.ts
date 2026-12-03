@@ -12,6 +12,14 @@ export interface CommandPanelMeta {
   now: number
   /** appelé par le bouton « Fermer » */
   onClose?: () => void
+  /** boutons d'arrêt, absents quand l'arrêt n'est pas proposé (réglage, démo, session VS Code) */
+  stop?: CommandStop
+}
+
+/** Entrées vers l'arrêt confirmé : la commande, et les commandes de son sous-agent s'il y en a un. */
+export interface CommandStop {
+  onCommand(): void
+  onSubagent?(): void
 }
 
 /** Mêmes textes d'état que la TUI. */
@@ -42,6 +50,21 @@ function head(doc: Doc, onClose?: () => void): { head: HTMLElement; close: HTMLB
   return { head: h, close }
 }
 
+/** Boutons « Arrêter… » sous le contenu ; ils ouvrent le panneau d'arrêt, qui demande lui-même la confirmation. */
+function stopActions(doc: Doc, stop: CommandStop | undefined): HTMLElement[] {
+  if (!stop) return []
+  const row = el(doc, 'div', 'stop-entry')
+  const add = (text: string, fn: () => void) => {
+    const b = el(doc, 'button', 'cmd-close', text)
+    b.type = 'button'
+    b.addEventListener('click', fn)
+    row.append(b)
+  }
+  add('Arrêter cette commande…', stop.onCommand)
+  if (stop.onSubagent) add('Arrêter les commandes du sous-agent…', stop.onSubagent)
+  return [row]
+}
+
 function mount(host: HTMLElement, doc: Doc, onClose: (() => void) | undefined, ...body: HTMLElement[]): void {
   const { head: h, close } = head(doc, onClose)
   const box = el(doc, 'div', 'cmd-box')
@@ -58,7 +81,7 @@ export function renderCommandLoading(host: HTMLElement, meta: Pick<CommandPanelM
 /** Remplace le contenu de `host` par la vue de la commande (ou le motif d'indisponibilité). */
 export function renderCommandPanel(host: HTMLElement, detail: CommandDetail, meta: CommandPanelMeta, doc: Doc = document): void {
   if ('unavailable' in detail) {
-    mount(host, doc, meta.onClose, el(doc, 'div', 'cmd-label', meta.label), el(doc, 'div', 'cmd-note warn', `sortie indisponible : ${unavailableText(detail.unavailable)}`))
+    mount(host, doc, meta.onClose, el(doc, 'div', 'cmd-label', meta.label), el(doc, 'div', 'cmd-note warn', `sortie indisponible : ${unavailableText(detail.unavailable)}`), ...stopActions(doc, meta.stop))
     return
   }
   const duration = detail.state === 'running' ? meta.now - detail.since : detail.durationMs
@@ -78,7 +101,7 @@ export function renderCommandPanel(host: HTMLElement, detail: CommandDetail, met
   if (detail.state === 'running') body.push(el(doc, 'div', 'cmd-note warn', 'sortie disponible à la fin de la commande'))
   else if (!detail.lines.length) body.push(el(doc, 'div', 'cmd-note', '(aucune sortie)'))
   else body.push(el(doc, 'pre', 'cmd-out', detail.lines.join('\n')))
-  mount(host, doc, meta.onClose, ...body)
+  mount(host, doc, meta.onClose, ...body, ...stopActions(doc, meta.stop))
 }
 
 /** Retire tout le contenu du panneau. */

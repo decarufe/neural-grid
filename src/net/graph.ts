@@ -9,6 +9,7 @@ import { isAbsolutePath } from '../../shared/links'
 import { subagentList } from '../derive'
 import { esc, pathAttrs } from '../hud/html'
 import { subagentsHtml } from '../hud/subagents'
+import { stopAgentButtonHtml } from '../hud/stop-panel'
 
 type NodeKind = 'hub' | 'core' | 'input' | 'model' | 'group' | 'leaf' | 'agent' | 'machine' | 'run'
 
@@ -186,6 +187,8 @@ export class NeuralGraph {
   glitch = 0
   /** neurone sélectionné (null = vue globale) */
   selected: GNode | null = null
+  /** réglage `commands.stop` : le bouton « Arrêter l'agent… » n'existe qu'à vrai */
+  stopEnabled = false
   onSelect?: (n: GNode | null) => void
   private byId = new Map<string, GNode>()
   private selRing: THREE.Sprite
@@ -720,8 +723,10 @@ export class NeuralGraph {
           .map((h) => `<div class="${h.cls ?? ''}"${pathAttrs(h.link?.path, h.link?.line)}><span>${new Date(h.ts).toTimeString().slice(0, 8)}</span>${esc(h.text)}</div>`)
           .join('')}</div>`
       : ''
+    // « Arrêter l'agent… » : seul l'identifiant de session part ; la confirmation vient dans le panneau d'arrêt
+    const stopHtml = n.kind === 'core' && n.cluster ? stopAgentButtonHtml(n.cluster.id, this.stopEnabled, this.store.mode) : ''
     return `<div class="dt-crumbs">${crumbHtml}</div>
-      <div class="dt-kind" style="--c:#${n.color.getHexString()}">${KIND[n.kind]}</div>
+      <div class="dt-kind" style="--c:#${n.color.getHexString()}">${KIND[n.kind]}</div>${stopHtml}
       <div class="dt-body">${this.describe(n)}</div>${linkedHtml}${histHtml}`
   }
 
@@ -740,6 +745,7 @@ export class NeuralGraph {
     }
     this.hiddenKinds = hidden
     if (this.selected && hidden.has(this.selected.kind)) this.select(this.parentOf(this.selected))
+    this.stopEnabled = s.commands.stop
     this.labelsOn = s.nodes.labels
     this.labelNear = s.nodes.labelNear
     this.labelFar = Math.max(s.nodes.labelFar, s.nodes.labelNear)
