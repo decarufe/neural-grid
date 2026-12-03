@@ -273,7 +273,8 @@ export class ClaudeParser {
       if (name === 'Skill') {
         const skill = str(input.skill)
         if (skill) out.push({ kind: 'skill', sessionId, ts, name: truncate(skill, 60), trigger: 'agent', ...withAgent })
-      } else if (name === 'TodoWrite') {
+      } else if (name === 'TodoWrite' && !agent) {
+        // la liste d'un sous-agent ne remplace pas celle de la session
         out.push({ kind: 'todos', sessionId, ts, items: todosFromList(input.todos) })
       }
     }

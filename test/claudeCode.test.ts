@@ -120,6 +120,16 @@ describe('ClaudeParser', () => {
     expect(ev.find((e) => e.kind === 'tool')).toMatchObject({ category: 'system' })
   })
 
+  it('TodoWrite d’un sous-agent : la liste de todos de la session n’est pas remplacée', () => {
+    const p = new ClaudeParser('cc:s1')
+    const input = { todos: [{ content: 'tâche du sous-agent', status: 'in_progress' }] }
+    const sub = p.parse(L.a1([{ type: 'tool_use', id: 'tT', name: 'TodoWrite', input }], { isSidechain: true, agentId: 'ag1' }), 'ag1')
+    expect(sub.find((e) => e.kind === 'todos')).toBeUndefined()
+    expect(sub.find((e) => e.kind === 'tool')).toMatchObject({ agentId: 'ag1', tool: 'TodoWrite' })
+    const side = p.parse(L.a1([{ type: 'tool_use', id: 'tU', name: 'TodoWrite', input }], { isSidechain: true, agentId: 'ag2' }))
+    expect(side.find((e) => e.kind === 'todos')).toBeUndefined()
+  })
+
   it('ligne de sous-agent et lien avec l’appel Agent du parent', () => {
     const p = new ClaudeParser('cc:s1')
     p.parse(L.a1([{ type: 'tool_use', id: 'tA', name: 'Agent', input: { subagent_type: 'Explore' } }]))
