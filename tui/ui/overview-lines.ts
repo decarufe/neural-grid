@@ -499,7 +499,7 @@ function runsLine(vm: OverviewVM): Line {
 }
 
 /** Touches retirées du pied, dans cet ordre, quand la largeur manque ; ↑↓, [?] aide et [q] quitter restent toujours. */
-const FOOTER_DROP = ["d", "1-9", "Entrée", "u", "c", "a", "Tab", "n"];
+const FOOTER_DROP = ["g", "d", "1-9", "Entrée", "u", "c", "a", "Tab", "n"];
 
 export function footerLine(unacked: number, logFocused = false, width = Infinity): Line {
   let keys: [string, string][] = [
@@ -511,6 +511,7 @@ export function footerLine(unacked: number, logFocused = false, width = Infinity
     ["n", `notifications${unacked ? ` (${unacked})` : ""}`],
     ["u", "unité"],
     ["d", "démo"],
+    ["g", "graphique"],
     ["c", "config"],
     ["?", "aide"],
     ["q", "quitter"],

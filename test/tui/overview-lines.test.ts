@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bar, lineWidth, optionalColumns } from "../../tui/ui/lines";
-import { claudeGaugeLine, logPageSize, logView, overviewLines, tokenGraph } from "../../tui/ui/overview-lines";
+import { claudeGaugeLine, footerLine, logPageSize, logView, overviewLines, tokenGraph } from "../../tui/ui/overview-lines";
 import type { ClaudeUsageView } from "../../shared/types";
 import { flat, graphRows, NOW, overview, row, SERIES, skill, text } from "./fixtures";
 import { NO_SKILL } from "../../src/state";
@@ -190,6 +190,17 @@ describe("lignes de la vue globale", () => {
   it("le pied rappelle la touche c, avant l’aide", () => {
     const foot = flat(overviewLines(overview(), 200, null)).at(-1)!;
     expect(foot).toContain("[c] config [?] aide");
+  });
+
+  it("le pied rappelle la touche g, la première retirée quand la largeur manque", () => {
+    expect(flat(overviewLines(overview(), 200, null)).at(-1)).toContain("[g] graphique");
+    const text = (width: number) => footerLine(0, false, width).map((s) => s.text).join("");
+    const full = text(Infinity);
+    expect(full).toContain("[g] graphique");
+    // un seul retrait suffit : seule la touche g disparaît
+    const narrower = text([...full].length - 1);
+    expect(narrower).not.toContain("[g]");
+    for (const k of ["[d] démo", "[Entrée] détail", "[1-9] aller", "[u] unité", "[c] config"]) expect(narrower).toContain(k);
   });
 
   it("le pied rappelle la touche u", () => {

@@ -170,6 +170,18 @@ describe('navigation', () => {
   it('cfg-move hors de la configuration ne fait rien', () => {
     expect(navReduce(initialNav, { type: 'cfg-move', dir: 1 }, [])).toBe(initialNav)
   })
+  it('chart bascule tokens ⇄ gantt, ignoré sous une surcouche, gardé en ouvrant et en quittant le détail', () => {
+    expect(initialNav.chart).toBe('tokens')
+    const g = navReduce(initialNav, { type: 'chart' }, rows)
+    expect(g.chart).toBe('gantt')
+    expect(navReduce(g, { type: 'chart' }, rows).chart).toBe('tokens')
+    const help = { ...initialNav, overlay: 'help' as const }
+    expect(navReduce(help, { type: 'chart' }, rows)).toBe(help)
+    const inDetail = run([{ type: 'sync' }, { type: 'chart' }, { type: 'open' }])
+    expect(inDetail.screen.name).toBe('detail')
+    expect(inDetail.chart).toBe('gantt')
+    expect(navReduce(inDetail, { type: 'back' }, rows).chart).toBe('gantt')
+  })
   describe('commandes de la session', () => {
     const inDetail = () => run([{ type: 'sync' }, { type: 'open' }])
     const cctx = { logSeq: 0, logPage: 10, cmdCount: 3 }

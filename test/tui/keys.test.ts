@@ -28,6 +28,7 @@ describe('touches', () => {
     expect(keyToCommand('n', K())).toEqual({ type: 'overlay', which: 'notifications' })
     expect(keyToCommand('a', K())).toEqual({ type: 'ack' })
     expect(keyToCommand('d', K())).toEqual({ type: 'demo' })
+    expect(keyToCommand('g', K())).toEqual({ type: 'chart' })
     expect(keyToCommand('q', K())).toEqual({ type: 'quit' })
     expect(keyToCommand('z', K())).toBeNull()
   })
@@ -52,6 +53,7 @@ describe('touches', () => {
     expect(commandsKeyToCommand('x', K())).toBeNull()
   })
   it('u fait défiler l’unité', () => expect(keyToCommand('u', K())).toEqual({ type: 'unit' }))
+  it('l’aide décrit la touche g', () => expect(KEY_HELP).toContainEqual(['g', 'graphique : tokens/min ⇄ temps par activité (Gantt)']))
   it('l’aide décrit la touche u', () => expect(KEY_HELP).toContainEqual(['u', 'unité : tokens → AIU → $']))
 
   it('touches de la page de configuration', () => {

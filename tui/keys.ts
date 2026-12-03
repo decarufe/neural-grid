@@ -21,6 +21,7 @@ export function keyToCommand(input: string, key: Key): Command | null {
     case 'n': return { type: 'overlay', which: 'notifications' }
     case 'a': return { type: 'ack' }
     case 'd': return { type: 'demo' }
+    case 'g': return { type: 'chart' }
     case 'c': return { type: 'overlay', which: 'config' }
     case 'x': return { type: 'commands' }
     case 's': return { type: 'stop' }
@@ -114,6 +115,7 @@ export const KEY_HELP: [string, string][] = [
   ['s (session sans commande)', 'arrêter l’agent entier, depuis le détail ou la liste vide'],
   ['a', 'acquitter les alertes et les notifications'],
   ['d', 'basculer entre le live et la démo'],
+  ['g', 'graphique : tokens/min ⇄ temps par activité (Gantt)'],
   ['u', 'unité : tokens → AIU → $'],
   ['c', 'configuration (réglages partagés avec le dashboard)'],
   ['q', 'quitter']

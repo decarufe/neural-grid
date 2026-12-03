@@ -40,10 +40,10 @@ export interface FeedLike {
 const CHROME_ROWS = 5
 
 /** Touches retirées du pied du détail, dans cet ordre, quand la largeur manque ; [?] aide et [q] quitter restent toujours. */
-const DETAIL_FOOTER_DROP = ['n', 'x', 'c', 'Tab', 'Échap', '↑↓']
+const DETAIL_FOOTER_DROP = ['g', 'n', 'x', 'c', 'Tab', 'Échap', '↑↓']
 
 export function detailFooter(unacked: number, width = Infinity): Line {
-  let keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['x', 'commandes'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
+  let keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['x', 'commandes'], ['g', 'graphique'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
   const build = (): Line => keys.flatMap(([k, label], i): Seg[] => [{ text: (i ? ' ' : '') + `[${k}]`, color: C.title }, { text: ' ' + label, color: C.label }])
   const wide = (l: Line) => l.reduce((n, s) => n + [...s.text].length, 0)
   for (const drop of DETAIL_FOOTER_DROP) {
@@ -278,10 +278,10 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   let scrolls = true
   if (d && view.screen.name === 'detail') {
     top = detailHeader(d, view.screen.tab, now)
-    body = view.screen.tab === 'summary' ? summaryLines(d, now, width, detailChartRows(snap.settings.display.chartRows, termRows)) : view.screen.tab === 'tools' ? toolsLines(d, now, width) : logLines(d, width)
+    body = view.screen.tab === 'summary' ? summaryLines(d, now, width, detailChartRows(snap.settings.display.chartRows, termRows), view.chart) : view.screen.tab === 'tools' ? toolsLines(d, now, width) : logLines(d, width)
     footer = detailFooter(vm.unacked, width)
   } else {
-    const all = overviewLines(vm, width, view.selectedId, termRows - 1, logView(vm, view))
+    const all = overviewLines(vm, width, view.selectedId, termRows - 1, logView(vm, view), view.chart)
     top = all.slice(0, 2)
     body = all.slice(2, -1)
     footer = all[all.length - 1] ?? footerLine(vm.unacked)

@@ -1,6 +1,7 @@
 // Navigation de la TUI : écran courant, sélection (suivie par id), surcouche, défilement, focus du journal. Réducteur pur.
 import type { SessionRow } from './view-model'
 import { CONFIG_ITEMS } from './ui/config-lines'
+import type { ChartView } from './ui/gantt'
 
 export type DetailTab = 'summary' | 'tools' | 'log'
 export type Screen = { name: 'overview' } | { name: 'detail'; id: string; tab: DetailTab }
@@ -22,6 +23,8 @@ export interface NavState {
   logScroll: number
   /** numéro de séquence du journal quand le défilement a commencé ; 0 si logScroll === 0 */
   logSeq: number
+  /** graphique des tokens/min ou Gantt du temps par activité (vue globale et résumé) ; gardé en ouvrant et en quittant le détail */
+  chart: ChartView
 }
 
 /** Contexte du journal combiné : séquence courante du Feed et hauteur visible (une page). */
@@ -48,12 +51,13 @@ export type NavAction =
   | { type: 'stop-close' }
   | { type: 'page'; dir: 1 | -1 }
   | { type: 'home' }
+  | { type: 'chart' }
   | { type: 'sync' }
 
 export const TABS: DetailTab[] = ['summary', 'tools', 'log']
 
 export const initialNav: NavState = {
-  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, configCursor: 0, cmdCursor: 0, cmdId: null, focus: 'sessions', logScroll: 0, logSeq: 0
+  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, configCursor: 0, cmdCursor: 0, cmdId: null, focus: 'sessions', logScroll: 0, logSeq: 0, chart: 'tokens'
 }
 
 /** sans contexte (tests, appels anciens) : une page de 10 lignes */
@@ -148,6 +152,8 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
     case 'home':
       if (logOn) return moveLog(state, 0, ctx)
       return scrolling && state.scroll !== 0 ? { ...state, scroll: 0 } : state
+    case 'chart':
+      return state.overlay !== 'none' ? state : { ...state, chart: state.chart === 'tokens' ? 'gantt' : 'tokens' }
     case 'overlay':
       return { ...state, overlay: state.overlay === action.which ? 'none' : action.which, scroll: 0, configCursor: 0, cmdCursor: 0, cmdId: null }
     case 'cfg-move': {

@@ -583,6 +583,29 @@ describe('App', () => {
     expect([...axis.trimEnd()].length).toBe(stdout.columns ?? 100)
   })
 
+  it('g bascule le graphique entre tokens/min et temps par activité, dans la vue globale puis dans le résumé', async () => {
+    const { lastFrame, stdin, stdout } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
+    ;(stdout as unknown as { rows: number }).rows = 40
+    await tick()
+    expect(lastFrame()).toContain('TOKENS/MIN · 10 DERNIÈRES MIN')
+    stdin.write('g'); await tick()
+    expect(lastFrame()).toContain('TEMPS PAR ACTIVITÉ')
+    expect(lastFrame()).not.toContain('TOKENS/MIN · 10 DERNIÈRES MIN')
+    stdin.write('\r'); await tick()
+    expect(lastFrame()).toContain('TEMPS PAR ACTIVITÉ')
+    stdin.write('g'); await tick()
+    expect(lastFrame()).toContain('TOKENS/MIN · 10 DERNIÈRES MIN')
+    expect(lastFrame()).not.toContain('TEMPS PAR ACTIVITÉ')
+  })
+
+  it('le pied du détail propose g, retiré en premier quand la largeur manque', () => {
+    const text = (width: number) => detailFooter(0, width).map((s) => s.text).join('')
+    expect(text(200)).toContain('[g] graphique')
+    const full = [...text(200)].length
+    expect(text(full - 1)).not.toContain('[g]')
+    expect(text(full - 1)).toContain('[n] notifications')
+  })
+
   it('a acquitte, d bascule en démo, q quitte', async () => {
     const feed = fakeFeed()
     const onQuit = vi.fn()
