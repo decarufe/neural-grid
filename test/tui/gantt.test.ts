@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest'
+import type { GanttSpan } from '../../src/derive'
+import type { TimeKind } from '../../shared/types'
+import { ganttGraph, TIME_COLOR } from '../../tui/ui/gantt'
+import { C, lineWidth, type Line } from '../../tui/ui/lines'
+import { NOW, text } from './fixtures'
+
+/** Span de `startAgo` à `endAgo` ms avant `NOW`. */
+const sp = (kind: TimeKind, startAgo: number, endAgo: number, label = '', extra: Partial<GanttSpan> = {}): GanttSpan =>
+  ({ kind, start: NOW - startAgo, end: NOW - endAgo, open: false, label, agent: false, ...extra })
+
+/** Segment qui contient `s`. */
+const segOf = (l: Line, s: string) => l.find((x) => x.text.includes(s))
+
+describe('ganttGraph', () => {
+  it('renvoie exactement rows lignes, jamais plus larges que width', () => {
+    const long = 'pnpm exec ' + 'x'.repeat(190)
+    const spans = [
+      sp('io', 590_000, 500_000),
+      sp('think', 500_000, 400_000),
+      sp('command', 400_000, 100_000, long),
+      sp('tool', 300_000, 250_000, 'Read a.ts', { agent: true, session: 'api-server' }),
+      sp('tool', 280_000, 200_000, 'Grep foo'),
+      sp('io', 30_000, 0, '', { open: true })
+    ]
+    for (const layout of ['activities', 'lanes'] as const)
+      for (const width of [80, 30])
+        for (let rows = 1; rows <= 12; rows++)
+          for (const s of [spans, []]) {
+            const lines = ganttGraph(s, NOW, width, rows, layout)
+            expect(lines).toHaveLength(rows)
+            for (const l of lines) expect(lineWidth(l)).toBeLessThanOrEqual(width)
+          }
+    // terminal étroit : le libellé de 200 caractères est tronqué avec « … »
+    const narrow = ganttGraph(spans, NOW, 30, 7, 'activities').map(text)
+    expect(narrow.find((l) => l.includes('pnpm exec'))).toContain('…')
+  })
+
+  it('activities : libellés dans les barres, couleur de fond de la catégorie', () => {
+    const lines = ganttGraph([sp('think', 10_000, 6_000), sp('command', 6_000, 0, 'pnpm test')], NOW, 80, 3, 'activities')
+    expect(text(lines[0])).toContain('Réflexion 4s')
+    expect(text(lines[1])).toContain('pnpm test 6s')
+    expect(segOf(lines[1], 'pnpm')!.bg).toBe(TIME_COLOR.command)
+    expect(segOf(lines[1], 'pnpm')!.color).toBe('#0a0f14')
+    expect(text(lines[0]).startsWith('  -10s ┤')).toBe(true)
+    expect(text(lines[1]).startsWith('   -6s ┤')).toBe(true)
+    expect(text(lines[2])).toContain('TEMPS PAR ACTIVITÉ')
+    expect(text(lines[2])).toContain('-10s')
+  })
+
+  it('activities : un libellé plus long que sa barre déborde en couleur sans fond', () => {
+    const lines = ganttGraph([sp('tool', 10_000, 9_000, 'Read src/un/chemin/assez/long.ts')], NOW, 80, 2, 'activities')
+    const l = lines[0]
+    expect(text(l)).toContain('Read src/un/chemin/assez/long.ts 1s')
+    expect(l[1].bg).toBe(TIME_COLOR.tool)
+    const out = segOf(l, '1s')!
+    expect(out.color).toBe(TIME_COLOR.tool)
+    expect(out.bg).toBeUndefined()
+  })
+
+  it('activities : une activité au bord droit garde son libellé entier, aligné à droite', () => {
+    const lines = ganttGraph([sp('think', 60_000, 50_000), sp('tool', 300, 0, 'Read a.ts')], NOW, 80, 3, 'activities')
+    expect(text(lines[1]).trimEnd().endsWith('Read a.ts 0s')).toBe(true)
+    expect(text(lines[1])).toHaveLength(80)
+  })
+
+  it('activities : un span ouvert finit par ▸ ; agent → ↳ ; session → préfixe « nom · »', () => {
+    const lines = ganttGraph(
+      [sp('command', 5_000, 0, 'pnpm build', { open: true, agent: true, session: 'api' }), sp('think', 4_000, 1_000, '', { session: 'web' })],
+      NOW, 80, 3, 'activities'
+    )
+    expect(text(lines[0])).toContain('api · ↳ pnpm build 5s ▸')
+    expect(text(lines[1])).toContain('web · Réflexion 3s')
+    expect(text(lines[1])).not.toContain('▸')
+    expect(text(lines[1])).not.toContain('↳')
+  })
+
+  it('activities : sans activité, « aucune activité sur 10 min »', () => {
+    const lines = ganttGraph([], NOW, 80, 4, 'activities')
+    expect(lines).toHaveLength(4)
+    expect(text(lines[0])).toContain('aucune activité sur 10 min')
+    expect(segOf(lines[0], 'aucune')!.color).toBe(C.label)
+    expect(text(lines[1])).toBe(' '.repeat(7) + '│')
+    expect(text(lines[3])).toContain('TEMPS PAR ACTIVITÉ')
+  })
+
+  it('activities : moins de spans que de lignes → spans en bas, le plus récent en dernier', () => {
+    const lines = ganttGraph([sp('command', 6_000, 0, 'pnpm test'), sp('think', 10_000, 6_000)], NOW, 80, 5, 'activities')
+    expect(text(lines[0])).toBe(' '.repeat(7) + '│')
+    expect(text(lines[1])).toBe(' '.repeat(7) + '│')
+    expect(text(lines[2])).toContain('Réflexion')
+    expect(text(lines[3])).toContain('pnpm test')
+  })
+
+  it('activities : gouttière courte au-delà de 6 caractères, jamais de « … »', () => {
+    const lines = ganttGraph([sp('think', 185_000, 180_000), sp('tool', 30_000, 0, 'Read a.ts')], NOW, 80, 3, 'activities')
+    expect(text(lines[0]).startsWith('   -3m ┤')).toBe(true)
+    expect(text(lines[1]).startsWith('  -30s ┤')).toBe(true)
+  })
+
+  it("lanes : quatre couloirs nommés dans l'ordre, axe -10m", () => {
+    const lines = ganttGraph([sp('io', 30_000, 0)], NOW, 80, 5, 'lanes')
+    expect(lines).toHaveLength(5)
+    expect(text(lines[0]).startsWith('Envoi/réc. │')).toBe(true)
+    expect(text(lines[1]).startsWith('Réflexion  │')).toBe(true)
+    expect(text(lines[2]).startsWith('Commandes  │')).toBe(true)
+    expect(text(lines[3]).startsWith('Outils     │')).toBe(true)
+    expect(text(lines[4]).startsWith(' '.repeat(12) + '-10m')).toBe(true)
+    expect(text(lines[4])).toContain('TEMPS PAR ACTIVITÉ · 10 DERNIÈRES MIN')
+  })
+
+  it('lanes : le nom est sur la ligne du milieu du couloir, le reste aux premiers couloirs', () => {
+    const lines = ganttGraph([], NOW, 80, 11, 'lanes').map(text)
+    // 10 lignes de barres : 3, 3, 2, 2
+    expect(lines[1].startsWith('Envoi/réc.')).toBe(true)
+    expect(lines[4].startsWith('Réflexion')).toBe(true)
+    expect(lines[6].startsWith('Commandes')).toBe(true)
+    expect(lines[8].startsWith('Outils')).toBe(true)
+    for (const i of [0, 2, 3, 5, 7, 9]) expect(lines[i].startsWith(' '.repeat(11) + '│')).toBe(true)
+  })
+
+  it('lanes : une commande de 2 min affiche son libellé sur fond ambre ; deux outils parallèles forment un seul segment', () => {
+    const lines = ganttGraph(
+      [
+        sp('command', 180_000, 60_000, 'pnpm test'),
+        sp('tool', 300_000, 200_000, 'Read a.ts'),
+        sp('tool', 280_000, 150_000, 'Grep foo'),
+        sp('think', 590_000, 560_000),
+        sp('think', 500_000, 490_000)
+      ],
+      NOW, 80, 5, 'lanes'
+    )
+    const cmd = segOf(lines[2], 'pnpm test')!
+    expect(cmd.bg).toBe(TIME_COLOR.command)
+    expect(cmd.bg).toBe('#ffb300')
+    const tools = lines[3].filter((s) => s.bg === TIME_COLOR.tool)
+    expect(tools).toHaveLength(1)
+    expect(tools[0].text).toContain('Grep foo')
+    expect(text(lines[3])).not.toContain('Read a.ts')
+    // réflexion : deux segments séparés, durée cumulée de chacun
+    expect(text(lines[1])).toContain('30s')
+    expect(text(lines[1])).toContain('█')
+  })
+
+  it('lanes avec moins de 4 lignes de barres = rendu activities', () => {
+    const spans = [sp('think', 10_000, 6_000), sp('command', 6_000, 0, 'pnpm test')]
+    expect(ganttGraph(spans, NOW, 80, 4, 'lanes')).toEqual(ganttGraph(spans, NOW, 80, 4, 'activities'))
+  })
+
+  it('rows = 1 : bande « TEMPS » colorée par la catégorie dominante', () => {
+    for (const layout of ['activities', 'lanes'] as const) {
+      const [l, ...rest] = ganttGraph([sp('think', 600_000, 300_000), sp('command', 300_000, 0, 'x')], NOW, 80, 1, layout)
+      expect(rest).toHaveLength(0)
+      expect(text(l)).toBe('TEMPS   ' + '█'.repeat(72))
+      expect(l[1]).toEqual({ text: '█'.repeat(36), color: TIME_COLOR.think })
+      expect(l[2]).toEqual({ text: '█'.repeat(36), color: TIME_COLOR.command })
+    }
+    // égalité : command > tool > think > io ; colonne vide = espace
+    const [tie] = ganttGraph([sp('io', 300_000, 0), sp('tool', 300_000, 0), sp('think', 300_000, 0)], NOW, 80, 1, 'activities')
+    expect(text(tie)).toBe('TEMPS   ' + ' '.repeat(36) + '█'.repeat(36))
+    expect(tie.at(-1)!.color).toBe(TIME_COLOR.tool)
+  })
+})

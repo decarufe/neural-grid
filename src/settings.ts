@@ -201,6 +201,9 @@ export interface Settings {
 
 export type ChartRows = 'auto' | number
 
+/** Disposition du Gantt du temps par activité : une ligne par activité récente, ou un couloir par catégorie. */
+export type GanttLayout = 'activities' | 'lanes'
+
 export const CLAUDE_MODES = ['auto', 'api', 'subscription'] as const
 export type ClaudeMode = (typeof CLAUDE_MODES)[number]
 
