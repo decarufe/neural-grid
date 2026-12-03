@@ -1,6 +1,7 @@
 import { SOURCE_BADGE, sourceOf, type ClaudeUsageView, type ProgressInfo, type TodoItem, type TodoStatus, type UsageWindow } from '../../shared/types'
 import type { SettingsStore } from '../settings'
-import { BUCKET_MS, CAT_COLOR, WINDOW_MS, type SessionState, type Store } from '../state'
+import { BUCKET_MS, CAT_COLOR, NO_SKILL, WINDOW_MS, type SessionState, type Store } from '../state'
+import { execText, perExecText, skillRows, skillTokensText, skillUsdText } from '../skills'
 import { drawCredits, drawDonut, drawRings, drawStacked, fmt, fmtDur, fmtPremium, type Series } from './charts'
 import { fmtAgo, hmDay, hms } from '../../shared/format'
 import { aggregateTools, creditTotals, globalEstimate, projectedCost, tokenFlux } from '../derive'
@@ -12,6 +13,11 @@ import {
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const ICON: Record<string, string> = { command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·' }
+/** En-têtes de la table de SYNAPTIC LOAD selon l'onglet */
+const TOOLS_HEAD = '<span></span><span>OUTIL</span><span>APP.</span><span>ÉCH.</span><span>⌀</span><span>DERN.</span>'
+const SKILLS_HEAD =
+  '<span>SKILL</span><span title="explicite">E</span><span title="implicite">I</span><span title="lu">L</span><span>TOKENS</span>' +
+  '<span>≈$</span><span>EXÉCUTION</span><span>TOKENS/MIN D\'EXÉC.</span>'
 
 function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -138,6 +144,8 @@ export class Hud {
   private estHtml = ''
   private todosHtml = ''
   private progressHtml = ''
+  /** onglet affiché par SYNAPTIC LOAD ; null avant le premier rendu */
+  private toolsTab: 'tools' | 'skills' | null = null
   private start = performance.now()
 
   /** sessions qui attendent une réponse (id → raison) : leur onglet clignote en rouge */
@@ -157,6 +165,10 @@ export class Hud {
     $('credits-units').addEventListener('click', (e) => {
       const unit = ((e.target as HTMLElement).closest('button') as HTMLElement | null)?.dataset.unit
       if (unit && (UNITS as string[]).includes(unit)) this.settings.update((s) => (s.cost.unit = unit as Unit))
+    })
+    $('tools-tabs').addEventListener('click', (e) => {
+      const tab = ((e.target as HTMLElement).closest('button') as HTMLElement | null)?.dataset.tab
+      if (tab === 'tools' || tab === 'skills') this.settings.update((s) => (s.content.toolsTab = tab))
     })
     $('estimate').addEventListener('click', (e) => {
       const row = (e.target as HTMLElement).closest('.erow') as HTMLElement | null
@@ -394,6 +406,18 @@ export class Hud {
       .map(([c, n]) => `<span style="--c:${CAT_COLOR[c as keyof typeof CAT_COLOR]}">${CAT_LABEL[c] ?? c} <b>${n}</b> <em>${Math.round((n / total) * 100)}%</em></span>`)
       .join('')
 
+    const tab = this.settings.value.content.toolsTab
+    for (const b of $('tools-tabs').querySelectorAll<HTMLElement>('button')) {
+      b.classList.toggle('on', b.dataset.tab === tab)
+      b.setAttribute('aria-selected', String(b.dataset.tab === tab))
+    }
+    if (tab !== this.toolsTab) {
+      this.toolsTab = tab
+      $('p-tools').classList.toggle('skills', tab === 'skills')
+      $('tools-head').innerHTML = tab === 'skills' ? SKILLS_HEAD : TOOLS_HEAD
+    }
+    if (tab === 'skills') return this.renderSkills(sessions)
+
     const list = tools.slice(0, this.settings.value.content.toolsRows)
     const max = Math.max(1, ...list.map((t) => t.count))
     $('tools-list').innerHTML = list
@@ -417,6 +441,32 @@ export class Hud {
         </div>`
       })
       .join('')
+  }
+
+  /** Onglet SKILLS : une ligne par skill (mêmes colonnes que la TUI) ; survol : source, sessions, part estimée ou exacte. */
+  private renderSkills(sessions: SessionState[]) {
+    const rows = skillRows(sessions, this.pricing, this.claudeMode).slice(0, this.settings.value.content.toolsRows)
+    const num = (v: number) => `<span class="${v ? '' : 'z'}">${v || '—'}</span>`
+    $('tools-list').innerHTML = rows.length
+      ? rows
+          .map((k) => {
+            const none = k.name === NO_SKILL
+            const tip = [
+              k.name,
+              ...(none ? [] : [`source : ${k.source ?? 'inconnue'}`]),
+              `${k.sessions} session${k.sessions > 1 ? 's' : ''}`,
+              k.estimated ? 'part estimée (≈)' : 'exacte'
+            ].join(' · ')
+            return `<div class="srow${none ? ' none' : ''}" style="--c:${CAT_COLOR.skill}" title="${esc(tip)}">
+          <span class="sname">${esc(k.name)}</span>${num(k.user)}${num(k.agent)}${num(k.read)}
+          <span class="stk">${skillTokensText(k)}</span>
+          <span class="susd">${skillUsdText(k.usd)}</span>
+          <span class="sx">${esc(execText(k))}</span>
+          <span class="spm">${perExecText(k.perExecMin)}</span>
+        </div>`
+          })
+          .join('')
+      : '<div class="tempty">Aucun skill détecté.</div>'
   }
 
   private renderOps(sessions: SessionState[]) {

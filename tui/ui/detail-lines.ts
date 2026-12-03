@@ -2,7 +2,8 @@
 import { fmt, fmtDur, hmDay, hms } from '../../shared/format'
 import type { RunningKind } from '../../shared/activity'
 import type { TodoStatus } from '../../shared/types'
-import { CAT_COLOR } from '../../src/state'
+import { CAT_COLOR, NO_SKILL } from '../../src/state'
+import { execText, perExecText, skillTokensText, skillUsdText } from '../../src/skills'
 import { CATEGORY_ICON, toneColor } from '../../src/event-text'
 import { formatAmount, unitLabel } from '../../src/cost'
 import type { DetailTab } from '../nav'
@@ -60,7 +61,50 @@ function stateText(vm: DetailVM): string {
 
 /** Lignes du journal récent sur le résumé */
 export const RECENT_LOG = 10
-const SW = { name: 28, n: 7, read: 5 }
+/** Colonnes du tableau SKILLS ; le nom prend toute la largeur restante, `SW.name` au moins. */
+const SW = { name: 28, n: 4, tokens: 9, usd: 8, gap: 3, exec: 20 }
+const PER_HEAD = "TOKENS/MIN D'EXÉC."
+const SW_FIXED = 3 * SW.n + SW.tokens + SW.usd + SW.gap + SW.exec + 2 + PER_HEAD.length
+
+/** Coupe une ligne à `width` caractères (dernier caractère gardé remplacé par `…`). */
+function clipLine(line: Line, width: number): Line {
+  let room = width
+  const out: Line = []
+  for (const s of line) {
+    const chars = [...s.text]
+    if (chars.length <= room) {
+      out.push(s)
+      room -= chars.length
+      continue
+    }
+    if (room > 0) out.push({ ...s, text: chars.slice(0, room - 1).join('') + '…' })
+    break
+  }
+  return out
+}
+
+/** Tableau SKILLS : usage, tokens, ≈$, exécutions ; `(aucun skill)` en dernier, atténué. */
+function skillTable(vm: DetailVM, width: number): Line[] {
+  if (!vm.skills.length) return [[{ text: '(aucun)', color: C.label }]]
+  const nameW = Math.max(SW.name, width - SW_FIXED)
+  const head =
+    fit('SKILL', nameW) + fit('E', SW.n, 'right') + fit('I', SW.n, 'right') + fit('L', SW.n, 'right') +
+    fit('TOKENS', SW.tokens, 'right') + fit('≈$', SW.usd, 'right') + ' '.repeat(SW.gap) + fit('EXÉCUTION', SW.exec) + '  ' + PER_HEAD
+  const out: Line[] = [[{ text: head, color: C.label, dim: true }]]
+  const n = (v: number): Seg => ({ text: fit(v ? String(v) : '—', SW.n, 'right'), color: v ? C.text : C.label, bold: !!v })
+  for (const k of vm.skills) {
+    const row: Line = [
+      { text: fit(k.name, nameW), color: CAT_COLOR.skill },
+      n(k.user), n(k.agent), n(k.read),
+      { text: fit(skillTokensText(k), SW.tokens, 'right'), color: k.tokens ? C.text : C.label },
+      { text: fit(skillUsdText(k.usd), SW.usd, 'right'), color: k.usd.value == null ? C.label : C.waiting },
+      { text: ' '.repeat(SW.gap) + fit(execText(k), SW.exec), color: k.execCount ? C.text : C.label },
+      { text: '  ' + perExecText(k.perExecMin), color: k.perExecMin == null ? C.label : C.text }
+    ]
+    out.push(k.name === NO_SKILL ? row.map((s) => ({ text: s.text, color: C.label, dim: true })) : row)
+  }
+  return out.map((l) => clipLine(l, width))
+}
 
 export function summaryLines(vm: DetailVM, now: number, width = 80): Line[] {
   const out: Line[] = [title('PROGRESSION')]
@@ -98,17 +142,7 @@ export function summaryLines(vm: DetailVM, now: number, width = 80): Line[] {
       ])
   else out.push([{ text: '(rien)', color: C.label }])
 
-  out.push([], title('SKILLS'))
-  if (vm.skills.length) {
-    out.push([{ text: fit('NOM', SW.name) + fit('EXPL.', SW.n, 'right') + fit('IMPL.', SW.n, 'right') + fit('LU', SW.read, 'right') + '  DERNIER', color: C.label, dim: true }])
-    const n = (v: number, w: number): Seg => ({ text: fit(v ? String(v) : '—', w, 'right'), color: v ? C.text : C.label, bold: !!v })
-    for (const k of vm.skills)
-      out.push([
-        { text: fit(k.name, SW.name), color: CAT_COLOR.skill },
-        n(k.user, SW.n), n(k.agent, SW.n), n(k.read, SW.read),
-        { text: '  ' + (k.last ? fmtDur(now - k.last) : '—'), color: C.label }
-      ])
-  } else out.push([{ text: '(aucun)', color: C.label }])
+  out.push([], title('SKILLS'), ...skillTable(vm, width))
 
   const done = vm.todos.filter((t) => t.status === 'done').length
   out.push([], title(`TODO ${done}/${vm.todos.length}`))

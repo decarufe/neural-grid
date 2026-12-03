@@ -552,7 +552,30 @@ Pour la vue globale, fusionner les `ToolStat` de toutes les sessions **par clé*
 `totalMs` et `subs` ; prendre le maximum de `last` ; sommer `running` uniquement pour les sessions non dormantes.
 Pour la vue d'une session (focus), utiliser son seul `SessionState`.
 
-### 9.4 Cycle de vie de l'état côté UI
+### 9.4 Attribution des tokens et des exécutions à un skill
+
+Chaque `SessionState` tient, en plus des comptes E / I / L, une statistique par skill : `tokens` (entrée + sortie),
+`cost` (même accumulateur que la session : nano-AIU, premium, tokens par modèle), `execCount`, `execMs`,
+`execFamilies` (compilation, tests ou script long), `estimated` et `sessions`.
+
+- **Claude Code (exact)** : chaque réponse `assistant` porte `attributionSkill` (`bySkill`, `''` hors skill). Ses tokens
+  et son coût vont à ce skill. Une commande dont la compilation ou les tests sont détectés (`run`), ou qui dure plus
+  de 30 s (`LONG_SCRIPT_MS`), compte comme exécution du skill de la réponse qui l'a lancée.
+- **Copilot CLI (estimé)** : un événement `skill` (explicite ou implicite) ouvre une **fenêtre**, fermée par le
+  prochain message de l'utilisateur, le skill suivant ou la fin de la tâche. Tokens et exécutions de la fenêtre vont à
+  ce skill et le marquent `estimated` (affiché `≈`).
+- **Copilot Chat de VS Code** : aucun événement de skill, donc aucune fenêtre ; tout va dans `(aucun skill)`.
+- **Hors de tout skill** : la ligne `(aucun skill)` reçoit le reste, pour que la somme des lignes égale le total.
+
+Exécution : nombre et durée cumulée des commandes de compilation et de tests (familles `RunKind` : `build` →
+`compil.`, `unit` / `ui` / `system` → `tests`) et des scripts longs (`scripts`) ; libellé `exéc.` quand un skill mêle
+plusieurs familles. Tokens par minute d'exécution = `tokens ÷ (execMs / 60 000)`, `—` sans exécution.
+
+Coût en $ d'un skill : pour chaque session, conversion de sa part (`cost`) selon la source de la session (tarif
+Claude, prix d'un AIU, prix d'une requête premium), puis somme par nom. Une part sans tarif est ignorée ; si aucune
+part ne se convertit, le coût vaut `—`. Le coût est toujours affiché `≈`.
+
+### 9.5 Cycle de vie de l'état côté UI
 
 - Créer le `SessionState` à la première rencontre d'un `sessionId`.
 - À chaque liste de sessions reçue, supprimer les états dont la session n'est plus suivie.
@@ -586,18 +609,36 @@ réagissent pas à chaque événement.
 - Une barre empilée et une légende donnent la répartition des appels par catégorie (`SKILL n · x %`).
 - Échapper systématiquement les noms (`& < > "`) avant injection HTML : un nom de skill vient d'un fichier externe.
 
-### 10.2 Indicateurs globaux
+### 10.2 Tableau des skills (onglet `SKILLS`)
+
+Les onglets `OUTILS | SKILLS` de l'en-tête de SYNAPTIC LOAD basculent entre la table des outils et celle des skills ;
+l'onglet choisi est gardé dans les réglages (`content.toolsTab`). Une ligne par skill, triée par usage :
+
+```text
+SKILL                  E   I   L   TOKENS    ≈$     EXÉCUTION           TOKENS/MIN D'EXÉC.
+test-driven-dev        2   5   1   1.2M     3.10   tests ×9  14m 20s   84k
+```
+
+- `≈` devant TOKENS quand une part vient d'une fenêtre Copilot ; `—` à la place d'un zéro.
+- `(aucun skill)` toujours en dernier, atténué.
+- Survol : source du skill (`plugin`, `project`…), nombre de sessions où il apparaît, « part estimée (≈) » ou
+  « exacte ».
+- TUI : mêmes colonnes dans le tableau SKILLS du détail (le nom prend toute la largeur restante, 28 caractères au
+  moins ; une ligne plus large que le terminal est coupée) ; sur la ligne SKILLS de la vue globale, chaque skill est
+  suivi de ses tokens compacts (`✦ tdd 2E 5I 1.2M`), sans `(aucun skill)`.
+
+### 10.3 Indicateurs globaux
 
 Tuile « SKILLS » = compteur global (section 9.2), à côté des tuiles MCP, agents, taux d'échec, etc.
 
-### 10.3 Flux d'événements
+### 10.4 Flux d'événements
 
 - Un start de skill produit une ligne `✦ SKILL <nom>` colorée par session.
 - Un end n'est affiché **que s'il échoue** : `FAIL skill <nom>`.
 - Mise à jour par lot toutes les 120 ms ; lors d'un rejeu, n'afficher que les 40 dernières lignes ; nombre maximal
   de lignes configurable (défaut 120).
 
-### 10.4 Graphe (optionnel)
+### 10.5 Graphe (optionnel)
 
 - Un nœud par couple (session, skill), titré `SKILL ▸ <nom>`, placé dans une direction fixe propre à la catégorie.
 - Arête entre l'**émetteur réel** et le nœud du skill : le sous-agent (`agentId`) s'il existe — créé à la volée s'il
@@ -702,6 +743,8 @@ describe('normalizeTool', () => {
 | Point d'entrée UI (`ingest`) | [src/main.ts:161](../src/main.ts#L161) |
 | Agrégation `ToolStat` | [src/state.ts:19](../src/state.ts#L19), [src/state.ts:181-216](../src/state.ts#L181-L216) |
 | Tableau, répartition, tuile SKILLS | [src/hud/hud.ts:309-382](../src/hud/hud.ts#L309-L382) |
+| Attribution tokens / exécutions, `(aucun skill)` | [src/state.ts](../src/state.ts) (`SkillStat`, `attribution`), [src/derive.ts](../src/derive.ts) (`aggregateSkills`, `tokensPerExecMin`) |
+| Lignes du tableau des skills ($, libellés) | [src/skills.ts](../src/skills.ts) ; TUI [tui/ui/detail-lines.ts](../tui/ui/detail-lines.ts), dashboard `renderSkills` dans [src/hud/hud.ts](../src/hud/hud.ts) |
 | Flux d'événements | [src/hud/log.ts:61-70](../src/hud/log.ts#L61-L70) |
 | Graphe (nœud « SKILL ▸ », émetteur, animation < 15 s) | [src/net/graph.ts:412](../src/net/graph.ts#L412), [src/net/graph.ts:540](../src/net/graph.ts#L540) |
 | Tests existants | [test/core.test.ts:35](../test/core.test.ts#L35) |

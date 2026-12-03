@@ -148,6 +148,8 @@ export interface Settings {
   content: {
     ops: Record<OpsId, boolean>
     toolsRows: number
+    /** onglet du panneau SYNAPTIC LOAD : table des outils ou des skills */
+    toolsTab: 'tools' | 'skills'
     estimateRows: number
     logLines: number
     taskEta: boolean
@@ -212,6 +214,7 @@ export function defaultSettings(): Settings {
     content: {
       ops: Object.fromEntries(OPS_IDS.map((o) => [o, true])) as Record<OpsId, boolean>,
       toolsRows: 12,
+      toolsTab: 'tools',
       estimateRows: 4,
       logLines: 120,
       taskEta: true,
@@ -310,6 +313,7 @@ export function sanitizeSettings(raw: unknown): Settings {
   const ops = obj(ct.ops)
   for (const o of OPS_IDS) s.content.ops[o] = bool(ops[o], s.content.ops[o])
   s.content.toolsRows = Math.round(num(ct.toolsRows, s.content.toolsRows, 3, 20))
+  s.content.toolsTab = ct.toolsTab === 'skills' ? 'skills' : 'tools'
   s.content.estimateRows = Math.round(num(ct.estimateRows, s.content.estimateRows, 1, 8))
   s.content.logLines = Math.round(num(ct.logLines, s.content.logLines, 20, 300))
   s.content.taskEta = bool(ct.taskEta, s.content.taskEta)

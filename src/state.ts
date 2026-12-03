@@ -112,6 +112,8 @@ export function addUsage(
 export const NO_SKILL = "(aucun skill)";
 /** Une commande shell plus longue compte comme exécution même sans compilation ni test détecté. */
 export const LONG_SCRIPT_MS = 30_000;
+/** Famille d'une exécution attribuée à un skill : compilation, tests (unitaires, UI, système) ou script long. */
+export type ExecFamily = "build" | "test" | "script";
 
 /**
  * Usage d'un skill dans une session : explicite (`/nom`), implicite (choisi par l'agent), lecture directe du SKILL.md ;
@@ -130,6 +132,8 @@ export interface SkillStat {
   /** compilations, tests et scripts longs lancés sous ce skill */
   execCount: number;
   execMs: number;
+  /** familles des exécutions comptées (libellé « tests », « compil. », « scripts » ou « exéc. » si mêlées) */
+  execFamilies: Set<ExecFamily>;
   /** vrai dès qu'une part vient d'une fenêtre Copilot (attribution non exacte) */
   estimated: boolean;
   sessions: Set<string>;
@@ -181,7 +185,7 @@ export class SessionState {
       /** commande : skill attribué, attribution estimée, compilation / test détecté */
       skill?: string;
       estimated?: boolean;
-      run?: boolean;
+      run?: RunKind;
     }
   >();
   /** Fenêtre Copilot : skill chargé en dernier, jusqu'au prochain message de l'utilisateur ou la fin de tâche. */
@@ -226,6 +230,7 @@ export class SessionState {
         cost: { nano: 0, premium: 0, byModel: new Map() },
         execCount: 0,
         execMs: 0,
+        execFamilies: new Set(),
         estimated: false,
         sessions: new Set([this.id]),
       };
@@ -370,7 +375,7 @@ export class SessionState {
               key,
               skill: a.skill,
               estimated: a.estimated,
-              run: e.run !== undefined,
+              run: e.run,
             });
           } else this.pendingCalls.set(e.callId, { ts: e.ts, key });
           for (const k of subKey(e)) {
@@ -395,6 +400,7 @@ export class SessionState {
               const k = this.skillStat(p.skill);
               k.execCount++;
               k.execMs += d;
+              k.execFamilies.add(p.run === "build" ? "build" : p.run ? "test" : "script");
               if (p.estimated) k.estimated = true;
             }
           }

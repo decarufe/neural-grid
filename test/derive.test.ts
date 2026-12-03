@@ -235,6 +235,7 @@ describe('attribution aux skills', () => {
     s.apply(usage('cc:1', NOW, { input: 270_000, output: 0, bySkill: 'tdd' }))
     const [k] = aggregateSkills([s])
     expect(k).toMatchObject({ name: 'tdd', execCount: 2, execMs: 135_000, estimated: false })
+    expect([...k.execFamilies].sort()).toEqual(['script', 'test'])
     expect(tokensPerExecMin(k)).toBe(120_000)
     expect(s.tools.get('command:bash')).toMatchObject({ count: 3, done: 3, running: 0 })
   })
@@ -245,6 +246,7 @@ describe('attribution aux skills', () => {
     s.apply(tool('end', 'c1', { category: 'command' }, NOW + 5_000, 'abc'))
     const [k] = aggregateSkills([s])
     expect(k).toMatchObject({ name: 'tdd', execCount: 1, execMs: 5_000, estimated: true })
+    expect([...k.execFamilies]).toEqual(['build'])
     const none = new SessionState('cc:2', 0)
     none.apply(usage('cc:2', NOW, { bySkill: 'x' }))
     expect(tokensPerExecMin(aggregateSkills([none])[0])).toBeNull()
@@ -267,6 +269,7 @@ describe('attribution aux skills', () => {
     const [tdd] = agg
     expect(tdd).toMatchObject({ tokens: 1320, execCount: 2, execMs: 90_000, estimated: true, user: 1 })
     expect([...tdd.sessions].sort()).toEqual(['cc:1', 'cop'])
+    expect([...tdd.execFamilies]).toEqual(['test'])
     expect(tdd.cost).toMatchObject({ nano: 3e9, premium: 1 })
     expect(tdd.cost.byModel.get('m')).toMatchObject({ input: 600, cacheRead: 600, output: 120 })
     // l'agrégat ne modifie pas l'état des sessions

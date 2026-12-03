@@ -4,12 +4,15 @@ import type { RunningCounts, RunningItem } from '../shared/activity'
 import type { WaitReason } from '../src/alerts'
 import { BUCKET_MS, RUN_KINDS, RUN_META, type SessionState } from '../src/state'
 import {
-  aggregateModels, aggregateSkills, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, tokenRate, tokenTotals,
-  type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type SkillAgg, type TokenTotals, type ToolAgg
+  aggregateModels, aggregateTools, creditTotals, globalEstimate, projectedCost, sessionStatus, tokenRate, tokenTotals,
+  type CreditTotals, type GlobalEstimate, type ModelAgg, type SessionStatus, type TokenTotals, type ToolAgg
 } from '../src/derive'
 import type { EventText } from '../src/event-text'
 import { costTotals, sessionAmount, type Amount, type CostTotals, type Unit } from '../src/cost'
+import { skillRows, type SkillRowVM } from '../src/skills'
 import type { EventLine, FeedSnapshot } from './feed'
+
+export type { SkillRowVM }
 
 export interface SessionRow {
   id: string
@@ -74,7 +77,8 @@ export interface OverviewVM {
   source: { home: string; retentionMin: number; claudeRoot: string | null }
   /** series : tokens/min par seau de 10 s ; last10 : tokens consommés sur la fenêtre ; peakPerMin : max de la série */
   tokens: TokenTotals & { series: number[]; last10: number; peakPerMin: number }
-  skills: SkillAgg[]
+  /** une ligne par skill ($ toujours ≈), `(aucun skill)` en dernier */
+  skills: SkillRowVM[]
   /** MAX_LOG dernières lignes, toutes sessions, les plus récentes à la fin */
   log: LogLine[]
   /** numéro de séquence du journal du Feed (lignes ajoutées depuis le démarrage) */
@@ -110,7 +114,8 @@ export interface DetailVM {
   events: EventLine[]
   /** tokens/min par seau de 10 s sur 10 min */
   series: number[]
-  skills: SkillAgg[]
+  /** une ligne par skill ($ toujours ≈), `(aucun skill)` en dernier */
+  skills: SkillRowVM[]
 }
 
 const RANK: Record<SessionStatus, number> = { permission: 0, question: 0, working: 1, waiting: 2, idle: 3, done: 4, dormant: 5 }
@@ -203,7 +208,7 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
       last10: Math.round(series.reduce((a, v) => a + v, 0) * (BUCKET_MS / 60_000)),
       peakPerMin: Math.max(0, ...series)
     },
-    skills: aggregateSkills(sessions),
+    skills: skillRows(sessions, snap.pricing, snap.claudeMode),
     log: snap.events(undefined, MAX_LOG).map((l) => {
       const s = snap.store.sessions.get(l.sessionId)
       return { ts: l.ts, sessionId: l.sessionId, name: s?.name ?? l.sessionId.slice(0, 8), color: s?.color ?? GONE_COLOR, text: l.text }
@@ -258,6 +263,6 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number, unit: Unit
       .map(([path, edits]) => ({ path, edits })),
     events: snap.events(id, MAX_EVENTS),
     series: tokenRate([s], now),
-    skills: aggregateSkills([s])
+    skills: skillRows([s], snap.pricing, snap.claudeMode)
   }
 }

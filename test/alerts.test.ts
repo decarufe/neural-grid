@@ -53,6 +53,12 @@ describe('réglages', () => {
     expect(sanitizeSettings(null)).toEqual(defaultSettings())
     expect(sanitizeSettings('texte')).toEqual(defaultSettings())
   })
+  it('sanitizeSettings : onglet de SYNAPTIC LOAD, OUTILS par défaut, SKILLS gardé, valeur inconnue ignorée', () => {
+    expect(defaultSettings().content.toolsTab).toBe('tools')
+    expect(sanitizeSettings({ content: { toolsTab: 'skills' } }).content.toolsTab).toBe('skills')
+    expect(sanitizeSettings({ content: { toolsTab: 'modèles' } }).content.toolsTab).toBe('tools')
+    expect(sanitizeSettings({ content: { toolsTab: 3 } }).content.toolsTab).toBe('tools')
+  })
   it('SettingsStore : persistance, notification, réinitialisation, stockage illisible', () => {
     const storage = new MemoryStorage()
     const a = new SettingsStore(storage)

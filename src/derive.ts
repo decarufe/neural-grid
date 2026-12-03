@@ -218,7 +218,7 @@ export function aggregateSkills(sessions: SessionState[]): SkillAgg[] {
     for (const k of s.skills.values()) {
       const a: SkillAgg = agg.get(k.name) ?? {
         name: k.name, user: 0, agent: 0, read: 0, last: 0,
-        tokens: 0, cost: { nano: 0, premium: 0, byModel: new Map() }, execCount: 0, execMs: 0, estimated: false, sessions: new Set<string>()
+        tokens: 0, cost: { nano: 0, premium: 0, byModel: new Map() }, execCount: 0, execMs: 0, execFamilies: new Set(), estimated: false, sessions: new Set<string>()
       }
       a.user += k.user
       a.agent += k.agent
@@ -229,6 +229,7 @@ export function aggregateSkills(sessions: SessionState[]): SkillAgg[] {
       mergeCost(a.cost, k.cost)
       a.execCount += k.execCount
       a.execMs += k.execMs
+      for (const f of k.execFamilies) a.execFamilies.add(f)
       a.estimated ||= k.estimated
       for (const id of k.sessions) a.sessions.add(id)
       agg.set(k.name, a)

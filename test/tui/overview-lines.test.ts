@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { bar, optionalColumns } from "../../tui/ui/lines";
 import { claudeGaugeLine, logPageSize, logView, overviewLines } from "../../tui/ui/overview-lines";
 import type { ClaudeUsageView } from "../../shared/types";
-import { flat, NOW, overview, row, SERIES } from "./fixtures";
+import { flat, NOW, overview, row, SERIES, skill } from "./fixtures";
+import { NO_SKILL } from "../../src/state";
 import { C, SELECTED_BG } from "../../tui/ui/lines";
 
 describe("lignes de la vue globale", () => {
@@ -297,6 +298,21 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     const sparkSeg = lines[t.indexOf(apiLine)].find((s) => /[▁▂▃▄▅▆▇█]/u.test(s.text) && !s.text.includes("░"))!;
     expect([...sparkSeg.text.trim()].length).toBeLessThanOrEqual(12);
     expect(text).toContain("SKILLS (2)  ✦ brainstorming 2E 1I · ✦ test-discipline 4L  (E explicite · I implicite · L lu)");
+  });
+
+  it("ligne SKILLS de la vue globale : tokens par skill, sans (aucun skill)", () => {
+    const skills = [
+      skill({ name: "tdd", user: 2, agent: 5, read: 0, tokens: 1_200_000 }),
+      skill({ name: "brainstorming", user: 0, agent: 1, read: 0, tokens: 30_000, estimated: true }),
+      skill({ name: "test-discipline", user: 0, agent: 0, read: 4 }),
+      skill({ name: NO_SKILL, user: 0, agent: 0, read: 0, tokens: 40_000 }),
+    ];
+    const t = overviewLines(overview({ skills }), 160, "web").map((l) => l.map((s) => s.text).join(""));
+    const line = t.find((l) => l.startsWith("SKILLS"))!;
+    expect(line).toContain("SKILLS (3)  ✦ tdd 2E 5I 1.2M · ✦ brainstorming 1I ≈30.0k · ✦ test-discipline 4L  (");
+    expect(line).not.toContain("(aucun skill)");
+    // seul (aucun skill) : comme sans skill
+    expect(flat(overviewLines(overview({ skills: [skills[3]] }), 120, null)).join("\n")).toContain("SKILLS —");
   });
 
   it("SKILLS — sans skill", () => {

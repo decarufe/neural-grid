@@ -196,10 +196,10 @@ describe('consommation, journal combiné et skills', () => {
     a.apply({ sessionId: 'a', ts: NOW - 1000, kind: 'tool', phase: 'start', callId: 'v', tool: 'view', category: 'read', group: 'view', label: 'SKILL.md', skill: 'tdd' })
     a.apply(usage('a', NOW - 5_000))
     st.get('b').apply({ sessionId: 'b', ts: NOW, kind: 'skill', name: 'tdd', trigger: 'user' })
-    expect(overviewVM(snap(st), NOW).skills[0]).toMatchObject({ name: 'tdd', user: 2, agent: 1, read: 1 })
+    expect(overviewVM(snap(st), NOW).skills[0]).toMatchObject({ name: 'tdd', user: 2, agent: 1, read: 1, sessions: 2 })
     const d = detailVM(snap(st), 'a', NOW)!
     expect(d.skills).toHaveLength(1)
-    expect(d.skills[0]).toMatchObject({ name: 'tdd', user: 1, agent: 1, read: 1, last: NOW - 1000 })
+    expect(d.skills[0]).toMatchObject({ name: 'tdd', user: 1, agent: 1, read: 1, sessions: 1 })
     expect(d.series).toHaveLength(61)
     expect(d.series[59]).toBeGreaterThan(0)
   })

@@ -1,6 +1,5 @@
 // Données de test partagées par les tests de rendu de la TUI.
-import type { SkillAgg } from '../../src/derive'
-import type { DetailVM, SessionRow, OverviewVM } from '../../tui/view-model'
+import type { DetailVM, SessionRow, OverviewVM, SkillRowVM } from '../../tui/view-model'
 
 export const NOW = new Date(2026, 11, 2, 14, 32, 5).getTime()
 
@@ -8,8 +7,8 @@ export const NOW = new Date(2026, 11, 2, 14, 32, 5).getTime()
 export const SERIES = Array.from({ length: 61 }, (_, i) => (i < 10 ? 0 : Math.round(24_000 + 24_000 * Math.sin(i / 5))))
 
 /** Skill sans tokens ni exécution attribués. */
-const skill = (k: Pick<SkillAgg, 'name' | 'user' | 'agent' | 'read' | 'last'>): SkillAgg =>
-  ({ ...k, tokens: 0, cost: { nano: 0, premium: 0, byModel: new Map() }, execCount: 0, execMs: 0, estimated: false, sessions: new Set() })
+export const skill = (k: Pick<SkillRowVM, 'name' | 'user' | 'agent' | 'read'> & Partial<SkillRowVM>): SkillRowVM =>
+  ({ tokens: 0, usd: { value: 0, estimated: true }, execCount: 0, execMs: 0, perExecMin: null, estimated: false, sessions: 1, ...k })
 
 const line = (sessionId: string, name: string, color: string, ago: number, icon: string, tone: 'command' | 'edit' | 'skill', text: string, error = false) =>
   ({ ts: NOW - ago, sessionId, name, color, text: { icon, tone, text, error } })
@@ -51,8 +50,8 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     source: { home: 'C:/Users/u/.copilot', retentionMin: 60, claudeRoot: null },
     tokens: { input: 1_200_000, output: 80_000, cacheRead: 864_000, reasoning: 12_000, cachePct: 72, series: SERIES, last10: 312_000, peakPerMin: 48_000 },
     skills: [
-      skill({ name: 'brainstorming', user: 2, agent: 1, read: 0, last: NOW - 60_000 }),
-      skill({ name: 'test-discipline', user: 0, agent: 0, read: 4, last: NOW - 120_000 })
+      skill({ name: 'brainstorming', user: 2, agent: 1, read: 0 }),
+      skill({ name: 'test-discipline', user: 0, agent: 0, read: 4 })
     ],
     log: [
       line('api', 'api-server', '#00f0ff', 30_000, '✦', 'skill', 'SKILL brainstorming · explicite'),
@@ -89,7 +88,7 @@ export function detail(over: Partial<DetailVM> = {}): DetailVM {
     files: [{ path: 'src/app.ts', edits: 5 }],
     events: [],
     series: SERIES,
-    skills: [skill({ name: 'tdd', user: 1, agent: 2, read: 3, last: NOW - 30_000 })],
+    skills: [skill({ name: 'tdd', user: 1, agent: 2, read: 3 })],
     ...over
   }
 }

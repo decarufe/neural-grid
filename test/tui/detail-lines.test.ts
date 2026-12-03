@@ -3,7 +3,9 @@ import type { EventLine } from '../../tui/feed'
 import { detailHeader, logLines, summaryLines, toolsLines } from '../../tui/ui/detail-lines'
 import { helpLines, notificationLines } from '../../tui/ui/overlay-lines'
 import { C } from '../../tui/ui/lines'
-import { detail, flat, NOW, row } from './fixtures'
+import { NO_SKILL } from '../../src/state'
+import type { SkillRowVM } from '../../tui/view-model'
+import { detail, flat, NOW, row, skill } from './fixtures'
 
 describe('détail d’une session', () => {
   it('session Claude Code sans plan : progression et ETA affichent —', () => {
@@ -70,13 +72,57 @@ describe('détail d’une session', () => {
     }
     const sk = t.findIndex((l) => l === 'SKILLS')
     expect(sk).toBeGreaterThan(t.findIndex((l) => l.startsWith('EN EXÉCUTION')))
-    expect(t[sk + 1]).toMatch(/EXPL\.\s+IMPL\.\s+LU\s+DERNIER/)
-    expect(t[sk + 2]).toMatch(/^tdd\s+1\s+2\s+3\s+30s$/)
+    expect(t[sk + 1]).toMatch(/^SKILL\s+E\s+I\s+L\s+TOKENS/)
+    expect(t[sk + 2]).toMatch(/^tdd\s+1\s+2\s+3\s+—\s+0\.00\s+—\s+—$/)
     const j = t.findIndex((l) => l.startsWith('JOURNAL RÉCENT'))
     expect(t[j]).toContain('Tab → Journal complet')
     expect(t[j + 1]).toContain('COMMAND étape-19')
     expect(t[j + 2]).toContain('COMMAND étape-18')
     expect(t.slice(j + 1)).toHaveLength(10)
+  })
+
+  it('tableau SKILLS du détail : colonnes, ≈, exécutions et (aucun skill) en dernier', () => {
+    const skills: SkillRowVM[] = [
+      { name: 'test-driven-dev', user: 2, agent: 5, read: 1, tokens: 1_200_000, usd: { value: 3.1, estimated: true }, execCount: 9, execMs: 860_000, perExecMin: 84_000, estimated: false, sessions: 1 },
+      { name: NO_SKILL, user: 0, agent: 0, read: 0, tokens: 40_000, usd: { value: 0.1, estimated: true }, execCount: 0, execMs: 0, perExecMin: null, estimated: false, sessions: 1 }
+    ]
+    const lines = summaryLines(detail({ skills }), NOW, 120)
+    const t = lines.map((l) => l.map((s) => s.text).join(''))
+    const head = t.findIndex((l) => l.includes('SKILL') && l.includes('TOKENS/MIN'))
+    expect(t[head]).toMatch(/SKILL\s+E\s+I\s+L\s+TOKENS\s+≈\$\s+EXÉCUTION\s+TOKENS\/MIN D'EXÉC\./)
+    expect(t[head + 1]).toMatch(/test-driven-dev\s+2\s+5\s+1\s+1\.2M\s+3\.10\s+.*×9\s+14m 20s\s+84k/)
+    expect(t[head + 2]).toMatch(/\(aucun skill\).*—\s*$/)
+    // (aucun skill) atténué, en couleur d'étiquette
+    expect(lines[head + 2].every((s) => s.dim && s.color === C.label)).toBe(true)
+    expect(lines[head + 1].some((s) => s.dim)).toBe(false)
+  })
+
+  it('tableau SKILLS : ≈ devant TOKENS si estimé, famille d’exécution, $ sans tarif en —', () => {
+    const skills = [
+      skill({ name: 'tdd', user: 1, agent: 0, read: 0, tokens: 52_000, estimated: true, execCount: 2, execMs: 90_000, execFamilies: ['test'], perExecMin: 34_667 }),
+      skill({ name: 'brainstorming', user: 1, agent: 0, read: 0, tokens: 1000, usd: { value: null, estimated: true }, execCount: 3, execMs: 30_000, execFamilies: ['build', 'script'], perExecMin: 2000 })
+    ]
+    const t = flat(summaryLines(detail({ skills }), NOW, 120))
+    expect(t.find((l) => l.startsWith('tdd'))).toMatch(/≈52\.0k\s+0\.00\s+tests ×2  1m 30s\s+35k$/)
+    expect(t.find((l) => l.startsWith('brainstorming'))).toMatch(/1\.0k\s+—\s+exéc\. ×3  30s\s+2\.0k$/)
+  })
+
+  it('tableau SKILLS : le nom prend toute la largeur restante (28 au moins), jamais plus large que le terminal', () => {
+    const long = 'superpowers:a-very-long-skill-name-that-goes-on-and-on-xyz12'
+    expect(long).toHaveLength(60)
+    const skills = [skill({ name: long, user: 1, agent: 0, read: 0, tokens: 1000, execCount: 1, execMs: 60_000, execFamilies: ['test'], perExecMin: 1000 })]
+    const wide = flat(summaryLines(detail({ skills }), NOW, 160))
+    const row160 = wide.find((l) => l.startsWith('superpowers:'))!
+    expect(row160).toContain(long)
+    expect([...row160].length).toBeLessThanOrEqual(160)
+    const head160 = wide.find((l) => l.startsWith('SKILL '))!
+    expect(head160.indexOf(' E ')).toBeGreaterThanOrEqual(60)
+    for (const l of wide) expect([...l].length).toBeLessThanOrEqual(160)
+
+    const narrow = flat(summaryLines(detail({ skills }), NOW, 80))
+    const row80 = narrow.find((l) => l.startsWith('superpowers:'))!
+    expect(row80.startsWith(long.slice(0, 27) + '…')).toBe(true)
+    for (const l of narrow) expect([...l].length).toBeLessThanOrEqual(80)
   })
 
   it('résumé : (aucun) sans skill, aucun événement', () => {

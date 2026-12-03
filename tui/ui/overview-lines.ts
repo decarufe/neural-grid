@@ -2,7 +2,8 @@
 import { SOURCE_BADGE, type ClaudeUsageView, type UsageWindow } from "../../shared/types";
 import { fmt, fmtAgo, fmtDur, fmtPremium, hmDay, hms } from "../../shared/format";
 import type { RunningCounts } from "../../shared/activity";
-import { CAT_COLOR } from "../../src/state";
+import { CAT_COLOR, NO_SKILL } from "../../src/state";
+import { skillTokensText } from "../../src/skills";
 import { toneColor } from "../../src/event-text";
 import { formatAmount, unitLabel, type Unit } from "../../src/cost";
 import type { NavState } from "../nav";
@@ -245,18 +246,21 @@ export function tokenGraph(series: number[], width: number, rows: 4 | 1): Line[]
   return [...bars, [{ text: " ".repeat(GUTTER) + left + mid + right, color: C.label }]];
 }
 
+/** Ligne SKILLS : chaque skill avec son usage et ses tokens compacts ; `(aucun skill)` exclu (ni ligne ni compte). */
 function skillsLine(vm: OverviewVM): Line {
-  if (!vm.skills.length) return [{ text: "SKILLS —", color: C.label }];
-  const out: Seg[] = [{ text: `SKILLS (${vm.skills.length})  `, color: C.label }];
-  vm.skills.forEach((k, i) => {
+  const skills = vm.skills.filter((k) => k.name !== NO_SKILL);
+  if (!skills.length) return [{ text: "SKILLS —", color: C.label }];
+  const out: Seg[] = [{ text: `SKILLS (${skills.length})  `, color: C.label }];
+  skills.forEach((k, i) => {
     if (i) out.push({ text: " · ", color: C.label });
     const counts = [k.user ? `${k.user}E` : "", k.agent ? `${k.agent}I` : "", k.read ? `${k.read}L` : ""]
       .filter(Boolean)
       .join(" ");
     out.push(
       { text: "✦ ", color: CAT_COLOR.skill },
-      { text: k.name + " ", color: C.text },
-      { text: counts, color: CAT_COLOR.skill, bold: true },
+      { text: k.name, color: C.text },
+      ...(counts ? [{ text: " " + counts, color: CAT_COLOR.skill, bold: true }] : []),
+      ...(k.tokens ? [{ text: " " + skillTokensText(k), color: C.text }] : []),
     );
   });
   out.push({ text: "  (E explicite · I implicite · L lu)", color: C.label, dim: true });
