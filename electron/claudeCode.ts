@@ -148,6 +148,9 @@ export async function listClaudeAgents(subDir: string): Promise<{ file: string; 
 
 type ToolInfo = Classified & { tool: string; model?: string; bySkill: string }
 
+/** Au-delà de cet écart entre deux lignes d'un même fil (reprise, compaction), aucun intervalle n'est compté. */
+const MAX_GAP_MS = 600_000
+
 const COMMAND_NAME = /<command-name>\/?([^<]+)<\/command-name>/
 
 /** Convertit les lignes d'un transcript Claude Code (session et sous-agents) en NeuralEvent (métadonnées uniquement). */
@@ -167,6 +170,8 @@ export class ClaudeParser {
   /** callId dont le résultat a été vu */
   private endedTools = new Set<string>()
   private agents = new Map<string, { name: string; ended: boolean }>()
+  /** fil (`''` pour le fil principal, sinon `agentId`) → fin de sa dernière ligne lue */
+  private marks = new Map<string, number>()
 
   constructor(private sessionId: string) {}
 
@@ -187,7 +192,24 @@ export class ClaudeParser {
     }
     if (o.type === 'user') this.user(out, o, msg, ts, agent)
     else this.assistant(out, o, msg, ts, agent)
+    this.span(out, o.type === 'assistant' ? msg.content : undefined, ts, agent)
     return out
+  }
+
+  /**
+   * Chaque bloc d'une réponse est écrit sur sa propre ligne, à l'heure où il se termine : l'intervalle `[repère, ts]`
+   * d'une ligne `assistant` est de la réflexion (bloc `thinking`) ou de l'envoi/réception (`text`, `tool_use`).
+   * Aucun contenu n'est lu au-delà du type des blocs.
+   */
+  private span(out: NeuralEvent[], content: unknown, ts: number, agent?: string) {
+    const key = agent ?? ''
+    const mark = this.marks.get(key)
+    if (mark !== undefined && ts > mark && ts - mark <= MAX_GAP_MS) {
+      const types = Array.isArray(content) ? content.filter(isObject).map((b) => b.type) : []
+      const activity = types.includes('thinking') || types.includes('redacted_thinking') ? 'think' : types.includes('text') || types.includes('tool_use') ? 'io' : undefined
+      if (activity) out.push({ kind: 'span', sessionId: this.sessionId, ts, activity, start: mark, ...(agent ? { agentId: agent } : {}) })
+    }
+    this.marks.set(key, Math.max(mark ?? 0, ts))
   }
 
   /** Sous-agent découvert sur le disque : `subagent start` au premier appel, `subagent end` si son appel est déjà terminé. */

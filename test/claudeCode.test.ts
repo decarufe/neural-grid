@@ -190,6 +190,99 @@ describe('ClaudeParser', () => {
   })
 })
 
+describe('ClaudeParser : intervalles de temps (spans)', () => {
+  const T = Date.parse('2026-12-02T10:00:00.000Z')
+  const at = (ms: number) => new Date(T + ms).toISOString()
+  const userAt = (ms: number) => JSON.stringify({ type: 'user', timestamp: at(ms), message: { role: 'user', content: 'Bonjour' } })
+  const resultAt = (ms: number, id: string) => JSON.stringify({ type: 'user', timestamp: at(ms), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'x' }] } })
+  const assistantAt = (ms: number, id: string, block: unknown, extra: object = {}) =>
+    JSON.stringify({ type: 'assistant', timestamp: at(ms), message: { id, model: 'claude-opus-5-5', content: [block] }, ...extra })
+  const spans = (ev: NeuralEvent[]) => ev.filter((e) => e.kind === 'span')
+
+  it('un tour : réflexion, texte et tool_use donnent think puis io ; après le tool_result, io jusqu’au bloc suivant', () => {
+    const p = new ClaudeParser('cc:s1')
+    const ev = [
+      userAt(0),
+      assistantAt(4000, 'm1', { type: 'thinking', thinking: 'x' }),
+      assistantAt(4400, 'm1', { type: 'text', text: 'x' }),
+      assistantAt(6000, 'm1', { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }),
+      resultAt(12000, 't1'),
+      assistantAt(15000, 'm2', { type: 'text', text: 'x' })
+    ].flatMap((l) => p.parse(l))
+    expect(spans(ev).map((e) => (e.kind === 'span' ? [e.activity, e.start, e.ts] : []))).toEqual([
+      ['think', T, T + 4000],
+      ['io', T + 4000, T + 4400],
+      ['io', T + 4400, T + 6000],
+      ['io', T + 12000, T + 15000]
+    ])
+  })
+
+  it('un bloc redacted_thinking compte comme de la réflexion', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(userAt(0))
+    expect(spans(p.parse(assistantAt(3000, 'm1', { type: 'redacted_thinking', data: 'x' })))).toMatchObject([{ activity: 'think', start: T, ts: T + 3000 }])
+  })
+
+  it('un intervalle de plus de 10 min (repère ancien) ne donne aucun span', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(userAt(0))
+    expect(spans(p.parse(assistantAt(600_001, 'm1', { type: 'thinking', thinking: 'x' })))).toEqual([])
+    // exactement 10 min : encore un span
+    const q = new ClaudeParser('cc:s1')
+    q.parse(userAt(0))
+    expect(spans(q.parse(assistantAt(600_000, 'm1', { type: 'text', text: 'x' })))).toHaveLength(1)
+  })
+
+  it('une ligne assistant sans repère (début de lecture en cours de fichier) ne donne aucun span', () => {
+    const p = new ClaudeParser('cc:s1')
+    expect(spans(p.parse(assistantAt(4000, 'm1', { type: 'thinking', thinking: 'x' })))).toEqual([])
+    // mais elle pose le repère de la suivante
+    expect(spans(p.parse(assistantAt(5000, 'm1', { type: 'text', text: 'x' })))).toMatchObject([{ activity: 'io', start: T + 4000, ts: T + 5000 }])
+  })
+
+  it('un intervalle nul ou négatif (ligne en retard) ne donne aucun span et ne recule pas le repère', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(userAt(5000))
+    expect(spans(p.parse(assistantAt(5000, 'm1', { type: 'text', text: 'x' })))).toEqual([])
+    expect(spans(p.parse(assistantAt(3000, 'm1', { type: 'text', text: 'x' })))).toEqual([])
+    expect(spans(p.parse(assistantAt(7000, 'm1', { type: 'text', text: 'x' })))).toMatchObject([{ start: T + 5000, ts: T + 7000 }])
+  })
+
+  it('une ligne assistant sans bloc de réflexion, de texte ni d’outil ne donne aucun span', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(userAt(0))
+    expect(spans(p.parse(assistantAt(2000, 'm1', { type: 'image' })))).toEqual([])
+  })
+
+  it('chaque sous-agent a son propre repère', () => {
+    const p = new ClaudeParser('cc:s1')
+    const sub = { isSidechain: true, agentId: 'a1' }
+    const ev = [
+      p.parse(userAt(0)),
+      p.parse(assistantAt(1000, 's1', { type: 'text', text: 'x' }, sub), 'a1'),
+      p.parse(assistantAt(2000, 'm1', { type: 'text', text: 'x' })),
+      p.parse(assistantAt(5000, 's2', { type: 'thinking', thinking: 'x' }, sub), 'a1'),
+      p.parse(assistantAt(9000, 'm2', { type: 'thinking', thinking: 'x' }))
+    ].flat()
+    expect(spans(ev).map((e) => (e.kind === 'span' ? [e.agentId ?? null, e.activity, e.start, e.ts] : []))).toEqual([
+      [null, 'io', T, T + 2000],
+      ['a1', 'think', T + 1000, T + 5000],
+      [null, 'think', T + 2000, T + 9000]
+    ])
+  })
+
+  it('un span ne porte aucun contenu', () => {
+    const p = new ClaudeParser('cc:s1')
+    p.parse(userAt(0))
+    const main = spans(p.parse(assistantAt(1000, 'm1', { type: 'thinking', thinking: 'PENSEE-SECRETE' })))[0]
+    expect(Object.keys(main)).toEqual(['kind', 'sessionId', 'ts', 'activity', 'start'])
+    p.parse(assistantAt(2000, 's1', { type: 'text', text: 'x' }, { isSidechain: true, agentId: 'a1' }), 'a1')
+    const sub = spans(p.parse(assistantAt(3000, 's2', { type: 'text', text: 'TEXTE-SECRET' }, { isSidechain: true, agentId: 'a1' }), 'a1'))[0]
+    expect(Object.keys(sub)).toEqual(['kind', 'sessionId', 'ts', 'activity', 'start', 'agentId'])
+    expect(JSON.stringify([main, sub])).not.toMatch(/SECRET/)
+  })
+})
+
 describe('fichiers Claude Code', () => {
   it('claudeRoot suit CLAUDE_CONFIG_DIR', () => {
     expect(claudeRoot({ CLAUDE_CONFIG_DIR: 'D:\\cc' })).toBe('D:\\cc')
