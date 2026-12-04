@@ -4,7 +4,10 @@
 # - Authentification par OIDC (publication de confiance) : aucun jeton npm n'est stocké. Le paquet doit être relié à
 #   ce workflow sur npmjs.com (Settings → Trusted Publisher → GitHub Actions : decarufe / neural-grid / release-tui.yml).
 #   La provenance est attestée automatiquement.
+# - Publication par étapes : `npm stage publish` (seule exception à « pnpm seulement », décidée par l'auteur) met la
+#   version en attente ; elle n'est installable qu'après approbation sur npmjs.com (onglet Staged Packages, 2FA).
 # - Relancer est sans risque : une version déjà publiée est sautée (jamais republiée), une release existante aussi.
+#   Une version en attente d'approbation s'approuve sur npmjs.com : ne pas relancer pour elle.
 name: release-tui
 
 on:
@@ -62,14 +65,17 @@ jobs:
           test "$(pnpm exec neural-tui --version)" = "$VERSION"
           pnpm exec neural-tui --help > /dev/null
 
-      - name: Publier sur npm (sauté si la version existe déjà)
+      - name: Mettre en attente sur npm (sauté si la version existe déjà)
         run: |
           if [ "$(pnpm view "neural-tui@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
             echo "neural-tui $VERSION déjà publiée, publication sautée"
           else
+            # npm stage publish demande npm 11.15.0 ou plus récent
+            node -e "const [a,b]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&b<15)) { console.error('npm '+process.argv[1]+' : npm stage publish demande 11.15.0 ou plus récent'); process.exit(1) }" "$(npm --version)"
             # une préversion (1.1.0-rc.1) part sous « next » : l'installation par défaut garde la dernière stable
-            case "$VERSION" in *-*) tag=next ;; *) tag=latest ;; esac
-            pnpm publish dist-tui --no-git-checks --provenance --tag "$tag"
+            case "$VERSION" in *-*) set -- --tag next ;; *) set -- ;; esac
+            npm stage publish ./dist-tui "$@"
+            echo "neural-tui $VERSION en attente : à approuver sur npmjs.com (Staged Packages)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Release GitHub (sautée si elle existe déjà)
