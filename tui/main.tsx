@@ -1,15 +1,20 @@
-// Point d'entrée de la TUI (`pnpm tui`) : options, pipeline de données, écran alternatif, rendu Ink, sortie propre.
+// Point d'entrée de la TUI (`pnpm tui`, ou la commande `neural-tui` une fois installée) : options, pipeline de données, écran alternatif, rendu Ink, sortie propre.
 import { render, type Instance } from 'ink'
 import { readConfig } from '../electron/config'
 import { parseTuiArgs, USAGE } from './args'
 import { Feed } from './feed'
 import { altScreen } from './terminal'
 import { App } from './ui/app'
+import { VERSION } from './version'
 
 const parsed = parseTuiArgs(process.argv.slice(2))
 if (!parsed.ok) {
   if (parsed.help) {
     process.stdout.write(USAGE + '\n')
+    process.exit(0)
+  }
+  if (parsed.version) {
+    process.stdout.write(VERSION + '\n')
     process.exit(0)
   }
   process.stderr.write(`${parsed.message}\n\n${USAGE}\n`)

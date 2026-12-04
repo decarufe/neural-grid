@@ -22,9 +22,9 @@ export interface TuiOptions {
   home?: string
 }
 
-export type ParseResult = { ok: true; options: TuiOptions } | { ok: false; help: boolean; message: string }
+export type ParseResult = { ok: true; options: TuiOptions } | { ok: false; help: boolean; version?: true; message: string }
 
-export const USAGE = `Usage : pnpm tui [options]
+export const USAGE = `Usage : neural-tui [options]
 
 Affiche les sessions d'agents GitHub Copilot et Claude Code en cours dans le terminal.
 
@@ -40,6 +40,7 @@ Options :
   --ai-estimate       active l'estimation de fin par le modèle (appels payants)
   --no-bell           pas de cloche du terminal pour les alertes critiques
   --home <dossier>    dossier de Copilot CLI (prioritaire sur COPILOT_HOME)
+  -v, --version       affiche la version
   -h, --help          affiche cette aide`
 
 /** Réglages de la TUI : les options de la ligne de commande les remplacent pour l'exécution, sans toucher au fichier. */
@@ -84,6 +85,7 @@ export function parseTuiArgs(argv: string[]): ParseResult {
         'ai-estimate': { type: 'boolean', default: false },
         bell: { type: 'boolean', default: true },
         home: { type: 'string' },
+        version: { type: 'boolean', short: 'v', default: false },
         help: { type: 'boolean', short: 'h', default: false }
       }
     }))
@@ -93,6 +95,7 @@ export function parseTuiArgs(argv: string[]): ParseResult {
     return { ok: false, help: false, message: opt ? `Option inconnue ou invalide : ${opt}.` : `Arguments invalides : ${msg}` }
   }
   if (values.help) return { ok: false, help: true, message: '' }
+  if (values.version) return { ok: false, help: false, version: true, message: '' }
   const overrides: Override[] = []
   if (values.max !== undefined) {
     const max = intIn('--max', values.max, 1, 50)

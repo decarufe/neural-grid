@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { defaultSettings } from '../../src/settings'
 import { applyOverrides, parseTuiArgs, USAGE } from '../../tui/args'
+import { VERSION } from '../../tui/version'
 
 describe('options de la TUI', () => {
   it('défauts : live, VS Code et cloche actifs, estimation IA désactivée, aucune valeur prioritaire', () => {
@@ -68,6 +69,14 @@ describe('options de la TUI', () => {
   it('--help', () => {
     expect(parseTuiArgs(['--help'])).toMatchObject({ ok: false, help: true })
     expect(parseTuiArgs(['-h'])).toMatchObject({ ok: false, help: true })
-    expect(USAGE).toContain('pnpm tui')
+    expect(USAGE.startsWith('Usage : neural-tui [options]')).toBe(true)
+    expect(USAGE).toContain('-v, --version')
+  })
+  it('--version et -v demandent la version', () => {
+    expect(parseTuiArgs(['--version'])).toEqual({ ok: false, help: false, version: true, message: '' })
+    expect(parseTuiArgs(['-v'])).toEqual({ ok: false, help: false, version: true, message: '' })
+  })
+  it('VERSION vaut dev hors build', () => {
+    expect(VERSION).toBe('dev')
   })
 })
