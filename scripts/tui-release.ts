@@ -3,6 +3,8 @@ import { builtinModules } from 'node:module'
 
 export const PACKAGE_NAME = 'neural-tui'
 export const BIN_NAME = 'neural-tui'
+/** Application chargée par le lanceur `${BIN_NAME}.mjs` une fois la variante de React choisie (voir tui/main.tsx). */
+export const APP_FILE = `${BIN_NAME}-app.mjs`
 /** Description de la page npm. */
 export const TUI_DESCRIPTION =
   'Suivi dans le terminal des sessions d’agents GitHub Copilot CLI, Copilot Chat (VS Code) et Claude Code : états, attentes, consommation, commandes et temps par activité.'
@@ -37,7 +39,7 @@ export function releaseManifest(root: { description?: string; dependencies?: Rec
     keywords: ['copilot', 'claude-code', 'tui', 'agents', 'monitoring'],
     type: 'module',
     bin: { [BIN_NAME]: `${BIN_NAME}.mjs` },
-    files: [`${BIN_NAME}.mjs`, 'README.md', 'LICENSE'],
+    files: [`${BIN_NAME}.mjs`, APP_FILE, 'README.md', 'LICENSE'],
     engines: { node: '>=20' },
     dependencies,
     repository: { type: 'git', url: `git+${REPO}.git` },

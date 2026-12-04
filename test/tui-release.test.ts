@@ -8,7 +8,7 @@ describe('publication de la TUI', () => {
     expect(releaseManifest(root, '1.2.3')).toEqual({
       name: 'neural-tui', version: '1.2.3', description: TUI_DESCRIPTION, license: 'MIT', author: 'Eric De Carufel',
       keywords: ['copilot', 'claude-code', 'tui', 'agents', 'monitoring'],
-      type: 'module', bin: { 'neural-tui': 'neural-tui.mjs' }, files: ['neural-tui.mjs', 'README.md', 'LICENSE'],
+      type: 'module', bin: { 'neural-tui': 'neural-tui.mjs' }, files: ['neural-tui.mjs', 'neural-tui-app.mjs', 'README.md', 'LICENSE'],
       engines: { node: '>=20' }, dependencies: { ink: '^6.8.0', react: '^19.3.1' },
       repository: { type: 'git', url: 'git+https://github.com/decarufe/neural-grid.git' },
       homepage: 'https://github.com/decarufe/neural-grid#readme',

@@ -1,8 +1,10 @@
-// Build de publication de la TUI (`pnpm build:tui [--version X.Y.Z]`) : un seul fichier exécutable dans dist-tui/,
-// avec son package.json, son README et la LICENSE. ink et react restent des dépendances ; tout le reste est regroupé.
+// Build de publication de la TUI (`pnpm build:tui [--version X.Y.Z]`) dans dist-tui/ : le lanceur exécutable et
+// l'application, avec le package.json, le README et la LICENSE. ink et react restent des dépendances ; tout le reste est regroupé.
+// Deux fichiers et non un : esbuild remonte les importations externes (ink, react) en tête du fichier qui les contient,
+// avant tout code ; le lanceur doit fixer NODE_ENV avant que React ne soit chargé (voir tui/main.tsx).
 import { build } from 'esbuild'
 import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { BIN_NAME, disallowedExternals, releaseManifest, resolveVersion } from './tui-release'
+import { APP_FILE, BIN_NAME, disallowedExternals, releaseManifest, resolveVersion } from './tui-release'
 
 const OUT = 'dist-tui'
 const root = JSON.parse(await readFile('package.json', 'utf8'))
@@ -17,13 +19,17 @@ const manifest = releaseManifest(root, version)
 await rm(OUT, { recursive: true, force: true })
 await mkdir(OUT, { recursive: true })
 const result = await build({
-  entryPoints: ['tui/main.tsx'],
+  // l'application est une entrée nommée : l'importation dynamique du lanceur pointe vers un nom stable, publié tel quel
+  entryPoints: { [BIN_NAME]: 'tui/main.tsx', [APP_FILE.replace(/\.mjs$/, '')]: 'tui/run.tsx' },
   bundle: true,
+  splitting: true,
   platform: 'node',
   format: 'esm',
   target: 'node20',
   packages: 'external',
-  outfile: `${OUT}/${BIN_NAME}.mjs`,
+  outdir: OUT,
+  outExtension: { '.js': '.mjs' },
+  chunkNames: `${BIN_NAME}-[name]-[hash]`,
   banner: { js: '#!/usr/bin/env node' },
   define: { __NEURAL_TUI_VERSION__: JSON.stringify(version) },
   jsx: 'automatic',
@@ -31,7 +37,15 @@ const result = await build({
   logLevel: 'warning'
 })
 
-// importations du fichier produit (celles des entrées comptent aussi les importations de types, effacées au build)
+// le paquet ne publie que le lanceur et l'application : aucun morceau partagé ne doit apparaître
+const produced = Object.keys(result.metafile.outputs).map((p) => p.slice(OUT.length + 1))
+const extra = produced.filter((f) => f !== `${BIN_NAME}.mjs` && f !== APP_FILE)
+if (extra.length) {
+  console.error(`fichiers inattendus dans ${OUT}/ (non publiés) : ${extra.join(', ')}`)
+  process.exit(1)
+}
+
+// importations des fichiers produits (celles des entrées comptent aussi les importations de types, effacées au build)
 const externals = Object.values(result.metafile.outputs).flatMap((out) => out.imports.filter((i) => i.external).map((i) => i.path))
 const bad = disallowedExternals(externals)
 if (bad.length) {
