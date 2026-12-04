@@ -190,6 +190,22 @@ describe('consommation, journal combiné et skills', () => {
     expect(detailVM(snap(st), 'a', NOW)!.spans).toHaveLength(1)
   })
 
+  it('fenêtre et repères du Gantt viennent des réglages ; un span plus vieux que la fenêtre est écarté', () => {
+    const st = new Store()
+    st.setInfos([info('a')])
+    st.get('a').apply({ sessionId: 'a', ts: NOW - 6 * 60_000, kind: 'span', activity: 'think', start: NOW - 7 * 60_000 })
+    const vm = overviewVM(snap(st), NOW)
+    expect(vm.ganttWindowMs).toBe(300_000)
+    expect(vm.ganttMarks).toBe(4)
+    expect(vm.spans).toHaveLength(0)
+    const wide = snap(st, new Map(), [], 0, DEFAULT_PRICING, sanitizeSettings({ display: { ganttWindowMin: 10, ganttMarks: 0 } }))
+    expect(overviewVM(wide, NOW).spans).toHaveLength(1)
+    const d = detailVM(wide, 'a', NOW)!
+    expect(d.ganttWindowMs).toBe(600_000)
+    expect(d.ganttMarks).toBe(0)
+    expect(d.spans).toHaveLength(1)
+  })
+
   it('avec deux sessions, les spans de la vue globale portent la session, ceux du détail non', () => {
     const st = new Store()
     st.setInfos([info('a'), info('b')])

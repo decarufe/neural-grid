@@ -140,6 +140,14 @@ describe('timeSpans', () => {
     expect(out.every((x) => !x.open)).toBe(true)
   })
 
+  it('timeSpans : windowMs borne la fenêtre', () => {
+    const s = new SessionState('s1', 0)
+    const now = T + 2 * WINDOW_MS
+    s.apply(span('io', now - 7 * 60_000, now - 6 * 60_000))
+    expect(timeSpans([s], now)).toHaveLength(1)
+    expect(timeSpans([s], now, false, 300_000)).toHaveLength(0)
+  })
+
   it('un span ouvert finit à now (open: true) ; session dormante : à info.lastActivity (open: false)', () => {
     const s = new SessionState('s1', 0)
     s.apply(tool('start', T, 'c1', 'Bash', 'command', 'pnpm test'))

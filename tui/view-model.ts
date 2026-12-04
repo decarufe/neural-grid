@@ -97,6 +97,10 @@ export interface OverviewVM {
   spans: GanttSpan[]
   /** disposition du Gantt (`display.ganttLayout`) */
   ganttLayout: GanttLayout
+  /** fenêtre du Gantt en ms (`display.ganttWindowMin`) */
+  ganttWindowMs: number
+  /** repères verticaux du Gantt (`display.ganttMarks`) */
+  ganttMarks: number
 }
 
 export interface DetailVM {
@@ -134,6 +138,10 @@ export interface DetailVM {
   spans: GanttSpan[]
   /** disposition du Gantt (`display.ganttLayout`) */
   ganttLayout: GanttLayout
+  /** fenêtre du Gantt en ms (`display.ganttWindowMin`) */
+  ganttWindowMs: number
+  /** repères verticaux du Gantt (`display.ganttMarks`) */
+  ganttMarks: number
 }
 
 const RANK: Record<SessionStatus, number> = { permission: 0, question: 0, working: 1, waiting: 2, idle: 3, done: 4, dormant: 5 }
@@ -238,8 +246,10 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
     logSeq: snap.eventSeq,
     claude: snap.claude,
     chartRows: snap.settings.display.chartRows,
-    spans: timeSpans(sessions, now, rows.length > 1),
-    ganttLayout: snap.settings.display.ganttLayout
+    spans: timeSpans(sessions, now, rows.length > 1, snap.settings.display.ganttWindowMin * 60_000),
+    ganttLayout: snap.settings.display.ganttLayout,
+    ganttWindowMs: snap.settings.display.ganttWindowMin * 60_000,
+    ganttMarks: snap.settings.display.ganttMarks
   }
 }
 
@@ -290,7 +300,9 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number, unit: Unit
     events: snap.events(id, snap.settings.display.logKeep),
     series: tokenRate([s], now),
     skills: skillRows([s], snap.pricing, snap.claudeMode),
-    spans: timeSpans([s], now),
-    ganttLayout: snap.settings.display.ganttLayout
+    spans: timeSpans([s], now, false, snap.settings.display.ganttWindowMin * 60_000),
+    ganttLayout: snap.settings.display.ganttLayout,
+    ganttWindowMs: snap.settings.display.ganttWindowMin * 60_000,
+    ganttMarks: snap.settings.display.ganttMarks
   }
 }

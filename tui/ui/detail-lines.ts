@@ -137,7 +137,7 @@ export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 
       ...kv('COÛT PROJETÉ', vm.row.projected != null ? `≈${vm.row.projected.toFixed(1)} AIU` : '—', C.waiting)
     ])
   } else out.push([{ text: vm.row.source === 'claude' ? '—' : 'Aucune progression connue.', color: C.label }])
-  out.push([], ...(chart === 'gantt' ? ganttGraph(vm.spans, now, width, chartRows, vm.ganttLayout) : tokenGraph(vm.series, width, chartRows)))
+  out.push([], ...(chart === 'gantt' ? ganttGraph(vm.spans, now, width, chartRows, vm.ganttLayout, { windowMs: vm.ganttWindowMs, marks: vm.ganttMarks }) : tokenGraph(vm.series, width, chartRows)))
 
   const e = vm.estimate
   if (e) {

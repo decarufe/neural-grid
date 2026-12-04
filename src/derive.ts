@@ -304,12 +304,12 @@ export interface GanttSpan {
 }
 
 /**
- * Intervalles des sessions qui finissent dans la fenêtre des 10 dernières minutes, triés par début puis par fin.
+ * Intervalles des sessions qui finissent dans la fenêtre `windowMs` (10 min par défaut), triés par début puis par fin.
  * Un intervalle ouvert finit à `now` ; dans une session dormante (outil jamais fermé), à sa dernière activité (jamais
  * avant son début). Dans une session active, un intervalle ouvert depuis `TOOL_STALE_MS` est ignoré (fin jamais vue).
  * L'envoi/réception (`io`) perd le temps des commandes et outils du même fil : VS Code le chronomètre sur toute la requête.
  */
-export function timeSpans(sessions: SessionState[], now: number, withSession = false): GanttSpan[] {
+export function timeSpans(sessions: SessionState[], now: number, withSession = false, windowMs = WINDOW_MS): GanttSpan[] {
   const out: GanttSpan[] = []
   for (const s of sessions) {
     const dormant = s.info?.dormant === true
@@ -324,7 +324,7 @@ export function timeSpans(sessions: SessionState[], now: number, withSession = f
     for (const { g, thread } of all) {
       const holes = g.kind === 'io' ? all.filter((o) => o.thread === thread && (o.g.kind === 'command' || o.g.kind === 'tool')).map((o) => o.g) : []
       for (const p of cut(g, holes)) {
-        if (p.end < now - WINDOW_MS) continue
+        if (p.end < now - windowMs) continue
         if (withSession) p.session = s.name
         out.push(p)
       }

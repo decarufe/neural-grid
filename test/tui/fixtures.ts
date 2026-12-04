@@ -67,6 +67,8 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     chartRows: 'auto',
     spans: [],
     ganttLayout: 'activities',
+    ganttWindowMs: 300_000,
+    ganttMarks: 4,
     ...over
   }
 }
@@ -115,6 +117,8 @@ export function detail(over: Partial<DetailVM> = {}): DetailVM {
     subagents: { rows: [], hiddenDone: 0 },
     spans: [],
     ganttLayout: 'activities',
+    ganttWindowMs: 300_000,
+    ganttMarks: 4,
     ...over
   }
 }

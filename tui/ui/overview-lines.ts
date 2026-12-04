@@ -651,7 +651,7 @@ export function overviewLines(
     ...(singles.tokens ? [tokensLine(vm)] : []),
     ...(graphRows
       ? chart === "gantt"
-        ? ganttGraph(vm.spans, vm.now, width, graphRows, vm.ganttLayout)
+        ? ganttGraph(vm.spans, vm.now, width, graphRows, vm.ganttLayout, { windowMs: vm.ganttWindowMs, marks: vm.ganttMarks })
         : tokenGraph(vm.tokens.series, width, graphRows)
       : []),
     ...alerts,
