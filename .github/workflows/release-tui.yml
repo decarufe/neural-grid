@@ -1,0 +1,81 @@
+# Publication de la TUI sur npm (paquet neural-tui) à chaque tag tui-vX.Y.Z.
+#
+# - Runner Windows : une partie des tests porte sur des chemins et des comportements propres à Windows.
+# - Authentification par OIDC (publication de confiance) : aucun jeton npm n'est stocké. Le paquet doit être relié à
+#   ce workflow sur npmjs.com (Settings → Trusted Publisher → GitHub Actions : decarufe / neural-grid / release-tui.yml).
+#   La provenance est attestée automatiquement.
+# - Relancer est sans risque : une version déjà publiée est sautée (jamais republiée), une release existante aussi.
+name: release-tui
+
+on:
+  push:
+    tags: ['tui-v*']
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      # pas de registry-url : il écrirait un jeton vide dans .npmrc, qui prendrait le pas sur l'OIDC
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - name: Installer
+        run: pnpm install --frozen-lockfile
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+      - name: Vérifier le typage
+        run: pnpm typecheck
+
+      - name: Tests
+        run: pnpm test
+
+      - name: Version tirée du tag
+        run: echo "VERSION=${GITHUB_REF_NAME#tui-v}" >> "$GITHUB_ENV"
+
+      - name: Build de publication
+        run: pnpm build:tui --version "$VERSION"
+
+      - name: Test de fumée (installation de l'archive dans un dossier vide)
+        run: |
+          app="$RUNNER_TEMP/app"
+          mkdir -p "$app"
+          (cd dist-tui && pnpm pack --pack-destination "$RUNNER_TEMP")
+          cd "$app"
+          pnpm init
+          pnpm add "$RUNNER_TEMP/neural-tui-$VERSION.tgz"
+          test "$(pnpm exec neural-tui --version)" = "$VERSION"
+          pnpm exec neural-tui --help > /dev/null
+
+      - name: Publier sur npm (sauté si la version existe déjà)
+        run: |
+          if [ "$(pnpm view "neural-tui@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
+            echo "neural-tui $VERSION déjà publiée, publication sautée"
+          else
+            pnpm publish dist-tui --no-git-checks --provenance
+          fi
+
+      - name: Release GitHub (sautée si elle existe déjà)
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME déjà créée"
+          else
+            gh release create "$GITHUB_REF_NAME" --generate-notes --title "neural-tui $VERSION"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
