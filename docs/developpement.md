@@ -38,5 +38,6 @@ L'action vérifie le typage, lance les tests, construit le paquet, l'installe da
 
 1. un compte sur [npmjs.com](https://www.npmjs.com) avec la 2FA, puis `pnpm login` ;
 2. `pnpm build:tui --version 1.0.0`, puis `pnpm publish dist-tui` ;
-3. sur npmjs.com, paquet `neural-tui`, *Settings → Trusted Publisher → GitHub Actions* : propriétaire `decarufe`, dépôt `neural-grid`, workflow `release-tui.yml` ;
-4. poussez le tag `tui-v1.0.0` : l'action vérifie tout, voit que 1.0.0 existe et crée seulement la release.
+3. npm met la version en attente (publication par étapes) et publie à sa place un paquet vide `0.0.0-stage` : sur npmjs.com, paquet `neural-tui`, onglet *Staged Packages*, approuvez la version (2FA demandée) ;
+4. sur npmjs.com, paquet `neural-tui`, *Settings → Trusted Publisher → GitHub Actions* : propriétaire `decarufe`, dépôt `neural-grid`, workflow `release-tui.yml` ;
+5. poussez le tag `tui-v1.0.0` : l'action vérifie tout, voit que 1.0.0 existe et crée seulement la release.
