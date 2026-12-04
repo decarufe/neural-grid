@@ -67,7 +67,9 @@ jobs:
           if [ "$(pnpm view "neural-tui@$VERSION" version 2>/dev/null || true)" = "$VERSION" ]; then
             echo "neural-tui $VERSION déjà publiée, publication sautée"
           else
-            pnpm publish dist-tui --no-git-checks --provenance
+            # une préversion (1.1.0-rc.1) part sous « next » : l'installation par défaut garde la dernière stable
+            case "$VERSION" in *-*) tag=next ;; *) tag=latest ;; esac
+            pnpm publish dist-tui --no-git-checks --provenance --tag "$tag"
           fi
 
       - name: Release GitHub (sautée si elle existe déjà)

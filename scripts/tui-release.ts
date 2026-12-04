@@ -3,9 +3,13 @@ import { builtinModules } from 'node:module'
 
 export const PACKAGE_NAME = 'neural-tui'
 export const BIN_NAME = 'neural-tui'
+/** Description de la page npm. */
+export const TUI_DESCRIPTION =
+  'Suivi dans le terminal des sessions d’agents GitHub Copilot CLI, Copilot Chat (VS Code) et Claude Code : états, attentes, consommation, commandes et temps par activité.'
 
 const REPO = 'https://github.com/decarufe/neural-grid'
-const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/
+// sans métadonnées de build (`+…`) : le registre les ignore, et une relance republierait sans fin
+const SEMVER = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/
 /** Dépendances d'exécution du paquet publié ; tout le reste est regroupé dans le fichier unique. */
 const RUNTIME = ['ink', 'react'] as const
 
@@ -27,7 +31,7 @@ export function releaseManifest(root: { description?: string; dependencies?: Rec
   return {
     name: PACKAGE_NAME,
     version,
-    description: root.description,
+    description: TUI_DESCRIPTION,
     license: 'MIT',
     author: 'Eric De Carufel',
     keywords: ['copilot', 'claude-code', 'tui', 'agents', 'monitoring'],
@@ -39,7 +43,8 @@ export function releaseManifest(root: { description?: string; dependencies?: Rec
     repository: { type: 'git', url: `git+${REPO}.git` },
     homepage: `${REPO}#readme`,
     bugs: { url: `${REPO}/issues` },
-    publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/' }
+    // une préversion (`-rc.1`…) part sous l'étiquette next : `pnpm add -g neural-tui` garde la dernière version stable
+    publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/', ...(version.includes('-') ? { tag: 'next' } : {}) }
   }
 }
 
