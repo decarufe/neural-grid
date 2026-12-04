@@ -131,6 +131,8 @@ pnpm tui          # sessions réelles
 pnpm tui --demo   # simulation
 ```
 
+Installée depuis npm (voir *Installer la TUI*), la même application se lance avec `neural-tui`.
+
 **Réglages.** La TUI lit ses réglages dans `~/.neural-grid/config.json` (`$NEURAL_GRID_HOME` pour changer de dossier), le fichier que partage le dashboard : nombre de sessions, rétention, sessions Claude Code, mode Claude, jauge en ligne, unité de consommation, taille du journal (`display.logKeep`). Une modification faite dans le dashboard (ou dans le fichier) est appliquée à chaud, en moins de 2 s ; la touche `u` écrit l'unité dans le fichier, donc le dashboard la suit. Chaque client n'écrit que les clés qu'il modifie. Un fichier illisible ou de version inconnue donne les valeurs par défaut en mémoire et reste intact jusqu'au premier réglage modifié (il est alors copié en `config.json.bak`). Sans option, le nombre maximal de sessions vient du fichier (5 par défaut).
 
 **Page de configuration** (`c`) : `↑` `↓` choisissent un réglage, `Entrée` ou `Espace` le change (retour à la première valeur après la dernière), `←` `→` l'ajustent sans retour, `Échap` ou `c` ferment la page. Les réglages, par groupe : *Sessions* (suivi automatique, nombre maximal de 1 à 30, rétention par paliers, sessions Claude Code), *Claude* (mode `auto` / `API` / `abonnement`, relevé en ligne de la jauge), *Affichage* (unité de consommation, hauteur du graphique `auto` ou 2 à 16 lignes, disposition du Gantt, fenêtre du Gantt de 1 à 60 min (5 par défaut), repères du Gantt de 0 à 10 (4 par défaut), liens vers les fichiers), *Journal* (lignes conservées, de 100 à 2000 par centaines). Chaque changement est écrit tout de suite dans `config.json` et suivi par le dashboard. Un réglage rendu prioritaire par une option de la ligne de commande est marqué `forcé par <option>` et n'est pas modifiable.
@@ -197,8 +199,47 @@ Deux différences avec l'application :
 
 Terminal conseillé : Windows Terminal, ou tout terminal UTF-8 avec couleurs 24 bits. Le terminal est restauré à la sortie (écran précédent, curseur visible), y compris après `Ctrl+C` ou une erreur.
 
+## Installer la TUI
+
+La TUI est publiée sur npm sous le nom [`neural-tui`](https://www.npmjs.com/package/neural-tui) : pas besoin de cloner le dépôt. Il faut Node.js 20 ou plus récent et pnpm ; lancez `pnpm setup` une fois pour que les commandes globales soient dans le PATH, puis rouvrez le terminal.
+
+```bash
+pnpm add -g neural-tui        # installer
+neural-tui                    # sessions réelles
+neural-tui --demo             # simulation
+neural-tui --help             # options
+pnpm update -g neural-tui     # mettre à jour
+pnpm remove -g neural-tui     # désinstaller
+pnpm dlx neural-tui --demo    # essayer sans installer
+```
+
+La commande lit et écrit les mêmes fichiers que `pnpm tui` (réglages dans `~/.neural-grid/config.json`). Si `neural-tui` est introuvable après l'installation : `pnpm setup`, puis rouvrir le terminal.
+
+## Publier une version de la TUI
+
+**Version courante.** Poussez `main`, puis un tag `tui-vX.Y.Z` :
+
+```bash
+git tag tui-v1.1.0
+git push origin tui-v1.1.0
+gh run watch                  # suivre l'action « release-tui »
+```
+
+L'action vérifie le typage, lance les tests, construit le paquet, l'installe dans un dossier vide pour le tester, le publie sur npm par OIDC (aucun jeton stocké, provenance attestée), puis crée la release GitHub. La relancer est sans risque : une version déjà publiée est sautée, une release existante aussi. Une version publiée ne se republie jamais ; en cas de problème, passez à la version suivante. `pnpm build:tui` construit le paquet localement dans `dist-tui/` pour l'essayer (`pnpm build:tui --version X.Y.Z` pour fixer la version).
+
+**Première publication, une seule fois.** npm ne relie un dépôt GitHub qu'à un paquet qui existe déjà :
+
+1. un compte sur [npmjs.com](https://www.npmjs.com) avec la 2FA, puis `pnpm login` ;
+2. `pnpm build:tui --version 1.0.0`, puis `pnpm publish dist-tui` ;
+3. sur npmjs.com, paquet `neural-tui`, *Settings → Trusted Publisher → GitHub Actions* : propriétaire `decarufe`, dépôt `neural-grid`, workflow `release-tui.yml` ;
+4. poussez le tag `tui-v1.0.0` : l'action vérifie tout, voit que 1.0.0 existe et crée seulement la release.
+
 ## Auto-test visuel
 
 ```bash
 NEURAL_DEMO=1 NEURAL_SCREENSHOT=capture.png NEURAL_SCREENSHOT_DELAY=20000 [NEURAL_SCREENSHOT_KEY=1] electron .
 ```
+
+## Licence
+
+MIT, voir [LICENSE](LICENSE).
