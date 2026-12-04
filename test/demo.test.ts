@@ -30,16 +30,16 @@ describe('démo : skills', () => {
     vi.useRealTimers()
   })
 
-  it('montre au moins un skill explicite et un implicite en 20 s', () => {
+  it('montre au moins un skill explicite et un implicite en 200 s', () => {
     for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
-      const skills = run(seed, 20_000).filter((e): e is Extract<NeuralEvent, { kind: 'skill' }> => e.kind === 'skill')
+      const skills = run(seed, 200_000).filter((e): e is Extract<NeuralEvent, { kind: 'skill' }> => e.kind === 'skill')
       expect(skills.some((e) => e.trigger === 'user'), `graine ${seed} : explicite`).toBe(true)
       expect(skills.some((e) => e.trigger === 'agent'), `graine ${seed} : implicite`).toBe(true)
     }
   })
 
   it('lit parfois un SKILL.md sans l’invoquer', () => {
-    const reads = run(3, 120_000).filter((e) => e.kind === 'tool' && e.phase === 'start' && e.skill)
+    const reads = run(3, 1_200_000).filter((e) => e.kind === 'tool' && e.phase === 'start' && e.skill)
     expect(reads.length).toBeGreaterThan(0)
   })
 })
@@ -51,7 +51,7 @@ describe('démo : temps de réflexion', () => {
   })
 
   it('la démo émet des spans think dont le début précède la fin, et l\'usage qui suit couvre le reste', () => {
-    const events = run(1, 20_000)
+    const events = run(1, 200_000)
     const spans = events.filter((e): e is Extract<NeuralEvent, { kind: 'span' }> => e.kind === 'span' && e.activity === 'think')
     expect(spans.length).toBeGreaterThan(0)
     for (const span of spans) {
@@ -61,5 +61,35 @@ describe('démo : temps de réflexion', () => {
       expect(usage, 'usage qui suit').toBeDefined()
       expect(usage!.ts - usage!.durationMs).toBe(span.ts)
     }
+  })
+})
+
+describe('démo : rythme proche du réel', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('va dix fois moins vite : tours espacés d’au moins 9 s, lectures d’au moins 2,5 s, réflexions d’au moins 9 s', () => {
+    const events = run(1, 600_000)
+    const turns = new Map<string, number[]>()
+    for (const e of events) if (e.kind === 'turn' && e.phase === 'start') turns.set(e.sessionId, [...(turns.get(e.sessionId) ?? []), e.ts])
+    const gaps = [...turns.values()].flatMap((ts) => ts.slice(1).map((t, i) => t - ts[i]))
+    expect(gaps.length).toBeGreaterThan(5)
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(9000)
+
+    const starts = new Map<string, number>()
+    const reads: number[] = []
+    for (const e of events) {
+      if (e.kind !== 'tool' || e.category !== 'read') continue
+      if (e.phase === 'start') starts.set(e.callId, e.ts)
+      else if (starts.has(e.callId)) reads.push(e.ts - starts.get(e.callId)!)
+    }
+    expect(reads.length).toBeGreaterThan(0)
+    expect(Math.min(...reads)).toBeGreaterThanOrEqual(2500)
+
+    const thinks = events.filter((e): e is Extract<NeuralEvent, { kind: 'span' }> => e.kind === 'span' && e.activity === 'think')
+    expect(thinks.length).toBeGreaterThan(0)
+    for (const t of thinks) expect(t.ts - t.start).toBeGreaterThanOrEqual(9000)
   })
 })

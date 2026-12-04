@@ -11,6 +11,12 @@ const RUN_DURATION: Record<string, [number, number]> = {
   system: [18000, 42000]
 }
 
+/**
+ * La démo avance dix fois moins vite que le temps réel (à la vitesse 1) : sans ce facteur, ses agents agissaient
+ * à un rythme irréaliste. Les durées simulées ci-dessous sont en temps simulé.
+ */
+const SLOWDOWN = 10
+
 const rnd = (a: number, b: number) => a + Math.random() * (b - a)
 const pick = <T>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)]
 
@@ -162,17 +168,25 @@ export class DemoEngine {
     this.sink.sessions(this.sims.map((s) => ({ ...s.info })))
   }
 
+  /** Millisecondes réelles par milliseconde simulée. */
+  private realPerSim() {
+    return SLOWDOWN / this.speed
+  }
+
   private emit(e: NeuralEvent[]) {
-    // Le temps simulé peut être accéléré : on horodate en temps réel pour les graphiques.
+    // Le temps simulé ne s'écoule pas au rythme réel : on horodate en temps réel pour les graphiques.
     const now = Date.now()
-    // Un span garde sa durée : début et fin sont décalés du même écart (temps simulé -> temps réel).
-    const shift = now - this.t
-    if (e.length) this.sink.events(e.map((x) => (x.kind === 'span' ? { ...x, start: x.start + shift, ts: x.ts + shift } : { ...x, ts: now })))
+    // Une durée simulée (span, durée d'appel) est convertie en temps réel, comme celle des outils.
+    const real = (simMs: number) => Math.round(simMs * this.realPerSim())
+    if (e.length) this.sink.events(e.map((x) =>
+      x.kind === 'span' ? { ...x, start: now - real(this.t - x.start), ts: now - real(this.t - x.ts) }
+        : x.kind === 'usage' ? { ...x, ts: now, durationMs: real(x.durationMs) }
+          : { ...x, ts: now }))
   }
 
   private tick() {
     const now = Date.now()
-    this.t += (now - this.lastReal) * this.speed
+    this.t += (now - this.lastReal) * this.speed / SLOWDOWN
     this.lastReal = now
     const out: NeuralEvent[] = []
 
@@ -208,7 +222,7 @@ export class DemoEngine {
       this.publishSessions()
     }
     const live = this.sims.filter((s) => !s.finishedAt).length
-    if (live < 3 && Math.random() < 0.004 * this.speed) this.launch()
+    if (live < 3 && Math.random() < (0.004 * this.speed) / SLOWDOWN) this.launch()
     if (this.sims.length !== before) this.publishSessions()
 
     this.emit(out)
@@ -389,7 +403,7 @@ export class DemoEngine {
     const durations = sim.stepStart.slice(1).map((t, i) => t - sim.stepStart[i])
     const avg = (durations.reduce((a, b) => a + b, 0) + 20000 * 2) / (durations.length + 2)
     const since = this.t - sim.stepStart[sim.stepStart.length - 1]
-    const eta = done >= total ? 0 : Math.max(0, avg * (total - done) - Math.min(since, avg * 0.9)) / this.speed
+    const eta = done >= total ? 0 : Math.max(0, avg * (total - done) - Math.min(since, avg * 0.9)) * this.realPerSim()
     return {
       sessionId: sim.info.id,
       items: sim.p.plan.map((text, i) => ({ text, done: i < done })),
