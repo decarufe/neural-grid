@@ -484,7 +484,7 @@ describe('App', () => {
     const { lastFrame, stdin } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
     await tick()
     stdin.write('c'); await tick()
-    for (let i = 0; i < 10; i++) { stdin.write('j'); await tick() }
+    for (let i = 0; i < 12; i++) { stdin.write('j'); await tick() }
     expect(lastFrame()).toContain('▸ Lignes conservées')
   })
 

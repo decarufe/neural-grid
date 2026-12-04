@@ -190,6 +190,10 @@ export interface Settings {
     logKeep: number
     /** disposition du Gantt du temps par activité : une ligne par activité ou un couloir par catégorie */
     ganttLayout: GanttLayout
+    /** durée couverte par le Gantt, en minutes (1, 5, 10, 15, 30 ou 60) ; l'axe ne se resserre jamais */
+    ganttWindowMin: GanttWindow
+    /** nombre de repères verticaux du Gantt (0..10), qui partagent la fenêtre en parts égales */
+    ganttMarks: number
   }
   commands: {
     /** vue d'une commande (texte complet et sortie lus à l'ouverture) ; désactivée : aucune lecture de transcript */
@@ -205,6 +209,10 @@ export type ChartRows = 'auto' | number
 
 /** Disposition du Gantt du temps par activité : une ligne par activité récente, ou un couloir par catégorie. */
 export type GanttLayout = 'activities' | 'lanes'
+
+/** Fenêtres proposées pour le Gantt, en minutes. */
+export const GANTT_WINDOWS = [1, 5, 10, 15, 30, 60] as const
+export type GanttWindow = (typeof GANTT_WINDOWS)[number]
 
 export const CLAUDE_MODES = ['auto', 'api', 'subscription'] as const
 export type ClaudeMode = (typeof CLAUDE_MODES)[number]
@@ -248,7 +256,7 @@ export function defaultSettings(): Settings {
     ai: { estimate: true },
     claude: { enabled: true, mode: 'auto', online: true },
     cost: { unit: 'aiu' },
-    display: { chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities' },
+    display: { chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4 },
     commands: { details: true, maxLines: 200, stop: true }
   }
 }
@@ -370,6 +378,8 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.display.links = bool(dp.links, s.display.links)
   s.display.logKeep = typeof dp.logKeep === 'number' && Number.isFinite(dp.logKeep) ? clamp(Math.round(dp.logKeep / 100) * 100, 100, 2000) : s.display.logKeep
   s.display.ganttLayout = dp.ganttLayout === 'lanes' ? 'lanes' : 'activities'
+  s.display.ganttWindowMin = (GANTT_WINDOWS as readonly unknown[]).includes(dp.ganttWindowMin) ? (dp.ganttWindowMin as GanttWindow) : s.display.ganttWindowMin
+  s.display.ganttMarks = typeof dp.ganttMarks === 'number' && Number.isFinite(dp.ganttMarks) ? clamp(Math.round(dp.ganttMarks), 0, 10) : s.display.ganttMarks
 
   const cm = obj(r.commands)
   s.commands.details = bool(cm.details, s.commands.details)

@@ -50,14 +50,26 @@ describe('réglages', () => {
     expect(sanitizeSettings({ content: { toolsTab: 3 } }).content.toolsTab).toBe('tools')
   })
   it('display : chartRows auto ou 2..16, liens activés par défaut, logKeep 100..2000, ganttLayout activités ou couloirs', () => {
-    expect(defaultSettings().display).toEqual({ chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities' })
-    expect(sanitizeSettings({ display: { chartRows: 40, links: 'x', logKeep: 5000 } }).display).toEqual({ chartRows: 16, links: true, logKeep: 2000, ganttLayout: 'activities' })
-    expect(sanitizeSettings({ display: { chartRows: 1.6, links: false, logKeep: 30 } }).display).toEqual({ chartRows: 2, links: false, logKeep: 100, ganttLayout: 'activities' })
+    expect(defaultSettings().display).toEqual({ chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4 })
+    expect(sanitizeSettings({ display: { chartRows: 40, links: 'x', logKeep: 5000 } }).display).toEqual({ chartRows: 16, links: true, logKeep: 2000, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4 })
+    expect(sanitizeSettings({ display: { chartRows: 1.6, links: false, logKeep: 30 } }).display).toEqual({ chartRows: 2, links: false, logKeep: 100, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4 })
     expect(sanitizeSettings({ display: { ganttLayout: 'lanes' } }).display.ganttLayout).toBe('lanes')
     expect(sanitizeSettings({ display: { ganttLayout: 'diagonale' } }).display.ganttLayout).toBe('activities')
     expect(sanitizeSettings({ display: { logKeep: 740 } }).display.logKeep).toBe(700)
     expect(sanitizeSettings({ display: { logKeep: 'beaucoup' } }).display.logKeep).toBe(500)
     expect(sanitizeSettings({ display: { chartRows: 'grand' } }).display.chartRows).toBe('auto')
+  })
+  it('display : fenêtre du Gantt parmi 1/5/10/15/30/60 (5 sinon), repères 0..10 (4 si non numérique)', () => {
+    const win = (v: unknown) => sanitizeSettings({ display: { ganttWindowMin: v } }).display.ganttWindowMin
+    expect(win(30)).toBe(30)
+    expect(win(7)).toBe(5)
+    expect(win('10')).toBe(5)
+    const marks = (v: unknown) => sanitizeSettings({ display: { ganttMarks: v } }).display.ganttMarks
+    expect(marks(0)).toBe(0)
+    expect(marks(99)).toBe(10)
+    expect(marks(-3)).toBe(0)
+    expect(marks(2.6)).toBe(3)
+    expect(marks('x')).toBe(4)
   })
   it('commands : défauts, bornes et pas de 20', () => {
     expect(defaultSettings().commands).toEqual({ details: true, maxLines: 200, stop: true })
