@@ -24,6 +24,6 @@ La commande lit les journaux locaux des agents (`~/.copilot`, `~/.claude`, stock
 
 ## En savoir plus
 
-Touches, réglages et détails : [README du dépôt](https://github.com/decarufe/neural-grid#readme).
+Touches, réglages et détails : [référence de la TUI](https://github.com/decarufe/neural-grid/blob/main/docs/tui.md).
 
 Licence MIT.
