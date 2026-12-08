@@ -24,6 +24,7 @@ export function keyToCommand(input: string, key: Key): Command | null {
     case 'g': return { type: 'chart' }
     case 'c': return { type: 'overlay', which: 'config' }
     case 'x': return { type: 'commands' }
+    case 'f': return { type: 'overlay', which: 'filter' }
     case 's': return { type: 'stop' }
     case 'u': return { type: 'unit' }
     case 'q': return { type: 'quit' }
@@ -45,6 +46,25 @@ export function configKeyToCommand(input: string, key: Key): ConfigCommand | nul
   if (key.leftArrow) return { type: 'cfg-change', dir: -1, wrap: false }
   if (key.rightArrow) return { type: 'cfg-change', dir: 1, wrap: false }
   if (key.escape || input === 'c') return { type: 'back' }
+  if (input === 'q') return { type: 'quit' }
+  return null
+}
+
+export type FilterCommand =
+  | { type: 'flt-move'; dir: 1 | -1 }
+  | { type: 'flt-toggle' }
+  | { type: 'flt-all' }
+  | { type: 'back' }
+  | { type: 'quit' }
+
+/** Touches du filtre du journal (elles remplacent celles de `keyToCommand` tant qu'il est ouvert). */
+export function filterKeyToCommand(input: string, key: Key): FilterCommand | null {
+  if (key.upArrow || input === 'k') return { type: 'flt-move', dir: -1 }
+  if (key.downArrow || input === 'j') return { type: 'flt-move', dir: 1 }
+  if (key.return || input === ' ') return { type: 'flt-toggle' }
+  if (key.escape || key.leftArrow || key.backspace || key.delete || input === 'h' || input === 'f') return { type: 'back' }
+  if (key.ctrl || key.meta) return null
+  if (input === 't') return { type: 'flt-all' }
   if (input === 'q') return { type: 'quit' }
   return null
 }
@@ -111,6 +131,7 @@ export const KEY_HELP: [string, string][] = [
   ['?', 'aide'],
   ['n', 'notifications'],
   ['x', 'commandes de la session (texte complet et sortie)'],
+  ['f', 'filtre du journal : types d’événements affichés'],
   ['s', 'arrêter une commande, un sous-agent ou l’agent (confirmation o)'],
   ['s (session sans commande)', 'arrêter l’agent entier, depuis le détail ou la liste vide'],
   ['a', 'acquitter les alertes et les notifications'],

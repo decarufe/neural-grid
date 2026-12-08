@@ -188,7 +188,8 @@ export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 
     }
   else out.push([{ text: 'Aucun plan.md détecté — estimation par phases', color: C.label }])
 
-  out.push([], title('JOURNAL RÉCENT', 'Tab → Journal complet'), ...logLines(vm, width).slice(0, RECENT_LOG))
+  const filter = vm.logFilter ? ` · filtre ${vm.logFilter.shown}/${vm.logFilter.total}` : ''
+  out.push([], title('JOURNAL RÉCENT', 'Tab → Journal complet' + filter), ...logLines(vm, width, false).slice(0, RECENT_LOG))
   return out
 }
 
@@ -251,12 +252,14 @@ export function toolsLines(vm: DetailVM, now: number, width = 80): Line[] {
   return out
 }
 
-/** Journal de la session, du plus récent au plus ancien. */
-export function logLines(vm: DetailVM, width = 80): Line[] {
-  if (!vm.events.length) return [[{ text: 'Aucun événement.', color: C.label }]]
-  return [...vm.events].reverse().map((e): Line => clipLine([
+/** Journal de la session, du plus récent au plus ancien ; `header` : rappel du filtre actif en tête (onglet Journal). */
+export function logLines(vm: DetailVM, width = 80, header = true): Line[] {
+  const f = vm.logFilter
+  const head: Line[] = header && f ? [clipLine([{ text: `filtre : ${f.shown}/${f.total} types affichés  [f] modifier`, color: C.label }], width)] : []
+  if (!vm.events.length) return [...head, [{ text: f ? 'Aucun événement affiché (filtre).' : 'Aucun événement.', color: C.label }]]
+  return [...head, ...[...vm.events].reverse().map((e): Line => clipLine([
     { text: hms(e.ts) + ' ', color: C.label },
     { text: e.text.icon + ' ', color: toneColor(e.text.tone) },
     { text: e.text.text, color: e.text.error ? C.alert : toneColor(e.text.tone), link: eventLink(e.event) }
-  ], width))
+  ], width))]
 }

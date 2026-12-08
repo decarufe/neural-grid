@@ -7,7 +7,7 @@ import { skillTokensText } from "../../src/skills";
 import { toneColor } from "../../src/event-text";
 import { excludedSessions, formatAmount, formatTotal, incompleteText, unitLabel, type Unit } from "../../src/cost";
 import type { NavState } from "../nav";
-import type { LogLine, OverviewVM, SessionRow } from "../view-model";
+import type { LogFilterInfo, LogLine, OverviewVM, SessionRow } from "../view-model";
 import { barChart, sparkline } from "./chart";
 import { ganttGraph, type ChartView } from "./gantt";
 import {
@@ -307,16 +307,17 @@ export function logView(vm: OverviewVM, nav: Pick<NavState, "focus" | "logScroll
 }
 
 /** Titre du journal ; focalisé, il porte l'indicateur de position et se raccourcit pour qu'il tienne dans `width`. */
-function logTitle(view: LogView | undefined, position: string, width: number): Line {
+function logTitle(view: LogView | undefined, position: string, width: number, filter: LogFilterInfo | null): Line {
+  const suffix = filter ? ` · filtre ${filter.shown}/${filter.total}` : "";
   if (!view?.focused)
     return [
-      { text: LOG_TITLE, color: C.title, bold: true },
+      { text: LOG_TITLE + suffix, color: C.title, bold: true },
       { text: "  Tab journal", color: C.label, dim: true },
     ];
   const hint = "  ↑↓ PgPréc PgSuiv · Tab sessions";
-  const full = "▶ " + LOG_TITLE;
+  const full = "▶ " + LOG_TITLE + suffix;
   const title =
-    [full + hint, full, "▶ JOURNAL"].find((t) => [...t].length + [...position].length <= width) ?? "▶ JOURNAL";
+    [full + hint, full, "▶ JOURNAL" + suffix, "▶ JOURNAL"].find((t) => [...t].length + [...position].length <= width) ?? "▶ JOURNAL";
   return [
     { text: title, color: C.title, bold: true },
     ...(position ? [{ text: position, color: C.title }] : []),
@@ -327,7 +328,7 @@ function logTitle(view: LogView | undefined, position: string, width: number): L
  * Journal combiné : la ligne la plus récente en haut, préfixée par sa session. `view.offset` lignes récentes sont
  * sautées (borné à la page la plus ancienne).
  */
-function combinedLog(log: LogLine[], limit: number, view?: LogView, width = Infinity): Line[] {
+function combinedLog(log: LogLine[], limit: number, view?: LogView, width = Infinity, filter: LogFilterInfo | null = null): Line[] {
   const n = log.length;
   const page = Math.max(0, limit);
   const offset = Math.max(0, Math.min(view?.offset ?? 0, n - page));
@@ -337,9 +338,9 @@ function combinedLog(log: LogLine[], limit: number, view?: LogView, width = Infi
     position = `  lignes ${offset + 1}–${offset + shown.length} / ${n}`;
     if (view.fresh > 0) position += `  +${view.fresh} nouvelles`;
   }
-  const out: Line[] = [logTitle(view, position, width)];
+  const out: Line[] = [logTitle(view, position, width, filter)];
   if (limit <= 0) return out;
-  if (!n) return [...out, [{ text: "(aucun événement)", color: C.label }]];
+  if (!n) return [...out, [{ text: filter ? "(aucun événement affiché · [f] filtre)" : "(aucun événement)", color: C.label }]];
   for (const l of shown)
     out.push(
       clipLine(
@@ -499,7 +500,7 @@ function runsLine(vm: OverviewVM): Line {
 }
 
 /** Touches retirées du pied, dans cet ordre, quand la largeur manque ; ↑↓, [?] aide et [q] quitter restent toujours. */
-const FOOTER_DROP = ["g", "d", "1-9", "Entrée", "u", "c", "a", "Tab", "n"];
+const FOOTER_DROP = ["g", "f", "d", "1-9", "Entrée", "u", "c", "a", "Tab", "n"];
 
 export function footerLine(unacked: number, logFocused = false, width = Infinity): Line {
   let keys: [string, string][] = [
@@ -507,6 +508,7 @@ export function footerLine(unacked: number, logFocused = false, width = Infinity
     ["Entrée", "détail"],
     ["1-9", "aller"],
     ["Tab", logFocused ? "sessions" : "journal"],
+    ["f", "filtre"],
     ["a", "acquitter"],
     ["n", `notifications${unacked ? ` (${unacked})` : ""}`],
     ["u", "unité"],
@@ -659,7 +661,7 @@ export function overviewLines(
     ...(singles.skills ? [skillsLine(vm)] : []),
     ...(singles.est && est ? [est] : []),
     ...(singles.runs ? [runsLine(vm)] : []),
-    ...(logLimit >= 0 ? combinedLog(vm.log, logLimit, log, width) : []),
+    ...(logLimit >= 0 ? combinedLog(vm.log, logLimit, log, width, vm.logFilter) : []),
     footerLine(vm.unacked, !!log?.focused, width),
   ];
 }

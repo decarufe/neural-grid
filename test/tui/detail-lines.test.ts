@@ -325,5 +325,17 @@ describe('graphique du détail', () => {
     expect(linked.map((s) => [s.text, s.link])).toEqual([['a.ts', 'vscode://file/r/a.ts:7']])
     expect(flat(summaryLines(vm, NOW, 100)).join('\n')).toContain('⚙ a.ts')
   })
+  it('filtre actif : en-tête du journal, rappel dans JOURNAL RÉCENT, journal vide expliqué', () => {
+    const f = { shown: 7, total: 10 }
+    const vm = detail({ events: [ev('COMMAND ls')], logFilter: f })
+    expect(text(logLines(vm, 80)[0])).toBe('filtre : 7/10 types affichés  [f] modifier')
+    expect(text(logLines(vm, 80, false)[0])).toContain('COMMAND ls')
+    expect(flat(logLines(detail({ events: [], logFilter: f }), 80, false))).toEqual(['Aucun événement affiché (filtre).'])
+    expect(flat(logLines(detail({ events: [] }), 80))).toEqual(['Aucun événement.'])
+    expect(text(logLines(detail({ events: [ev('COMMAND ls')] }), 80)[0])).toContain('COMMAND ls')
+    const t = flat(summaryLines(vm, NOW))
+    const j = t.findIndex((l) => l.startsWith('JOURNAL RÉCENT'))
+    expect(t[j]).toContain('Tab → Journal complet · filtre 7/10')
+    expect(t[j + 1]).toContain('COMMAND ls')
+  })
 })
-

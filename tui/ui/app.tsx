@@ -4,12 +4,14 @@ import { useInput, useStdout } from 'ink'
 import type { FeedSnapshot } from '../feed'
 import type { Settings } from '../../src/settings'
 import { clampLogScroll, initialNav, navReduce, type LogCtx, type NavAction, type NavState } from '../nav'
-import { commandsKeyToCommand, configKeyToCommand, keyToCommand, stopKeyToCommand } from '../keys'
+import { commandsKeyToCommand, configKeyToCommand, filterKeyToCommand, keyToCommand, stopKeyToCommand } from '../keys'
 import { detailVM, overviewVM, type SessionRow } from '../view-model'
 import { footerLine, logPageSize, logView, overviewLines } from './overview-lines'
 import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
 import { helpLines, notificationLines } from './overlay-lines'
 import { CONFIG_ITEMS, configItemLine, configLines } from './config-lines'
+import { filterLines } from './filter-lines'
+import { LOG_KINDS } from '../../src/log-filter'
 import { LineView } from './line-view'
 import { C, type Line, type Seg } from './lines'
 import { UNITS } from '../../src/cost'
@@ -40,10 +42,10 @@ export interface FeedLike {
 const CHROME_ROWS = 5
 
 /** Touches retirées du pied du détail, dans cet ordre, quand la largeur manque ; [?] aide et [q] quitter restent toujours. */
-const DETAIL_FOOTER_DROP = ['g', 'n', 'x', 'c', 'Tab', 'Échap', '↑↓']
+const DETAIL_FOOTER_DROP = ['g', 'f', 'n', 'x', 'c', 'Tab', 'Échap', '↑↓']
 
 export function detailFooter(unacked: number, width = Infinity): Line {
-  let keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['x', 'commandes'], ['g', 'graphique'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
+  let keys: [string, string][] = [['Tab', 'onglet'], ['↑↓', 'défiler'], ['Échap', 'retour'], ['x', 'commandes'], ['f', 'filtre'], ['g', 'graphique'], ['n', `notifications${unacked ? ` (${unacked})` : ''}`], ['c', 'config'], ['?', 'aide'], ['q', 'quitter']]
   const build = (): Line => keys.flatMap(([k, label], i): Seg[] => [{ text: (i ? ' ' : '') + `[${k}]`, color: C.title }, { text: ' ' + label, color: C.label }])
   const wide = (l: Line) => l.reduce((n, s) => n + [...s.text].length, 0)
   for (const drop of DETAIL_FOOTER_DROP) {
@@ -246,6 +248,17 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
       } else dispatch(c)
       return
     }
+    if (view.overlay === 'filter') {
+      const flt = filterKeyToCommand(input, key)
+      if (!flt) return
+      if (flt.type === 'quit') onQuit()
+      else if (flt.type === 'flt-toggle') {
+        const k = LOG_KINDS[view.filterCursor]
+        if (k) feed.updateSettings((s) => { s.display.logShow[k] = !s.display.logShow[k] })
+      } else if (flt.type === 'flt-all') feed.updateSettings((s) => { for (const k of LOG_KINDS) s.display.logShow[k] = true })
+      else dispatch(flt)
+      return
+    }
     if (view.overlay === 'config') {
       const cfg = configKeyToCommand(input, key)
       if (!cfg) return
@@ -289,6 +302,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   }
   if (view.overlay !== 'none') {
     body = view.overlay === 'help' ? helpLines()
+      : view.overlay === 'filter' ? filterLines(snap.settings.display.logShow, view.filterCursor, width)
       : view.overlay === 'config' ? configLines(snap.settings, snap.forced, view.configCursor, width, snap.configFile)
       : view.overlay === 'commands' ? commandListLines(cmdList, agentName, cmdCursor, now, width, canStop)
       : view.overlay === 'stop' ? stopLines(stop ?? { step: 'loading' }, width, height)

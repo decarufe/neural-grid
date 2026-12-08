@@ -260,4 +260,16 @@ describe('navigation', () => {
       expect(gone).toMatchObject({ overlay: 'none', cmdId: null })
     })
   })
+  it('f ouvre le filtre, curseur borné ; ouvrir le filtre ramène le journal au plus récent', () => {
+    let s: NavState = { ...initialNav, focus: 'log', logScroll: 7, logSeq: 40 }
+    s = navReduce(s, { type: 'overlay', which: 'filter' }, rows)
+    expect(s).toMatchObject({ overlay: 'filter', filterCursor: 0, logScroll: 0, logSeq: 0 })
+    s = navReduce(s, { type: 'flt-move', dir: -1 }, rows)
+    expect(s.filterCursor).toBe(0)
+    for (let i = 0; i < 20; i++) s = navReduce(s, { type: 'flt-move', dir: 1 }, rows)
+    expect(s.filterCursor).toBe(9)
+    expect(navReduce(s, { type: 'back' }, rows).overlay).toBe('none')
+    // hors de la surcouche, flt-move ne fait rien
+    expect(navReduce(initialNav, { type: 'flt-move', dir: 1 }, rows)).toBe(initialNav)
+  })
 })

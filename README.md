@@ -85,6 +85,7 @@ Les réglages sont enregistrés dans `~/.neural-grid/config.json`.
 | `g` | tokens par minute ⇄ temps par activité |
 | `u` | unité : tokens → AIU → $ |
 | `x` | commandes de la session, avec leur sortie (depuis le détail) |
+| `f` | filtrer le journal par type d'événement |
 | `d` | basculer entre vos sessions et la démo |
 | `c` | configuration |
 | `?` | aide complète |

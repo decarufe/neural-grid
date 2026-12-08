@@ -661,4 +661,22 @@ describe("graphique des tokens plus haut", () => {
     expect(t.some((l) => l.includes("api-server")) && t.some((l) => l.includes("web-ui"))).toBe(true);
     for (const l of small.filter((l) => /[┤│]/.test(l[0]?.text ?? ""))) expect(lineWidth(l)).toBeLessThanOrEqual(60);
   });
-});
+  it("filtre actif : le titre du journal l’indique ; journal vide → invite à f ; pied [f] filtre", () => {
+    const log = Array.from({ length: 20 }, (_, i) => ({ ts: NOW - (20 - i) * 1000, sessionId: "web", name: "web-ui", color: "#00f0ff", text: { icon: "▶", tone: "user" as const, text: `ligne ${i}`, error: false } }));
+    const vm = overview({ log, logSeq: 20, logFilter: { shown: 7, total: 10 } });
+    const t = flat(overviewLines(vm, 120, "web", 30));
+    expect(t.find((l) => l.startsWith("JOURNAL"))).toBe("JOURNAL · toutes les sessions · filtre 7/10  Tab journal");
+    const focused = flat(overviewLines(vm, 120, "web", 30, logView(vm, { focus: "log", logScroll: 0, logSeq: 0 })));
+    expect(focused.find((l) => l.startsWith("▶ JOURNAL"))).toContain("filtre 7/10");
+    const empty = flat(overviewLines(overview({ log: [], logFilter: { shown: 0, total: 10 } }), 120, "web", 30));
+    expect(empty).toContain("(aucun événement affiché · [f] filtre)");
+    const none = flat(overviewLines(overview({ log: [] }), 120, "web", 30));
+    expect(none).toContain("(aucun événement)");
+    expect(none.find((l) => l.startsWith("JOURNAL"))).toBe("JOURNAL · toutes les sessions  Tab journal");
+    expect(footerLine(0).map((s) => s.text).join("")).toContain("[f] filtre");
+    const narrow = footerLine(0, false, 40).map((s) => s.text).join("");
+    expect(narrow).not.toContain("[f]");
+    expect(narrow).toContain("[?] aide");
+    expect(narrow).toContain("[q] quitter");
+  });
+})

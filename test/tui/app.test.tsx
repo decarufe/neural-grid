@@ -792,4 +792,47 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     expect(off).toContain('READ a.ts')
     expect(off).not.toContain('\u001b]8;;')
   })
+  it('f puis Entrée masque les commandes : le journal combiné ne les montre plus, le réglage est écrit', async () => {
+    const store = new Store()
+    const now = Date.now()
+    store.setInfos([info('alpha-svc', now)])
+    const settings = defaultSettings()
+    const lines = [
+      { ts: now - 2000, sessionId: 'alpha-svc', kind: 'command' as const, text: { icon: '❯', tone: 'command' as const, text: 'COMMAND pnpm lint', error: false } },
+      { ts: now - 1000, sessionId: 'alpha-svc', kind: 'user' as const, text: { icon: '▶', tone: 'user' as const, text: 'USER PROMPT RECEIVED', error: false } }
+    ]
+    const cbs = new Set<() => void>()
+    const snap: FeedSnapshot = {
+      mode: 'live', settings, forced: {}, configFile: '/c/config.json', store, alerts: [], waiting: new Map(), notices: [], unacked: 0, pricing: DEFAULT_PRICING, claudeMode: 'unknown', claude: null, source: { home: '/h', retentionMin: 60, claudeRoot: null },
+      eventSeq: 2,
+      events: () => lines.filter((l) => settings.display.logShow[l.kind])
+    }
+    const updateSettings = vi.fn((mutate: (s: typeof settings) => void) => {
+      mutate(settings)
+      cbs.forEach((cb) => cb())
+    })
+    const feed: FeedLike = { mode: 'live', snapshot: () => snap, onChange: (cb) => (cbs.add(cb), () => cbs.delete(cb)), ack: () => {}, setMode: () => {}, updateSettings, commandDetail: async () => ({ unavailable: 'introuvable' }), processCandidates: async () => ({ ok: false, reason: 'désactivé' }), stopProcesses: async () => ({ stopped: 0, changed: true, failures: [] }) }
+    const { lastFrame, stdin } = render(<App feed={feed} onQuit={() => {}} />)
+    await tick()
+    expect(lastFrame()).toContain('COMMAND pnpm lint')
+    stdin.write('f')
+    await tick()
+    expect(lastFrame()).toContain('FILTRE DU JOURNAL')
+    stdin.write('\r')
+    await tick()
+    expect(updateSettings).toHaveBeenCalledTimes(1)
+    expect(settings.display.logShow.command).toBe(false)
+    expect(lastFrame()).toContain('9/10 types affichés')
+    stdin.write('\u001B')
+    await tick()
+    expect(lastFrame()).not.toContain('COMMAND pnpm lint')
+    expect(lastFrame()).toContain('USER PROMPT RECEIVED')
+    expect(lastFrame()).toContain('filtre 9/10')
+    // t réaffiche tout
+    stdin.write('f')
+    await tick()
+    stdin.write('t')
+    await tick()
+    expect(settings.display.logShow.command).toBe(true)
+  })
 })

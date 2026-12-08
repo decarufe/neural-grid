@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Key } from 'ink'
-import { KEY_HELP, commandsKeyToCommand, configKeyToCommand, keyToCommand, stopKeyToCommand } from '../../tui/keys'
+import { KEY_HELP, commandsKeyToCommand, configKeyToCommand, filterKeyToCommand, keyToCommand, stopKeyToCommand } from '../../tui/keys'
 
 const K = (over: Partial<Key> = {}): Key => ({
   upArrow: false, downArrow: false, leftArrow: false, rightArrow: false, pageDown: false, pageUp: false, home: false, end: false,
@@ -110,5 +110,19 @@ describe('touches de l’arrêt', () => {
       expect(stopKeyToCommand('', K({ return: true }), step)).toBeNull()
       expect(stopKeyToCommand(' ', K(), step)).toBeNull()
     }
+  })
+  it('f ouvre le filtre du journal ; touches de la surcouche du filtre', () => {
+    expect(keyToCommand('f', K())).toEqual({ type: 'overlay', which: 'filter' })
+    expect(filterKeyToCommand(' ', K())).toEqual({ type: 'flt-toggle' })
+    expect(filterKeyToCommand('', K({ return: true }))).toEqual({ type: 'flt-toggle' })
+    expect(filterKeyToCommand('t', K())).toEqual({ type: 'flt-all' })
+    expect(filterKeyToCommand('f', K())).toEqual({ type: 'back' })
+    expect(filterKeyToCommand('', K({ escape: true }))).toEqual({ type: 'back' })
+    expect(filterKeyToCommand('h', K())).toEqual({ type: 'back' })
+    expect(filterKeyToCommand('j', K())).toEqual({ type: 'flt-move', dir: 1 })
+    expect(filterKeyToCommand('', K({ upArrow: true }))).toEqual({ type: 'flt-move', dir: -1 })
+    expect(filterKeyToCommand('q', K())).toEqual({ type: 'quit' })
+    expect(filterKeyToCommand('z', K())).toBeNull()
+    expect(KEY_HELP.some(([k]) => k === 'f')).toBe(true)
   })
 })

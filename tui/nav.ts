@@ -1,6 +1,7 @@
 // Navigation de la TUI : écran courant, sélection (suivie par id), surcouche, défilement, focus du journal. Réducteur pur.
 import type { SessionRow } from './view-model'
 import { CONFIG_ITEMS } from './ui/config-lines'
+import { LOG_KINDS } from '../src/log-filter'
 import type { ChartView } from './ui/gantt'
 
 export type DetailTab = 'summary' | 'tools' | 'log'
@@ -9,10 +10,12 @@ export type Screen = { name: 'overview' } | { name: 'detail'; id: string; tab: D
 export interface NavState {
   screen: Screen
   selectedId: string | null
-  overlay: 'none' | 'help' | 'notifications' | 'config' | 'commands' | 'command' | 'stop'
+  overlay: 'none' | 'help' | 'notifications' | 'config' | 'filter' | 'commands' | 'command' | 'stop'
   scroll: number
   /** page de configuration : réglage sélectionné */
   configCursor: number
+  /** filtre du journal : type sélectionné (indice dans LOG_KINDS) */
+  filterCursor: number
   /** liste des commandes : ligne sélectionnée (en cours puis terminées) */
   cmdCursor: number
   /** vue d'une commande : identifiant d'appel de la commande ouverte ; null sinon (gardé pendant l'arrêt lancé depuis cette vue) */
@@ -42,8 +45,9 @@ export type NavAction =
   | { type: 'back' }
   | { type: 'jump'; index: number }
   | { type: 'tab'; dir: 1 | -1 }
-  | { type: 'overlay'; which: 'help' | 'notifications' | 'config' }
+  | { type: 'overlay'; which: 'help' | 'notifications' | 'config' | 'filter' }
   | { type: 'cfg-move'; dir: 1 | -1 }
+  | { type: 'flt-move'; dir: 1 | -1 }
   | { type: 'commands' }
   | { type: 'cmd-move'; dir: 1 | -1 }
   | { type: 'cmd-open'; callId: string }
@@ -57,7 +61,7 @@ export type NavAction =
 export const TABS: DetailTab[] = ['summary', 'tools', 'log']
 
 export const initialNav: NavState = {
-  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, configCursor: 0, cmdCursor: 0, cmdId: null, focus: 'sessions', logScroll: 0, logSeq: 0, chart: 'tokens'
+  screen: { name: 'overview' }, selectedId: null, overlay: 'none', scroll: 0, configCursor: 0, filterCursor: 0, cmdCursor: 0, cmdId: null, focus: 'sessions', logScroll: 0, logSeq: 0, chart: 'tokens'
 }
 
 /** sans contexte (tests, appels anciens) : une page de 10 lignes */
@@ -154,8 +158,17 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
       return scrolling && state.scroll !== 0 ? { ...state, scroll: 0 } : state
     case 'chart':
       return state.overlay !== 'none' ? state : { ...state, chart: state.chart === 'tokens' ? 'gantt' : 'tokens' }
-    case 'overlay':
-      return { ...state, overlay: state.overlay === action.which ? 'none' : action.which, scroll: 0, configCursor: 0, cmdCursor: 0, cmdId: null }
+    case 'overlay': {
+      const overlay = state.overlay === action.which ? 'none' : action.which
+      const next: NavState = { ...state, overlay, scroll: 0, configCursor: 0, filterCursor: 0, cmdCursor: 0, cmdId: null }
+      // changer le filtre change les lignes visibles : le journal revient au plus récent (pas de « +N nouvelles » faussé)
+      return overlay === 'filter' ? { ...next, logScroll: 0, logSeq: 0 } : next
+    }
+    case 'flt-move': {
+      if (state.overlay !== 'filter') return state
+      const filterCursor = Math.max(0, Math.min(LOG_KINDS.length - 1, state.filterCursor + action.dir))
+      return filterCursor === state.filterCursor ? state : { ...state, filterCursor }
+    }
     case 'cfg-move': {
       if (state.overlay !== 'config') return state
       const configCursor = Math.max(0, Math.min(CONFIG_ITEMS.length - 1, state.configCursor + action.dir))

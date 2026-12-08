@@ -55,6 +55,7 @@ Les options de réglage ci-dessous sont **prioritaires sur `config.json` pour ce
 | `Début` | revenir à la ligne la plus récente du journal (en haut dans le détail ou une surcouche) |
 | `?` | aide |
 | `n` | notifications |
+| `f` | filtre du journal : affiche ou masque chaque type d'événement dans la vue globale, le Résumé et l'onglet Journal (voir [Filtre du journal](#filtre-du-journal)) |
 | `x` | depuis le détail d'une session : commandes de la session, puis texte complet et sortie de la commande choisie (voir [Commandes de la session](#commandes-de-la-session)) |
 | `s` | depuis la liste ou la vue d'une commande : arrêter une commande, un sous-agent ou l'agent ; depuis le détail ou la liste vide d'une session sans commande : arrêter l'agent entier (confirmation `o` seule ; voir [Arrêter une commande](#arrêter-une-commande)) |
 | `a` | acquitter les alertes et les notifications |
@@ -84,6 +85,25 @@ Ces vérifications valent pour la TUI comme pour le dashboard. Le relevé des pr
 ## Vue globale et détail
 
 **Vue globale** : consommation (crédits AIU par défaut, ou tokens, ou $ avec la touche `u`), premium, rythme et projection ; jauge d'abonnement Claude (voir [Mode Claude et jauge d'abonnement](donnees.md#mode-claude-et-jauge-dabonnement)) ; consommation de tokens (entrée, sortie, part du cache, raisonnement, tokens des 10 dernières minutes et pic par minute) ; graphique des tokens par minute sur les 10 dernières minutes (une barre par 10 s) ; alertes de permission ou de question ; une ligne par session, avec sa propre courbe de tokens sur 10 minutes (colonne `TOKENS 10M`, à partir de 80 colonnes) ; skills utilisés ; estimation globale autopilot ; CPU et RAM ; durées de compilation et de tests ; journal combiné de toutes les sessions, la ligne la plus récente en haut, chaque ligne préfixée par le nom de sa session. `Tab` donne le focus au journal (titre `▶ JOURNAL`, `Échap` ou `Tab` le rend aux sessions et revient au plus récent) : `↑` `↓`, `PgPréc` et `PgSuiv` y remontent les dernières lignes conservées (`display.logKeep`, 500 par défaut), avec la position `lignes a–b / n` sur la ligne de titre ; pendant le défilement, les lignes affichées ne bougent pas quand de nouvelles arrivent, signalées par `+N nouvelles`, et `Début` y revient. `Entrée` et `1`–`9` restent actifs. Quand le terminal est bas, l'en-tête, les alertes et quelques sessions restent visibles ; le graphique se réduit à une ligne, puis le journal prend la place restante ; focalisé, le journal garde son titre et 5 lignes avant les lignes de tokens, skills, estimation et durées et avant le graphique. **Détail** : progression, ETA et coût projeté, graphique des tokens de la session sur 10 minutes, travaux en exécution, skills de la session, todos, plan et journal récent (10 dernières lignes) (Résumé) ; outils, modèles, tokens, contexte, opérations et fichiers édités (Outils) ; journal complet des événements (Journal).
+
+## Filtre du journal
+
+Touche `f`, depuis la vue globale ou le détail. La surcouche liste dix types d'événements, chacun avec une case `[x]` (affiché) ou `[ ]` (masqué) ; `↑` `↓` (ou `k` `j`) choisissent, `Entrée` ou `Espace` affichent ou masquent le type choisi, `t` réaffiche tout, `Échap` ou `f` ferment. Le filtre vaut pour tous les journaux de la TUI : journal combiné de la vue globale, journal récent du Résumé et onglet Journal.
+
+| Type | Lignes du journal |
+|---|---|
+| ❯ Commandes | `COMMAND …` et leurs échecs |
+| ◆ Modèle et tokens | `MODEL ⇒ …`, appels au modèle (`<modèle> · in … · out … · cache …`, avec les AIU quand ils sont connus), `CHECKPOINT` |
+| ◉ Fichiers lus | `READ …` |
+| ✎ Fichiers édités | `EDIT …` |
+| ⬡ Outils | les autres outils : MCP, web, outils système |
+| ✦ Skills | `SKILL <nom> · explicite`, `· implicite`, `· lu (SKILL.md)` et l'outil Skill |
+| ▶ Interventions de l'utilisateur | `USER PROMPT RECEIVED`, questions de l'agent (`ask_user`, `AskUserQuestion`), permission décidée par vous (`PERMISSION · accordée`, `· refusée`, `· annulée`) ; une permission accordée automatiquement n'apparaît pas |
+| ◎ Nouvelles sessions | `SESSION LINK …` |
+| ■ Fins de session | `SESSION END · fermée` (Copilot CLI, `session.shutdown`), `SESSION END · inactive` (aucune activité depuis 10 minutes : Claude Code et VS Code n'écrivent pas de fin), `TASK COMPLETE` / `TASK FAILED` |
+| ◈ Sous-agents | `AGENT SPAWN` et `AGENT JOIN` |
+
+Le choix est écrit dans `config.json` (`display.logShow`) et gardé d'une exécution à l'autre. Quand un type est masqué, le titre du journal l'indique (`JOURNAL · toutes les sessions · filtre 8/10`, `JOURNAL RÉCENT … · filtre 8/10`, et `filtre : 8/10 types affichés` en tête de l'onglet Journal) ; un journal dont tout est masqué affiche `(aucun événement affiché · [f] filtre)`. Ouvrir le filtre ramène le journal combiné à la ligne la plus récente. Le filtre s'applique aux 2000 dernières lignes conservées : un filtre étroit peut donc montrer moins de lignes que `display.logKeep`. Le journal du dashboard n'est pas filtré.
 
 ## Temps par activité (Gantt)
 

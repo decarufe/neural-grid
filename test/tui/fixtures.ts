@@ -69,6 +69,7 @@ export function overview(over: Partial<OverviewVM> = {}): OverviewVM {
     ganttLayout: 'activities',
     ganttWindowMs: 300_000,
     ganttMarks: 4,
+    logFilter: null,
     ...over
   }
 }
@@ -119,6 +120,7 @@ export function detail(over: Partial<DetailVM> = {}): DetailVM {
     ganttLayout: 'activities',
     ganttWindowMs: 300_000,
     ganttMarks: 4,
+    logFilter: null,
     ...over
   }
 }

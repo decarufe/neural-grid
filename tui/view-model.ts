@@ -13,6 +13,19 @@ import type { EventText } from '../src/event-text'
 import { aiuPriceMissing, costTotals, sessionAmount, type Amount, type CostTotals, type Unit } from '../src/cost'
 import { skillRows, type SkillRowVM } from '../src/skills'
 import type { EventLine, FeedSnapshot } from './feed'
+import { LOG_KINDS, shownCount, type LogShow } from '../src/log-filter'
+
+/** Filtre du journal actif : nombre de types affichés sur le total. */
+export interface LogFilterInfo {
+  shown: number
+  total: number
+}
+
+/** Filtre du journal, ou null quand tous les types sont affichés. */
+export function logFilterInfo(show: LogShow): LogFilterInfo | null {
+  const shown = shownCount(show)
+  return shown === LOG_KINDS.length ? null : { shown, total: LOG_KINDS.length }
+}
 
 export type { SkillRowVM }
 
@@ -101,6 +114,8 @@ export interface OverviewVM {
   ganttWindowMs: number
   /** repères verticaux du Gantt (`display.ganttMarks`) */
   ganttMarks: number
+  /** filtre du journal (touche f) : types affichés sur le total ; null quand tout est affiché */
+  logFilter: LogFilterInfo | null
 }
 
 export interface DetailVM {
@@ -142,6 +157,8 @@ export interface DetailVM {
   ganttWindowMs: number
   /** repères verticaux du Gantt (`display.ganttMarks`) */
   ganttMarks: number
+  /** filtre du journal (touche f) : types affichés sur le total ; null quand tout est affiché */
+  logFilter: LogFilterInfo | null
 }
 
 const RANK: Record<SessionStatus, number> = { permission: 0, question: 0, working: 1, waiting: 2, idle: 3, done: 4, dormant: 5 }
@@ -249,7 +266,8 @@ export function overviewVM(snap: FeedSnapshot, now: number, unit: Unit = 'aiu'):
     spans: timeSpans(sessions, now, rows.length > 1, snap.settings.display.ganttWindowMin * 60_000),
     ganttLayout: snap.settings.display.ganttLayout,
     ganttWindowMs: snap.settings.display.ganttWindowMin * 60_000,
-    ganttMarks: snap.settings.display.ganttMarks
+    ganttMarks: snap.settings.display.ganttMarks,
+    logFilter: logFilterInfo(snap.settings.display.logShow)
   }
 }
 
@@ -303,6 +321,7 @@ export function detailVM(snap: FeedSnapshot, id: string, now: number, unit: Unit
     spans: timeSpans([s], now, false, snap.settings.display.ganttWindowMin * 60_000),
     ganttLayout: snap.settings.display.ganttLayout,
     ganttWindowMs: snap.settings.display.ganttWindowMin * 60_000,
-    ganttMarks: snap.settings.display.ganttMarks
+    ganttMarks: snap.settings.display.ganttMarks,
+    logFilter: logFilterInfo(snap.settings.display.logShow)
   }
 }
