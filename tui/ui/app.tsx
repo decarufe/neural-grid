@@ -10,7 +10,7 @@ import { footerLine, logPageSize, logView, overviewLines } from './overview-line
 import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
 import { helpLines, notificationLines } from './overlay-lines'
 import { CONFIG_ITEMS, configItemLine, configLines } from './config-lines'
-import { filterLines } from './filter-lines'
+import { filterCursorLine, filterLines } from './filter-lines'
 import { LOG_KINDS } from '../../src/log-filter'
 import { LineView } from './line-view'
 import { C, type Line, type Seg } from './lines'
@@ -319,6 +319,7 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
     const max = Math.max(0, body.length - height)
     maxScrollRef.current = max
     const scroll = view.overlay === 'config' ? Math.min(max, Math.max(0, configItemLine(view.configCursor) - height + 1))
+      : view.overlay === 'filter' ? Math.min(max, Math.max(0, filterCursorLine(view.filterCursor) - height + 1))
       : view.overlay === 'commands' ? Math.min(max, Math.max(0, commandCursorLine(cmdList, cmdCursor) - height + 1))
       : view.overlay === 'stop' ? Math.min(max, Math.max(0, stopCursorLine(stop ?? { step: 'loading' }, width, height) - height + 1))
       : Math.min(view.scroll, max)

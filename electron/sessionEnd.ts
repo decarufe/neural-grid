@@ -20,12 +20,16 @@ export class EndTracker {
     }
   }
 
-  check(info: Pick<SessionInfo, 'dormant' | 'lastActivity'>): NeuralEvent | null {
+  /**
+   * `active` vrai malgré la dormance : l'agent tourne encore (Copilot CLI verrouillé, en pause ou en attente de
+   * permission) ; la fin attend sa fermeture (`session.shutdown`) ou l'expiration du verrou.
+   */
+  check(info: Pick<SessionInfo, 'dormant' | 'active' | 'lastActivity'>): NeuralEvent | null {
     if (!info.dormant) {
       if (this.closed && this.idle) this.closed = this.idle = false
       return null
     }
-    if (this.closed) return null
+    if (this.closed || info.active) return null
     this.closed = this.idle = true
     return { kind: 'end', sessionId: this.sessionId, ts: info.lastActivity, reason: 'idle' }
   }

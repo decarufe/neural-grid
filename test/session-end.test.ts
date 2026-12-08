@@ -29,7 +29,7 @@ describe('fin de session et décision de permission (Copilot CLI)', () => {
 })
 
 describe('EndTracker', () => {
-  const info = (dormant: boolean, lastActivity = 1000) => ({ dormant, lastActivity })
+  const info = (dormant: boolean, lastActivity = 1000, active = !dormant) => ({ dormant, active, lastActivity })
 
   it('dormante : une seule fin idle, à la dernière activité', () => {
     const t = new EndTracker('s')
@@ -38,6 +38,12 @@ describe('EndTracker', () => {
   })
 
   it('active : rien', () => expect(new EndTracker('s').check(info(false))).toBeNull())
+
+  it('dormante mais encore ouverte (Copilot CLI verrouillé) : pas de fin, puis une fin quand le verrou expire', () => {
+    const t = new EndTracker('s')
+    expect(t.check(info(true, 1000, true))).toBeNull()
+    expect(t.check(info(true, 1000, false))).toEqual({ kind: 'end', sessionId: 's', ts: 1000, reason: 'idle' })
+  })
 
   it('après un shutdown, pas de fin idle', () => {
     const t = new EndTracker('s')

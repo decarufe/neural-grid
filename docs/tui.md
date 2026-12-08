@@ -100,7 +100,7 @@ Touche `f`, depuis la vue globale ou le détail. La surcouche liste dix types d'
 | ✦ Skills | `SKILL <nom> · explicite`, `· implicite`, `· lu (SKILL.md)` et l'outil Skill |
 | ▶ Interventions de l'utilisateur | `USER PROMPT RECEIVED`, questions de l'agent (`ask_user`, `AskUserQuestion`), permission décidée par vous (`PERMISSION · accordée`, `· refusée`, `· annulée`) ; une permission accordée automatiquement n'apparaît pas |
 | ◎ Nouvelles sessions | `SESSION LINK …` |
-| ■ Fins de session | `SESSION END · fermée` (Copilot CLI, `session.shutdown`), `SESSION END · inactive` (aucune activité depuis 10 minutes : Claude Code et VS Code n'écrivent pas de fin), `TASK COMPLETE` / `TASK FAILED` |
+| ■ Fins de session | `SESSION END · fermée` (Copilot CLI, `session.shutdown`), `SESSION END · inactive` (aucune activité depuis 10 minutes : Claude Code et VS Code n'écrivent pas de fin ; un Copilot CLI encore ouvert n'en reçoit pas), `TASK COMPLETE` / `TASK FAILED` |
 | ◈ Sous-agents | `AGENT SPAWN` et `AGENT JOIN` |
 
 Le choix est écrit dans `config.json` (`display.logShow`) et gardé d'une exécution à l'autre. Quand un type est masqué, le titre du journal l'indique (`JOURNAL · toutes les sessions · filtre 8/10`, `JOURNAL RÉCENT … · filtre 8/10`, et `filtre : 8/10 types affichés` en tête de l'onglet Journal) ; un journal dont tout est masqué affiche `(aucun événement affiché · [f] filtre)`. Ouvrir le filtre ramène le journal combiné à la ligne la plus récente. Le filtre s'applique aux 2000 dernières lignes conservées : un filtre étroit peut donc montrer moins de lignes que `display.logKeep`. Le journal du dashboard n'est pas filtré.

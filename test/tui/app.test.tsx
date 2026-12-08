@@ -488,6 +488,17 @@ describe('App', () => {
     expect(lastFrame()).toContain('▸ Lignes conservées')
   })
 
+  it('terminal bas : le défilement du filtre du journal garde le type choisi visible', async () => {
+    const { lastFrame, stdin, stdout } = render(<App feed={fakeFeed()} onQuit={() => {}} />)
+    ;(stdout as unknown as { rows: number }).rows = 12
+    await tick()
+    stdin.write('f'); await tick()
+    for (let i = 0; i < 9; i++) { stdin.write('j'); await tick() }
+    expect(lastFrame()).toContain('▶ [x] ◈ Sous-agents (début et fin)')
+    for (let i = 0; i < 9; i++) { stdin.write('k'); await tick() }
+    expect(lastFrame()).toContain('▶ [x] ❯ Commandes')
+  })
+
   it('le pied du détail tient dans 80 colonnes, avec ou sans notifications, et garde l’aide et quitter', () => {
     const text = (unacked: number, width: number) => detailFooter(unacked, width).map((s) => s.text).join('')
     for (const unacked of [0, 3, 12]) {

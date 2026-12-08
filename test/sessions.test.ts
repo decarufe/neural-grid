@@ -607,6 +607,37 @@ describe("SessionManager : sessions Claude Code", () => {
     expect(events.filter((e) => e.kind === "end")).toEqual([expect.objectContaining({ sessionId: "sess-end", reason: "shutdown" })]);
   });
 
+  it("session Copilot CLI dormante mais encore ouverte (verrou) : pas de fin idle", async () => {
+    const copilotDir = mkdtempSync(join(tmpdir(), "ng-cop-"));
+    const dir = join(copilotDir, "session-state", "sess-open");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "events.jsonl");
+    writeFileSync(
+      file,
+      [
+        { type: "session.start", timestamp: "2026-12-02T10:00:00.000Z", data: { context: { cwd: "C:\\w\\demo" } } },
+        { type: "user.message", timestamp: "2026-12-02T10:00:01.000Z", data: {} },
+      ].map((o) => JSON.stringify(o)).join("\n") + "\n",
+    );
+    writeFileSync(join(dir, "inuse.4242.lock"), "");
+    const old = new Date(Date.now() - 20 * 60_000);
+    utimesSync(file, old, old);
+    const events: NeuralEvent[] = [];
+    let sessions: SessionInfo[] = [];
+    const m = new SessionManager(
+      { events: (e) => events.push(...e), sessions: (s) => (sessions = s), progress: () => {}, estimates: () => {} },
+      copilotDir,
+      DISABLED_ESTIMATOR,
+      [],
+      null,
+    );
+    await m["scan"]();
+    await m["poll"]();
+    await m["poll"]();
+    expect(sessions[0]).toMatchObject({ id: "sess-open", dormant: true, active: true });
+    expect(events.filter((e) => e.kind === "end")).toEqual([]);
+  });
+
   it("claude.enabled = false : aucune session Claude Code ; hasClaudeSessions suit les sessions cc: suivies", async () => {
     const { copilotDir, claudeDir } = fixture();
     let sessions: SessionInfo[] = [];
