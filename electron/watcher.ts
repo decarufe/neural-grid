@@ -28,6 +28,7 @@ import {
   type NormalizeContext,
 } from "./normalize";
 import { readSessionTodos, todosEventFromRaw } from "./todos";
+import { EndTracker } from "./sessionEnd";
 import { ProgressEstimator } from "./progress";
 import { buildEstimate, MissionTracker, parseObjective } from "./mission";
 import {
@@ -192,6 +193,8 @@ interface Tracked {
   /** dernière liste de todos lue dans session.db (JSON) ; null = jamais de todos dans la base */
   dbTodos: string | null;
   replayed: boolean;
+  /** fin de session : vue (`session.shutdown`) ou déduite quand la session devient dormante */
+  end: EndTracker;
 }
 
 export interface WatcherSink {
@@ -466,6 +469,7 @@ export class SessionManager {
       t.dbSig = "";
       t.dbTodos = null;
       t.replayed = false;
+      t.end = new EndTracker(t.info.id);
     }
     this.publishSessions();
   }
@@ -624,6 +628,7 @@ export class SessionManager {
             dbSig: "",
             dbTodos: null,
             replayed: false,
+            end: new EndTracker(id),
           };
           this.tracked.set(id, t);
         }
@@ -656,12 +661,14 @@ export class SessionManager {
   private async poll() {
     const out: NeuralEvent[] = [];
     for (const t of this.tracked.values()) {
+      const from = out.length;
       const lines = await t.tailer.readLines();
       if (t.cc) {
         const agentLines = await this.pollClaude(t, lines, out);
         if ((lines.length || agentLines) && t.replayed)
           t.info.lastActivity = Date.now();
         t.replayed = true;
+        this.checkEnd(t, out, from);
         continue;
       }
       for (const tl of lines) {
@@ -705,6 +712,7 @@ export class SessionManager {
       }
       if (lines.length && t.replayed) t.info.lastActivity = Date.now();
       t.replayed = true;
+      this.checkEnd(t, out, from);
       if (t.vsc) continue;
       await this.checkPlan(t);
       await this.checkObjective(t);
@@ -715,6 +723,16 @@ export class SessionManager {
       for (let i = 0; i < out.length; i += 400)
         this.sink.events(out.slice(i, i + 400));
     }
+  }
+
+  /**
+   * Fin de session : les événements de la session ajoutés à `out` depuis `from` passent par son EndTracker, puis une
+   * fin `idle` est ajoutée si elle vient de devenir dormante sans fin déjà vue.
+   */
+  private checkEnd(t: Tracked, out: NeuralEvent[], from: number) {
+    for (let i = from; i < out.length; i++) t.end.onEvent(out[i]);
+    const end = t.end.check(t.info);
+    if (end) out.push(end);
   }
 
   /**

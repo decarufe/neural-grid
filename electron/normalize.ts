@@ -12,6 +12,14 @@ export function projectName(cwd: string): string {
   return parts[parts.length - 1] || cwd || 'session'
 }
 
+/** Décision d'une permission Copilot (`approved…`, `denied…`, `cancelled`), ou undefined si inconnue. */
+function permissionDecision(kind: unknown): 'approved' | 'denied' | 'cancelled' | undefined {
+  if (typeof kind !== 'string') return undefined
+  if (kind.startsWith('approved')) return 'approved'
+  if (kind.startsWith('denied')) return 'denied'
+  return kind === 'cancelled' ? 'cancelled' : undefined
+}
+
 export interface NormalizeContext {
   sessionId: string
   mcpServers: string[]
@@ -46,11 +54,21 @@ export function normalize(raw: Raw, ctx: NormalizeContext): NeuralEvent | null {
     case 'session.model_change':
       if (!d.newModel) return null
       return { kind: 'model', sessionId, ts, model: String(d.newModel), effort: d.reasoningEffort ? String(d.reasoningEffort) : undefined }
+    case 'session.shutdown':
+      // Rien de `data` n'est lu : seul le type d'événement marque la fin.
+      return { kind: 'end', sessionId, ts, reason: 'shutdown' }
     case 'permission.requested':
     case 'permission.completed': {
       const requestId = String(d.requestId ?? '')
       if (!requestId) return null
-      return { kind: 'wait', sessionId, ts, phase: raw.type === 'permission.requested' ? 'start' : 'end', reason: 'permission', requestId }
+      if (raw.type === 'permission.requested') return { kind: 'wait', sessionId, ts, phase: 'start', reason: 'permission', requestId }
+      // Seuls le type de décision (`result.kind`) et sa source (`decisionSource`) sont lus.
+      const decision = permissionDecision(d.result?.kind)
+      return {
+        kind: 'wait', sessionId, ts, phase: 'end', reason: 'permission', requestId,
+        ...(decision ? { decision } : {}),
+        ...(d.decisionSource === 'human_response' ? { byUser: true as const } : {})
+      }
     }
     case 'session.task_complete':
       return { kind: 'done', sessionId, ts, success: d.success !== false }

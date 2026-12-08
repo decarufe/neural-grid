@@ -201,7 +201,7 @@ export class DemoEngine {
       })
       sim.waits = sim.waits.filter((w) => {
         if (this.t < w.endAt) return true
-        out.push({ kind: 'wait', sessionId: sim.info.id, ts: this.t, phase: 'end', reason: 'permission', requestId: w.requestId })
+        out.push({ kind: 'wait', sessionId: sim.info.id, ts: this.t, phase: 'end', reason: 'permission', requestId: w.requestId, decision: 'approved', byUser: true })
         return false
       })
       if (sim.agent && this.t > sim.agent.until) {
@@ -219,6 +219,7 @@ export class DemoEngine {
     this.sims = this.sims.filter((s) => !s.finishedAt || this.t - s.finishedAt < 45_000)
     for (const s of this.sims) if (s.finishedAt && !s.info.dormant && this.t - s.finishedAt > 15_000) {
       s.info.dormant = true
+      out.push({ kind: 'end', sessionId: s.info.id, ts: this.t, reason: 'shutdown' })
       this.publishSessions()
     }
     const live = this.sims.filter((s) => !s.finishedAt).length

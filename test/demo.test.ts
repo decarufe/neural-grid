@@ -92,4 +92,19 @@ describe('démo : rythme proche du réel', () => {
     expect(thinks.length).toBeGreaterThan(0)
     for (const t of thinks) expect(t.ts - t.start).toBeGreaterThanOrEqual(9000)
   })
+  it('une session terminée se ferme (une seule fin shutdown, après done) ; une permission est accordée par l’utilisateur', () => {
+    const events = run(7, 3_600_000)
+    // la fermeture suit la fin de 15 s simulées (150 s réelles) : seules les sessions terminées assez tôt sont vérifiées
+    const last = Math.max(...events.map((e) => e.ts))
+    const done = events.filter((e) => e.kind === 'done' && e.ts < last - 300_000)
+    expect(done.length).toBeGreaterThan(0)
+    for (const d of done) {
+      const ends = events.filter((e) => e.kind === 'end' && e.sessionId === d.sessionId)
+      expect(ends).toEqual([expect.objectContaining({ reason: 'shutdown' })])
+      expect(ends[0].ts).toBeGreaterThanOrEqual(d.ts)
+    }
+    const granted = events.filter((e) => e.kind === 'wait' && e.phase === 'end')
+    expect(granted.length).toBeGreaterThan(0)
+    for (const w of granted) expect(w).toMatchObject({ decision: 'approved', byUser: true })
+  })
 })

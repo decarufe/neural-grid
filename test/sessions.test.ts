@@ -542,6 +542,62 @@ describe("SessionManager : sessions Claude Code", () => {
     expect(totals(events)).toEqual(before);
   });
 
+  it("session Claude Code dormante : une seule fin idle, à la dernière activité, même après resend", async () => {
+    const { copilotDir, claudeDir } = fixture();
+    const old = new Date(Date.now() - 20 * 60_000);
+    utimesSync(join(claudeDir, "projects", "C--w-demo", "s1.jsonl"), old, old);
+    const events: NeuralEvent[] = [];
+    let sessions: SessionInfo[] = [];
+    const m = new SessionManager(
+      { events: (e) => events.push(...e), sessions: (s) => (sessions = s), progress: () => {}, estimates: () => {} },
+      copilotDir,
+      DISABLED_ESTIMATOR,
+      [],
+      claudeDir,
+    );
+    await m["scan"]();
+    await m["poll"]();
+    await m["poll"]();
+    expect(sessions[0]).toMatchObject({ id: "cc:s1", dormant: true });
+    expect(events.filter((e) => e.kind === "end")).toEqual([
+      expect.objectContaining({ sessionId: "cc:s1", reason: "idle", ts: sessions[0].lastActivity }),
+    ]);
+    events.length = 0;
+    m.resend();
+    await m["poll"]();
+    await m["poll"]();
+    expect(events.filter((e) => e.kind === "end")).toHaveLength(1);
+  });
+
+  it("session Copilot CLI fermée (session.shutdown) puis dormante : une seule fin, shutdown", async () => {
+    const copilotDir = mkdtempSync(join(tmpdir(), "ng-cop-"));
+    const dir = join(copilotDir, "session-state", "sess-end");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "events.jsonl");
+    writeFileSync(
+      file,
+      [
+        { type: "session.start", timestamp: "2026-12-02T10:00:00.000Z", data: { context: { cwd: "C:\\w\\demo" } } },
+        { type: "user.message", timestamp: "2026-12-02T10:00:01.000Z", data: {} },
+        { type: "session.shutdown", timestamp: "2026-12-02T10:05:00.000Z", data: { shutdownType: "routine" } },
+      ].map((o) => JSON.stringify(o)).join("\n") + "\n",
+    );
+    const old = new Date(Date.now() - 20 * 60_000);
+    utimesSync(file, old, old);
+    const events: NeuralEvent[] = [];
+    const m = new SessionManager(
+      { events: (e) => events.push(...e), sessions: () => {}, progress: () => {}, estimates: () => {} },
+      copilotDir,
+      DISABLED_ESTIMATOR,
+      [],
+      null,
+    );
+    await m["scan"]();
+    await m["poll"]();
+    await m["poll"]();
+    expect(events.filter((e) => e.kind === "end")).toEqual([expect.objectContaining({ sessionId: "sess-end", reason: "shutdown" })]);
+  });
+
   it("claude.enabled = false : aucune session Claude Code ; hasClaudeSessions suit les sessions cc: suivies", async () => {
     const { copilotDir, claudeDir } = fixture();
     let sessions: SessionInfo[] = [];

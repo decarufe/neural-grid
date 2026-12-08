@@ -91,7 +91,21 @@ export type NeuralEvent =
     })
   | (Base & { kind: 'mode'; mode: SessionMode })
   /** La session attend une décision de l'utilisateur (permission à accorder) ; les questions passent par l'outil ask_user. */
-  | (Base & { kind: 'wait'; phase: 'start' | 'end'; reason: 'permission'; requestId: string })
+  | (Base & {
+      kind: 'wait'
+      phase: 'start' | 'end'
+      reason: 'permission'
+      requestId: string
+      /** fin seulement : décision prise (approuvée, refusée, annulée), si connue */
+      decision?: 'approved' | 'denied' | 'cancelled'
+      /** fin seulement : présent quand c'est l'utilisateur qui a décidé (pas une règle automatique) */
+      byUser?: true
+    })
+  /**
+   * Fin de session : `shutdown` = fermeture écrite par l'agent (Copilot CLI `session.shutdown`, démo) ; `idle` = aucune
+   * activité depuis `DORMANT_MS` (déduite, Claude Code et VS Code n'écrivent pas de fin).
+   */
+  | (Base & { kind: 'end'; reason: 'shutdown' | 'idle' })
   /** Fin de tâche déclarée par l'agent. */
   | (Base & { kind: 'done'; success: boolean })
   /** Instantané complet de la liste de todos de l'agent : le dernier remplace le précédent. */
