@@ -18,6 +18,8 @@ export const CATEGORY_ICON: Record<Category, string> = {
   command: '❯', edit: '✎', read: '◉', skill: '✦', mcp: '⬡', subagent: '◈', web: '⌁', system: '·'
 }
 
+const PERMISSION_TEXT = { approved: 'accordée', denied: 'refusée', cancelled: 'annulée' } as const
+
 /** Texte d'un événement, ou null s'il n'apparaît pas dans le journal (tours, todos, fin d'outil réussie…). */
 export function describeEvent(e: NeuralEvent): EventText | null {
   const t = (icon: string, tone: Tone, text: string, error = false): EventText => ({ icon, tone, text, error })
@@ -25,7 +27,17 @@ export function describeEvent(e: NeuralEvent): EventText | null {
     case 'session': return t('◎', 'link', `SESSION LINK ${e.project} ${e.version ? 'v' + e.version : ''}`)
     case 'model': return t('◆', 'model', `MODEL ⇒ ${e.model}${e.effort ? ' [' + e.effort + ']' : ''}`)
     case 'user': return t('▶', 'user', 'USER PROMPT RECEIVED')
-    case 'usage': return t('¤', 'credit', `${e.model} · in ${fmt(e.input)} · out ${fmt(e.output)} · ${(e.nanoAiu / 1e9).toFixed(2)} AIU`)
+    case 'usage': {
+      const cache = e.cacheRead > 0 ? ` · cache ${fmt(e.cacheRead)}` : ''
+      const aiu = e.nanoAiu > 0 ? ` · ${(e.nanoAiu / 1e9).toFixed(2)} AIU` : ''
+      return t('¤', 'credit', `${e.model} · in ${fmt(e.input)} · out ${fmt(e.output)}${cache}${aiu}`)
+    }
+    case 'end': return t('■', 'link', `SESSION END · ${e.reason === 'shutdown' ? 'fermée' : 'inactive'}`)
+    case 'done': return e.success ? t('✔', 'link', 'TASK COMPLETE') : t('✗', 'link', 'TASK FAILED', true)
+    case 'wait':
+      // seule une décision prise par l'utilisateur est une intervention ; une approbation automatique n'apparaît pas
+      if (e.phase !== 'end' || !e.byUser) return null
+      return t('▶', 'user', `PERMISSION · ${e.decision ? PERMISSION_TEXT[e.decision] : 'répondue'}`)
     case 'checkpoint': return t('⧗', 'credit', `CHECKPOINT ${(e.totalNanoAiu / 1e9).toFixed(2)} AIU · +${e.linesAdded}/-${e.linesRemoved}`)
     case 'subagent': return t('◈', 'agent', `AGENT ${e.phase === 'start' ? 'SPAWN' : 'JOIN'} ${e.name}${e.model ? ' · ' + e.model : ''}`)
     case 'skill': return t('✦', 'skill', `SKILL ${e.name} · ${e.trigger === 'user' ? 'explicite' : 'implicite'}`)
