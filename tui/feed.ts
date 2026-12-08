@@ -27,6 +27,7 @@ import { AlertManager, type AlertView, type WaitReason } from "../src/alerts";
 import { defaultSettings, EVENT_BY_ID, SettingsStore, type Settings } from "../src/settings";
 import { NotificationCenter, type Notice } from "../src/notifications";
 import { describeEvent, type EventText } from "../src/event-text";
+import { LOG_KINDS, logKind, type LogKind } from "../src/log-filter";
 import type { ClaudeMode } from "../src/cost";
 import { DEFAULT_PRICING, type Pricing } from "../shared/pricing";
 import { loadPricing, neuralHome, watchPricing } from "../electron/pricing";
@@ -90,6 +91,8 @@ export interface EventLine {
   sessionId: string;
   text: EventText;
   event?: NeuralEvent;
+  /** type de journal (filtre de la touche f) ; null ou absent : toujours affichée */
+  kind?: LogKind | null;
 }
 
 export interface FeedSnapshot {
@@ -113,9 +116,12 @@ export interface FeedSnapshot {
   configFile: string;
   /** d'où viennent les sessions (affiché quand la liste est vide) */
   source: { home: string; retentionMin: number; claudeRoot: string | null };
-  /** lignes ajoutées au journal depuis le démarrage : monotone, non borné par EVENT_RING */
+  /**
+   * lignes visibles (selon `display.logShow`) ajoutées au journal depuis le démarrage : non borné par EVENT_RING,
+   * monotone tant que le filtre ne change pas
+   */
   eventSeq: number;
-  /** lignes du journal, les plus récentes à la fin */
+  /** lignes du journal visibles selon `display.logShow`, les plus récentes à la fin ; `limit` s'applique après le filtre */
   events(sessionId?: string, limit?: number): EventLine[];
 }
 
@@ -141,7 +147,11 @@ export class Feed {
   private readonly notices = new NotificationCenter();
   private readonly alerts: AlertManager;
   private ring: EventLine[] = [];
-  private eventSeq = 0;
+  /** lignes ajoutées depuis le démarrage, par type de journal (`other` : sans type) */
+  private seqByKind: Record<LogKind | "other", number> = {
+    other: 0,
+    ...(Object.fromEntries(LOG_KINDS.map((k) => [k, 0])) as Record<LogKind, number>),
+  };
   private live: Source | null = null;
   private demo: Source | null = null;
   private sys: SysMonitor | null = null;
@@ -362,8 +372,10 @@ export class Feed {
   }
 
   snapshot(): FeedSnapshot {
-    const ring = this.ring;
     const e = this.effective;
+    const show = e.display.logShow;
+    const ring = this.ring.filter((l) => l.kind == null || show[l.kind]);
+    const seq = this.seqByKind;
     return {
       mode: this.current,
       store: this.store,
@@ -382,7 +394,7 @@ export class Feed {
         retentionMin: e.sessions.retentionMin,
         claudeRoot: e.claude.enabled ? this.claudeDir : null,
       },
-      eventSeq: this.eventSeq,
+      eventSeq: LOG_KINDS.reduce((n, k) => n + (show[k] ? seq[k] : 0), seq.other),
       events(sessionId?: string, limit?: number) {
         const list = sessionId
           ? ring.filter((l) => l.sessionId === sessionId)
@@ -529,8 +541,9 @@ export class Feed {
       this.alerts.onEvent(e);
       const text = describeEvent(e);
       if (text) {
-        this.ring.push({ ts: e.ts, sessionId: e.sessionId, text, event: e });
-        this.eventSeq++;
+        const kind = logKind(e);
+        this.ring.push({ ts: e.ts, sessionId: e.sessionId, text, event: e, kind });
+        this.seqByKind[kind ?? "other"]++;
       }
     }
     this.ring.sort((a, b) => a.ts - b.ts);

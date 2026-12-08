@@ -151,6 +151,35 @@ describe("Feed", () => {
     feed.stop();
   });
 
+  it("le filtre du journal masque les types désactivés ; eventSeq ne compte que les lignes visibles", () => {
+    const settings = sanitizeSettings({ display: { logShow: { command: false } } });
+    const { feed, live } = setup({ settings });
+    live.sink.events([tool("s1", "c1", 1000), { sessionId: "s1", ts: 2000, kind: "user" }]);
+    const s = feed.snapshot();
+    expect(s.events().map((l) => l.text.text)).toEqual(["USER PROMPT RECEIVED"]);
+    expect(s.eventSeq).toBe(1);
+    feed.updateSettings((st) => {
+      st.display.logShow.command = true;
+    });
+    expect(feed.snapshot().events().map((l) => l.text.text)).toEqual(["COMMAND pnpm test", "USER PROMPT RECEIVED"]);
+    expect(feed.snapshot().eventSeq).toBe(2);
+    feed.stop();
+  });
+
+  it("limit s’applique après le filtre ; chaque ligne porte son type", () => {
+    const settings = sanitizeSettings({ display: { logShow: { command: false } } });
+    const { feed, live } = setup({ settings });
+    live.sink.events([
+      tool("s1", "c1", 1000),
+      tool("s1", "c2", 2000),
+      { sessionId: "s1", ts: 3000, kind: "tool", phase: "start", callId: "r1", tool: "view", category: "read", group: "view", label: "a.ts" },
+      tool("s1", "c3", 4000),
+    ]);
+    expect(feed.snapshot().events(undefined, 1).map((l) => l.kind)).toEqual(["read"]);
+    expect(feed.snapshot().events("s1", 5).map((l) => l.kind)).toEqual(["read"]);
+    feed.stop();
+  });
+
   it("rejeu massif : un seul onChange par fenêtre et journal borné", () => {
     const { feed, live } = setup();
     const cb = vi.fn();

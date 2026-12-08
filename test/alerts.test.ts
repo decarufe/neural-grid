@@ -6,6 +6,7 @@ import { selectSessions } from '../electron/watcher'
 import { Store } from '../src/state'
 import { AlertManager, QUESTION_TOOLS, type AlertSink, type AlertView } from '../src/alerts'
 import { defaultSettings, EVENTS, nearestRetention, RETENTION_STEPS, retentionText, SettingsStore, sanitizeSettings, SOUND_IDS } from '../src/settings'
+import { allShown } from '../src/log-filter'
 import { PRESETS, soundDuration } from '../src/audio'
 
 describe('réglages', () => {
@@ -50,9 +51,9 @@ describe('réglages', () => {
     expect(sanitizeSettings({ content: { toolsTab: 3 } }).content.toolsTab).toBe('tools')
   })
   it('display : chartRows auto ou 2..16, liens activés par défaut, logKeep 100..2000, ganttLayout activités ou couloirs', () => {
-    expect(defaultSettings().display).toEqual({ chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4 })
-    expect(sanitizeSettings({ display: { chartRows: 40, links: 'x', logKeep: 5000 } }).display).toEqual({ chartRows: 16, links: true, logKeep: 2000, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4 })
-    expect(sanitizeSettings({ display: { chartRows: 1.6, links: false, logKeep: 30 } }).display).toEqual({ chartRows: 2, links: false, logKeep: 100, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4 })
+    expect(defaultSettings().display).toEqual({ chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4, logShow: allShown() })
+    expect(sanitizeSettings({ display: { chartRows: 40, links: 'x', logKeep: 5000 } }).display).toEqual({ chartRows: 16, links: true, logKeep: 2000, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4, logShow: allShown() })
+    expect(sanitizeSettings({ display: { chartRows: 1.6, links: false, logKeep: 30 } }).display).toEqual({ chartRows: 2, links: false, logKeep: 100, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4, logShow: allShown() })
     expect(sanitizeSettings({ display: { ganttLayout: 'lanes' } }).display.ganttLayout).toBe('lanes')
     expect(sanitizeSettings({ display: { ganttLayout: 'diagonale' } }).display.ganttLayout).toBe('activities')
     expect(sanitizeSettings({ display: { logKeep: 740 } }).display.logKeep).toBe(700)

@@ -12,7 +12,8 @@ import {
   type WatcherSink,
 } from "../electron/watcher";
 import { ModelEstimator } from "../electron/estimator";
-import { sanitizeSettings, setSessionsTracked } from "../src/settings";
+import { defaultSettings, sanitizeSettings, setSessionsTracked } from "../src/settings";
+import { allShown } from "../src/log-filter";
 import { AlertManager } from "../src/alerts";
 import { Store } from "../src/state";
 import { SettingsStore } from "../src/settings";
@@ -153,6 +154,14 @@ describe("choix des sessions à suivre", () => {
       online: true,
     });
   });
+  it("sanitizeSettings : display.logShow par défaut tout affiché ; valeurs invalides → true", () => {
+    expect(defaultSettings().display.logShow).toEqual(allShown());
+    expect(sanitizeSettings({ display: { logShow: { read: false, edit: "non", end: 0 } } }).display.logShow).toEqual({ ...allShown(), read: false });
+    expect(sanitizeSettings({ display: { logShow: "tout" } }).display.logShow).toEqual(allShown());
+    expect(sanitizeSettings({ display: { logShow: [false] } }).display.logShow).toEqual(allShown());
+    expect(sanitizeSettings({ display: { logShow: null } }).display.logShow).toEqual(allShown());
+  });
+
   it("setSessionsTracked : retirer masque et désépingle, suivre épingle et démasque", () => {
     const s = sanitizeSettings({
       sessions: { pinned: ["a", "b"], hidden: ["c"] },

@@ -1,5 +1,6 @@
 import type { Category } from '../shared/types'
 import { UNITS, type Unit } from './cost'
+import { allShown, LOG_KINDS, type LogShow } from './log-filter'
 import { diffSettings, type PatchOp } from './settings-patch'
 
 // ---------- événements sonores ----------
@@ -194,6 +195,8 @@ export interface Settings {
     ganttWindowMin: GanttWindow
     /** nombre de repères verticaux du Gantt (0..10), qui partagent la fenêtre en parts égales */
     ganttMarks: number
+    /** types d'événements affichés dans les journaux de la TUI (touche f) */
+    logShow: LogShow
   }
   commands: {
     /** vue d'une commande (texte complet et sortie lus à l'ouverture) ; désactivée : aucune lecture de transcript */
@@ -256,7 +259,7 @@ export function defaultSettings(): Settings {
     ai: { estimate: true },
     claude: { enabled: true, mode: 'auto', online: true },
     cost: { unit: 'aiu' },
-    display: { chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4 },
+    display: { chartRows: 'auto', links: true, logKeep: 500, ganttLayout: 'activities', ganttWindowMin: 5, ganttMarks: 4, logShow: allShown() },
     commands: { details: true, maxLines: 200, stop: true }
   }
 }
@@ -379,6 +382,8 @@ export function sanitizeSettings(raw: unknown): Settings {
   s.display.logKeep = typeof dp.logKeep === 'number' && Number.isFinite(dp.logKeep) ? clamp(Math.round(dp.logKeep / 100) * 100, 100, 2000) : s.display.logKeep
   s.display.ganttLayout = dp.ganttLayout === 'lanes' ? 'lanes' : 'activities'
   s.display.ganttWindowMin = (GANTT_WINDOWS as readonly unknown[]).includes(dp.ganttWindowMin) ? (dp.ganttWindowMin as GanttWindow) : s.display.ganttWindowMin
+  const ls = obj(dp.logShow)
+  for (const k of LOG_KINDS) s.display.logShow[k] = bool(ls[k], true)
   s.display.ganttMarks = typeof dp.ganttMarks === 'number' && Number.isFinite(dp.ganttMarks) ? clamp(Math.round(dp.ganttMarks), 0, 10) : s.display.ganttMarks
 
   const cm = obj(r.commands)
