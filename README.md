@@ -95,7 +95,7 @@ Les réglages sont enregistrés dans `~/.neural-grid/config.json`.
 
 ## Vos données
 
-La TUI lit les journaux locaux des agents sans jamais les modifier, et n'en garde que des métadonnées : noms d'outils, chemins, commandes tronquées, compteurs. Le texte de vos conversations n'est ni gardé ni envoyé. La TUI n'ouvre aucun port.
+La TUI lit les journaux locaux des agents sans jamais les modifier, et n'en garde que des métadonnées : noms d'outils, chemins, commandes (4 000 caractères au plus par appel, en mémoire seulement), compteurs. Le texte de vos conversations n'est ni gardé ni envoyé. La TUI n'ouvre aucun port.
 
 Seuls deux usages sortent de la machine :
 

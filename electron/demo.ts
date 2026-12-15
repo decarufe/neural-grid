@@ -1,7 +1,7 @@
 import type { Category, EstimateInfo, NeuralEvent, ProgressInfo, SessionInfo } from '../shared/types'
 import { sourceOf } from '../shared/types'
 import type { WatcherSink } from './watcher'
-import { classifyRun } from './classify'
+import { classifyTool } from './classify'
 
 /** Durée simulée (ms) d'une commande de compilation ou de tests, selon sa famille. */
 const RUN_DURATION: Record<string, [number, number]> = {
@@ -39,7 +39,7 @@ const PROFILES: Profile[] = [
     files: ['src/routes/orbit.ts', 'src/db/schema.ts', 'src/auth/jwt.ts', 'test/orbit.spec.ts', 'README.md'],
     skills: ['test-driven-development', 'systematic-debugging'],
     mcp: [['context7', ['resolve-library-id', 'query-docs']], ['github-mcp-server', ['search_code', 'get_file_contents']]],
-    commands: ['npm test', 'npm run build', 'git status', 'npx tsc --noEmit', 'npm run lint', 'npm run test:integration'],
+    commands: ['npm test', 'npm run build', 'git status', 'npx tsc --noEmit && npm run lint && npm test -- --reporter=dot | tail -20', 'npm run lint', 'npm run test:integration'],
     plan: ['Analyser les routes existantes', 'Concevoir le schéma', 'Implémenter /orbit', 'Sécuriser par JWT', 'Écrire les tests', 'Documenter l\'API']
   },
   {
@@ -59,7 +59,7 @@ const PROFILES: Profile[] = [
     files: ['ingest/pipeline.py', 'ingest/parsers/jsonl.py', 'tests/test_pipeline.py', 'pyproject.toml'],
     skills: ['writing-plans', 'verification-before-completion'],
     mcp: [['sequentialthinking', ['sequentialthinking']], ['azure-devops', ['wit_get_work_item', 'repo_list_pull_requests']]],
-    commands: ['pytest -q', 'ruff check .', 'python -m ingest --dry-run', 'git log -5 --oneline', 'pytest tests/system -q', 'python -m compileall ingest'],
+    commands: ['pytest -q', 'ruff check .', 'python -m ingest --dry-run', 'git fetch --prune; git log -5 --oneline; git diff --stat origin/main', 'pytest tests/system -q', 'python -m compileall ingest'],
     plan: ['Lire le ticket ADO', 'Planifier le pipeline', 'Parser JSONL', 'Gestion des erreurs', 'Tests pytest', 'Validation finale']
   }
 ]
@@ -260,8 +260,8 @@ export class DemoEngine {
   private tool(sim: Sim, out: NeuralEvent[], category: Category, group: string, label: string, tool: string, files?: string[], agentId?: string, durMs?: number, skill?: string) {
     const callId = `${sim.info.id}-c${sim.callSeq++}`
     const model = agentId ? sim.p.models[sim.p.models.length - 1] : sim.model
-    const run = category === 'command' ? classifyRun(label) : undefined
-    const e: NeuralEvent = { kind: 'tool', sessionId: sim.info.id, ts: this.t, phase: 'start', callId, tool, category, group, label, files, run, agentId, model, ...(skill ? { skill } : {}) }
+    const { run, commands } = category === 'command' ? classifyTool(tool, { command: label }) : {}
+    const e: NeuralEvent = { kind: 'tool', sessionId: sim.info.id, ts: this.t, phase: 'start', callId, tool, category, group, label, commands, files, run, agentId, model, ...(skill ? { skill } : {}) }
     out.push(e)
     const [lo, hi] = run ? RUN_DURATION[run] : category === 'command' ? [1500, 6000] : category === 'subagent' ? [6000, 12000] : [250, 1800]
     const dur = durMs ?? rnd(lo, hi)

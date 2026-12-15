@@ -20,6 +20,13 @@ describe('formats et texte des événements', () => {
     expect(describeEvent({ ...view, phase: 'start' })).toMatchObject({ icon: '✦', tone: 'skill', text: 'SKILL tdd · lu (SKILL.md)' })
   })
 
+  it('describeEvent : commandes d’un appel, une par ligne au début, sur une seule ligne en échec', () => {
+    const tool = { kind: 'tool' as const, sessionId: 's', ts: 0, callId: 'c', tool: 'bash', category: 'command' as const, group: 'bash', label: 'cd a && b; c', commands: ['cd a', '&& b', 'c'] }
+    expect(describeEvent({ ...tool, phase: 'start' })).toMatchObject({ text: 'COMMAND cd a && b; c', lines: ['COMMAND cd a', '        && b', '        c'] })
+    expect(describeEvent({ ...tool, phase: 'end', success: false })).toMatchObject({ text: 'FAIL bash cd a && b; c', lines: ['FAIL bash cd a && b ; c'] })
+    expect(describeEvent({ ...tool, commands: undefined, phase: 'start' })?.lines).toBeUndefined()
+  })
+
   it('describeEvent : fin de session, fin de tâche, permission décidée par l’utilisateur, usage', () => {
     const b = { sessionId: 's', ts: 0 }
     expect(describeEvent({ ...b, kind: 'end', reason: 'shutdown' })).toEqual({ icon: '■', tone: 'link', text: 'SESSION END · fermée', error: false })

@@ -1,10 +1,13 @@
 import type { Category, RunKind } from '../shared/types'
 import { isAbsolutePath } from '../shared/links'
+import { splitCommands } from './splitCommand'
 
 export interface Classified {
   category: Category
   group: string
   label: string
+  /** Commandes du shell, une par entrée ; absent quand `label` les dit déjà en entier (voir `splitCommands`) */
+  commands?: string[]
   files?: string[]
   /** Fichier principal de l'appel, tel que donné par l'outil (peut être relatif ; voir `withPaths`) */
   path?: string
@@ -204,7 +207,10 @@ export function classifyTool(toolName: string, args: unknown, mcpServers: string
   if (COMMAND.test(name)) {
     const cmd = str(a.command) ?? str(a.cmd) ?? str(a.input) ?? ''
     const run = classifyRun(cmd)
-    return { category: 'command', group: name.toLowerCase(), label: truncate(cmd || name), ...(run ? { run } : {}) }
+    const label = truncate(cmd || name)
+    const commands = splitCommands(cmd, /powershell|pwsh/i.test(name))
+    const extra = commands.length > 1 || (commands.length === 1 && commands[0] !== label)
+    return { category: 'command', group: name.toLowerCase(), label, ...(extra ? { commands } : {}), ...(run ? { run } : {}) }
   }
   if (COMMAND_AUX.test(name)) {
     return { category: 'command', group: name.replace(/^(read|stop|list)_/i, '').toLowerCase(), label: name }

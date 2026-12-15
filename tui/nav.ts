@@ -22,7 +22,7 @@ export interface NavState {
   cmdId: string | null
   /** vue globale : ce qui reçoit ↑↓ et PgPréc/PgSuiv */
   focus: 'sessions' | 'log'
-  /** lignes du journal combiné au-dessus de la plus récente */
+  /** entrées du journal combiné au-dessus de la plus récente */
   logScroll: number
   /** numéro de séquence du journal quand le défilement a commencé ; 0 si logScroll === 0 */
   logSeq: number
@@ -30,10 +30,22 @@ export interface NavState {
   chart: ChartView
 }
 
+/** Pages du journal combiné, en entrées : une entrée peut prendre plusieurs lignes de terminal. */
+export interface LogPages {
+  /** entrées visibles : un PgPréc avance d'autant vers le plus ancien */
+  older: number
+  /** entrées de la page juste au-dessus : un PgSuiv */
+  newer: number
+  /** entrées de la page la plus ancienne : borne du défilement */
+  oldest: number
+}
+
 /** Contexte du journal combiné : séquence courante du Feed et hauteur visible (une page). */
 export interface LogCtx {
   logSeq: number
   logPage: number
+  /** journal combiné ; absent : une ligne par entrée, donc `logPage` partout */
+  logPages?: LogPages
   /** liste des commandes : nombre de lignes sélectionnables (en cours + terminées) */
   cmdCount?: number
 }
@@ -80,13 +92,14 @@ function moveLog(state: NavState, logScroll: number, ctx: LogCtx): NavState {
 const blurLog = (state: NavState): NavState => ({ ...state, focus: 'sessions', logScroll: 0, logSeq: 0 })
 
 /**
- * Borne le défilement du journal à la page la plus ancienne (`logLen` lignes, dont les nouvelles depuis le début du
+ * Borne le défilement du journal à la page la plus ancienne (`logLen` entrées, dont les nouvelles depuis le début du
  * défilement). Reste en mode défilé (au moins 1) tant que le journal dépasse une page.
  */
 export function clampLogScroll(state: NavState, ctx: LogCtx, logLen: number): NavState {
   if (state.logScroll === 0) return state
   const fresh = Math.max(0, ctx.logSeq - state.logSeq)
-  const max = logLen <= ctx.logPage ? 0 : Math.max(1, logLen - ctx.logPage - fresh)
+  const page = ctx.logPages?.oldest ?? ctx.logPage
+  const max = logLen <= page ? 0 : Math.max(1, logLen - page - fresh)
   if (state.logScroll <= max) return state
   return max === 0 ? { ...state, logScroll: 0, logSeq: 0 } : { ...state, logScroll: max }
 }
@@ -149,7 +162,7 @@ export function navReduce(state: NavState, action: NavAction, rows: SessionRow[]
       return { ...state, screen: { ...state.screen, tab }, scroll: 0 }
     }
     case 'page': {
-      if (logOn) return moveLog(state, state.logScroll - action.dir * ctx.logPage, ctx)
+      if (logOn) return moveLog(state, state.logScroll - action.dir * ((action.dir < 0 ? ctx.logPages?.older : ctx.logPages?.newer) ?? ctx.logPage), ctx)
       const scroll = Math.max(0, state.scroll + action.dir * ctx.logPage)
       return !scrolling || scroll === state.scroll ? state : { ...state, scroll }
     }

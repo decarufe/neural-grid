@@ -737,12 +737,12 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     await tick()
     expect(lastFrame()).toContain('▶ JOURNAL')
     expect(lastFrame()).toContain('[Tab] sessions')
-    expect(lastFrame()).toMatch(/lignes 1–\d+ \/ 80/)
+    expect(lastFrame()).toMatch(/entrées 1–\d+ \/ 80/)
     stdin.write('\u001B[A')
     await tick()
     expect(lastFrame()).not.toContain('evt-79.')
     expect(lastFrame()).toContain('evt-78.')
-    expect(lastFrame()).toMatch(/lignes 2–\d+ \/ 80/)
+    expect(lastFrame()).toMatch(/entrées 2–\d+ \/ 80/)
     // trois lignes arrivent : la vue ne bouge pas, l'indicateur les signale
     for (let i = 80; i < 83; i++) lines.push({ ts: now + i, sessionId: 'alpha-svc', text: { icon: '·', tone: 'system' as const, text: `evt-${i}.`, error: false } })
     snap.eventSeq = lines.length
@@ -751,7 +751,7 @@ describe('App : sessions qui vont et viennent, hauteur', () => {
     expect(lastFrame()).toContain('evt-78.')
     expect(lastFrame()).not.toContain('evt-79.')
     expect(lastFrame()).toContain('+3 nouvelles')
-    expect(lastFrame()).toMatch(/lignes 5–\d+ \/ 83/)
+    expect(lastFrame()).toMatch(/entrées 5–\d+ \/ 83/)
     stdin.write('\u001B[5~')
     await tick()
     expect(lastFrame()).not.toContain('evt-78.')

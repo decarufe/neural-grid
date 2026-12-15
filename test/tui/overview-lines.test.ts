@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bar, lineWidth, optionalColumns } from "../../tui/ui/lines";
-import { claudeGaugeLine, footerLine, logPageSize, logView, overviewLines, tokenGraph } from "../../tui/ui/overview-lines";
+import { claudeGaugeLine, footerLine, logPageSize, logPages, logView, overviewLines, tokenGraph } from "../../tui/ui/overview-lines";
 import type { ClaudeUsageView } from "../../shared/types";
 import { flat, graphRows, NOW, overview, row, SERIES, skill, text } from "./fixtures";
 import { NO_SKILL } from "../../src/state";
@@ -476,7 +476,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     const title = lines[t.findIndex((l) => l.startsWith("JOURNAL · toutes les sessions"))];
     expect(title.map((s) => s.text).join("")).toBe("JOURNAL · toutes les sessions  Tab journal");
     expect(title[title.length - 1]).toMatchObject({ text: "  Tab journal", dim: true });
-    expect(t.some((l) => l.includes("lignes "))).toBe(false);
+    expect(t.some((l) => l.includes("entrées "))).toBe(false);
     expect(t[t.length - 1]).toContain("[Tab] journal");
     expect(t.some((l) => l.includes("ligne 59"))).toBe(true);
   });
@@ -486,7 +486,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     const lines = overviewLines(vm, 100, "web", 30, { focused: true, offset: 11, fresh: 3 });
     const text = lines.map((l) => l.map((s) => s.text).join(""));
     expect(text.some((t) => t.startsWith("▶ JOURNAL · toutes les sessions") && t.includes("↑↓ PgPréc PgSuiv · Tab sessions"))).toBe(true);
-    expect(text.some((t) => /lignes 12–\d+ \/ 60/.test(t) && t.includes("+3 nouvelles"))).toBe(true);
+    expect(text.some((t) => /entrées 12–\d+ \/ 60/.test(t) && t.includes("+3 nouvelles"))).toBe(true);
     expect(text.some((t) => t.includes("ligne 48"))).toBe(true); // 60 - 1 - 11
     expect(text.some((t) => t.includes("ligne 59"))).toBe(false);
     expect(lines).toHaveLength(30);
@@ -495,7 +495,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     expect(text[text.length - 1]).toContain("[Tab] sessions");
     // l'indicateur couvre exactement les lignes affichées
     const page = logPageSize(vm, 100, 30);
-    expect(text.some((t) => t.includes(`lignes 12–${11 + page} / 60`))).toBe(true);
+    expect(text.some((t) => t.includes(`entrées 12–${11 + page} / 60`))).toBe(true);
     expect(text.filter((t) => /^\d\d:\d\d:\d\d  web-ui/.test(t))).toHaveLength(page);
   });
 
@@ -511,7 +511,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     const t = flat(lines);
     const title = t.find((l) => l.startsWith("▶ JOURNAL"))!;
     expect([...title].length).toBeLessThanOrEqual(60);
-    expect(title).toMatch(/lignes 21–\d+ \/ 60/);
+    expect(title).toMatch(/entrées 21–\d+ \/ 60/);
     expect(title).toContain("+7 nouvelles");
     expect(logPageSize(vm, 60, 12)).toBeGreaterThanOrEqual(1);
   });
@@ -520,7 +520,7 @@ describe("consommation, graphiques, skills et journal combiné", () => {
     const vm = overview({ log: LOG60, logSeq: 60 });
     const page = logPageSize(vm, 100, 30);
     const t = flat(overviewLines(vm, 100, "web", 30, { focused: true, offset: 999, fresh: 0 }));
-    expect(t.some((l) => l.includes(`lignes ${61 - page}–60 / 60`))).toBe(true);
+    expect(t.some((l) => l.includes(`entrées ${61 - page}–60 / 60`))).toBe(true);
     expect(t.some((l) => l.endsWith("ligne 0"))).toBe(true);
   });
 
@@ -680,3 +680,46 @@ describe("graphique des tokens plus haut", () => {
     expect(narrow).toContain("[q] quitter");
   });
 })
+
+describe("journal combiné : entrées de plusieurs commandes", () => {
+  /** `n` entrées de `h` lignes, la plus récente à la fin */
+  const tall = (n: number, h: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      ...overview().log[1],
+      text: { icon: "❯", tone: "command" as const, text: `COMMAND e${i}`, error: false, lines: Array.from({ length: h }, (_, k) => (k ? `        && e${i}.${k}` : `COMMAND e${i}.0`)) },
+    }));
+  const VIEW = { focused: true, fresh: 0 };
+
+  it("une commande par ligne, seule la première porte l'heure et la session", () => {
+    const t = flat(overviewLines(overview({ log: tall(1, 3) }), 100, "web", 40));
+    const at = t.findIndex((l) => l.includes("COMMAND e0.0"));
+    expect(t[at]).toContain("web-ui");
+    const col = t[at].indexOf("e0.0");
+    expect(t[at + 1]).toBe(" ".repeat(col) + "&& e0.1");
+    expect(t[at + 2]).toBe(" ".repeat(col) + "&& e0.2");
+  });
+
+  it("la hauteur reste respectée, l'entrée coupée en bas le signale", () => {
+    const vm = overview({ log: tall(20, 3), logSeq: 20 });
+    for (let h = 12; h <= 40; h++) expect(overviewLines(vm, 100, "web", h, { ...VIEW, offset: 0 })).toHaveLength(h);
+    const page = logPageSize(vm, 100, 30);
+    const t = flat(overviewLines(vm, 100, "web", 30, { ...VIEW, offset: 0 }));
+    expect(t.some((l) => l.includes(`entrées 1–${Math.ceil(page / 3)} / 20`))).toBe(true);
+    if (page % 3) expect(t.some((l) => l.includes("… +"))).toBe(true);
+  });
+
+  it("le décalage maximal montre entière l'entrée la plus ancienne", () => {
+    const vm = overview({ log: tall(20, 3), logSeq: 20 });
+    const t = flat(overviewLines(vm, 100, "web", 30, { ...VIEW, offset: 999 }));
+    expect(t.some((l) => l.includes("&& e0.2"))).toBe(true);
+    expect(t.some((l) => l.includes("–20 / 20"))).toBe(true);
+  });
+
+  it("logPages : entrées d'une page vers le plus ancien, vers le plus récent, et en fin de journal", () => {
+    const log = [...tall(10, 1), ...tall(10, 4)]; // les 10 plus récentes font 4 lignes
+    expect(logPages(log, 8, 0)).toEqual({ older: 2, newer: 1, oldest: 8 });
+    expect(logPages(log, 8, 10)).toEqual({ older: 8, newer: 2, oldest: 8 });
+    expect(logPages(log, 2, 0)).toEqual({ older: 1, newer: 1, oldest: 2 }); // entrée plus haute que la page
+    expect(logPages([], 8, 0)).toEqual({ older: 1, newer: 1, oldest: 0 });
+  });
+});

@@ -6,7 +6,7 @@ import type { Settings } from '../../src/settings'
 import { clampLogScroll, initialNav, navReduce, type LogCtx, type NavAction, type NavState } from '../nav'
 import { commandsKeyToCommand, configKeyToCommand, filterKeyToCommand, keyToCommand, stopKeyToCommand } from '../keys'
 import { detailVM, overviewVM, type SessionRow } from '../view-model'
-import { footerLine, logPageSize, logView, overviewLines } from './overview-lines'
+import { footerLine, logPageSize, logPages, logView, overviewLines } from './overview-lines'
 import { detailChartRows, detailHeader, logLines, summaryLines, toolsLines } from './detail-lines'
 import { helpLines, notificationLines } from './overlay-lines'
 import { CONFIG_ITEMS, configItemLine, configLines } from './config-lines'
@@ -312,7 +312,8 @@ export function App(props: { feed: FeedLike; clock?: () => number; onQuit: () =>
   }
 
   // Une page vaut la hauteur visible : le corps défilant (détail, surcouche) ou le journal de la vue globale.
-  logRef.current = { ctx: { logSeq: vm.logSeq, logPage: scrolls ? height : logPageSize(vm, width, termRows - 1), cmdCount: cmdFlat.length }, len: vm.log.length }
+  const logPage = scrolls ? height : logPageSize(vm, width, termRows - 1)
+  logRef.current = { ctx: { logSeq: vm.logSeq, logPage, ...(scrolls ? {} : { logPages: logPages(vm.log, logPage, logView(vm, view).offset) }), cmdCount: cmdFlat.length }, len: vm.log.length }
 
   let shown = body
   if (scrolls) {

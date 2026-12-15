@@ -11,6 +11,7 @@ import type { DetailTab } from '../nav'
 import { eventLink, type DetailVM } from '../view-model'
 import type { SubagentRow } from '../../src/derive'
 import { vscodeUrl } from '../../shared/links'
+import { logEntry } from './log-entry'
 import { bar, C, clipLine, compact, fit, fitStart, flexWidth, kv, lineWidth, pct, STATUS_STYLE, type Line, type Seg } from './lines'
 import { ganttGraph, type ChartView } from './gantt'
 import { tokenGraph } from './overview-lines'
@@ -189,7 +190,7 @@ export function summaryLines(vm: DetailVM, now: number, width = 80, chartRows = 
   else out.push([{ text: 'Aucun plan.md détecté — estimation par phases', color: C.label }])
 
   const filter = vm.logFilter ? ` · filtre ${vm.logFilter.shown}/${vm.logFilter.total}` : ''
-  out.push([], title('JOURNAL RÉCENT', 'Tab → Journal complet' + filter), ...logLines(vm, width, false).slice(0, RECENT_LOG))
+  out.push([], title('JOURNAL RÉCENT', 'Tab → Journal complet' + filter), ...logLines(vm, width, false, RECENT_LOG))
   return out
 }
 
@@ -252,14 +253,21 @@ export function toolsLines(vm: DetailVM, now: number, width = 80): Line[] {
   return out
 }
 
-/** Journal de la session, du plus récent au plus ancien ; `header` : rappel du filtre actif en tête (onglet Journal). */
-export function logLines(vm: DetailVM, width = 80, header = true): Line[] {
+/**
+ * Journal de la session, du plus récent au plus ancien, une commande par ligne ; `header` : rappel du filtre actif en
+ * tête (onglet Journal) ; `limit` : nombre de lignes au plus.
+ */
+export function logLines(vm: DetailVM, width = 80, header = true, limit = Infinity): Line[] {
   const f = vm.logFilter
   const head: Line[] = header && f ? [clipLine([{ text: `filtre : ${f.shown}/${f.total} types affichés  [f] modifier`, color: C.label }], width)] : []
   if (!vm.events.length) return [...head, [{ text: f ? 'Aucun événement affiché (filtre).' : 'Aucun événement.', color: C.label }]]
-  return [...head, ...[...vm.events].reverse().map((e): Line => clipLine([
-    { text: hms(e.ts) + ' ', color: C.label },
-    { text: e.text.icon + ' ', color: toneColor(e.text.tone) },
-    { text: e.text.text, color: e.text.error ? C.alert : toneColor(e.text.tone), link: eventLink(e.event) }
-  ], width))]
+  const out = head
+  for (const e of [...vm.events].reverse()) {
+    if (out.length >= limit) break
+    out.push(...logEntry([
+      { text: hms(e.ts) + ' ', color: C.label },
+      { text: e.text.icon + ' ', color: toneColor(e.text.tone) }
+    ], e.text, eventLink(e.event), width, limit - out.length))
+  }
+  return out
 }

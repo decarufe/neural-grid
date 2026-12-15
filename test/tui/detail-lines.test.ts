@@ -271,6 +271,18 @@ describe('pleine largeur', () => {
     expect(l).toMatch(/…  5s$/)
   })
 
+  it('journal : une commande par ligne ; le journal récent reste à 10 lignes', () => {
+    const e = ev('COMMAND a && b')
+    const many = { ...e, text: { ...e.text, lines: ['COMMAND a', '        && b', '        && c'] } }
+    const t = flat(logLines(detail({ events: [many] }), 100))
+    expect(t).toHaveLength(3)
+    expect(t[1]).toBe(' '.repeat(t[0].indexOf('a', t[0].indexOf('COMMAND'))) + '&& b')
+    const s = flat(summaryLines(detail({ events: Array(6).fill(many) }), NOW, 100))
+    const recent = s.slice(s.findIndex((l) => l.startsWith('JOURNAL RÉCENT')) + 1)
+    expect(recent).toHaveLength(10)
+    expect(recent[9]).toContain('… +2 lignes')
+  })
+
   it('le journal récent du résumé suit la largeur', () => {
     const vm = detail({ events: [ev('COMMAND ' + 'x'.repeat(150))] })
     for (const l of summaryLines(vm, NOW, 120)) expect(lineWidth(l)).toBeLessThanOrEqual(120)

@@ -6,14 +6,14 @@ import { CAT_COLOR, NO_SKILL } from "../../src/state";
 import { skillTokensText } from "../../src/skills";
 import { toneColor } from "../../src/event-text";
 import { excludedSessions, formatAmount, formatTotal, incompleteText, unitLabel, type Unit } from "../../src/cost";
-import type { NavState } from "../nav";
+import type { LogPages, NavState } from "../nav";
 import type { LogFilterInfo, LogLine, OverviewVM, SessionRow } from "../view-model";
 import { barChart, sparkline } from "./chart";
 import { ganttGraph, type ChartView } from "./gantt";
+import { entriesThatFit, logEntry } from "./log-entry";
 import {
   bar,
   C,
-  clipLine,
   compact,
   fit,
   kv,
@@ -295,6 +295,21 @@ export interface LogView {
   fresh: number;
 }
 
+/**
+ * Pages du journal combiné, en entrées entières (elles ont une hauteur variable) : celles visibles à partir de `offset`,
+ * celles de la page juste plus récente, et celles de la page la plus ancienne. `page` : hauteur en lignes de terminal.
+ */
+export function logPages(log: LogLine[], page: number, offset: number): LogPages {
+  const n = log.length;
+  const texts = log.map((l) => l.text);
+  const top = Math.max(0, n - offset); // les entrées `texts[top…]` sont plus récentes que la page affichée
+  return {
+    older: Math.max(1, entriesThatFit(texts.slice(0, top).reverse(), page)),
+    newer: Math.max(1, entriesThatFit(texts.slice(top), page)),
+    oldest: entriesThatFit(texts, page),
+  };
+}
+
 const LOG_TITLE = "JOURNAL · toutes les sessions";
 
 /**
@@ -325,35 +340,40 @@ function logTitle(view: LogView | undefined, position: string, width: number, fi
 }
 
 /**
- * Journal combiné : la ligne la plus récente en haut, préfixée par sa session. `view.offset` lignes récentes sont
- * sautées (borné à la page la plus ancienne).
+ * Journal combiné : l'entrée la plus récente en haut, préfixée par sa session, une commande par ligne. `view.offset`
+ * entrées récentes sont sautées (borné à la page la plus ancienne) ; `limit` compte des lignes de terminal.
  */
 function combinedLog(log: LogLine[], limit: number, view?: LogView, width = Infinity, filter: LogFilterInfo | null = null): Line[] {
   const n = log.length;
   const page = Math.max(0, limit);
-  const offset = Math.max(0, Math.min(view?.offset ?? 0, n - page));
-  const shown = log.slice(Math.max(0, n - offset - page), n - offset).reverse();
+  const offset = Math.max(0, Math.min(view?.offset ?? 0, n - logPages(log, page, 0).oldest));
+  const rows: Line[] = [];
+  let shown = 0;
+  while (rows.length < page && offset + shown < n) {
+    const l = log[n - 1 - offset - shown++];
+    rows.push(
+      ...logEntry(
+        [
+          { text: hms(l.ts) + "  ", color: C.label },
+          { text: fit(l.name, W.logName), color: l.color, bold: true },
+          { text: "  " + l.text.icon + " ", color: toneColor(l.text.tone) },
+        ],
+        l.text,
+        l.link,
+        width,
+        page - rows.length,
+      ),
+    );
+  }
   let position = "";
   if (view?.focused && n) {
-    position = `  lignes ${offset + 1}–${offset + shown.length} / ${n}`;
+    position = `  entrées ${offset + 1}–${offset + shown} / ${n}`;
     if (view.fresh > 0) position += `  +${view.fresh} nouvelles`;
   }
   const out: Line[] = [logTitle(view, position, width, filter)];
   if (limit <= 0) return out;
   if (!n) return [...out, [{ text: filter ? "(aucun événement affiché · [f] filtre)" : "(aucun événement)", color: C.label }]];
-  for (const l of shown)
-    out.push(
-      clipLine(
-        [
-          { text: hms(l.ts) + "  ", color: C.label },
-          { text: fit(l.name, W.logName), color: l.color, bold: true },
-          { text: "  " + l.text.icon + " ", color: toneColor(l.text.tone) },
-          { text: l.text.text, color: l.text.error ? C.alert : toneColor(l.text.tone), link: l.link },
-        ],
-        width,
-      ),
-    );
-  return out;
+  return [...out, ...rows];
 }
 
 function alertLines(vm: OverviewVM, limit?: number): Line[] {

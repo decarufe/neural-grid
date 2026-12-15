@@ -72,6 +72,11 @@ export type NeuralEvent =
       group: string
       /** Libellé lisible (commande tronquée, chemin de fichier…) */
       label: string
+      /**
+       * Commandes envoyées au shell, une par entrée (`&&` et `||` devant celle qu'ils introduisent), bornées ; absent quand
+       * `label` les dit déjà en entier. Pour le journal de la TUI seulement : jamais écrit, ni transmis au dashboard.
+       */
+      commands?: string[]
       /** Fichiers touchés (éditions) */
       files?: string[]
       /** Chemin absolu du fichier principal de l'appel (lecture comprise) ; jamais son contenu */

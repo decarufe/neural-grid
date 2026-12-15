@@ -12,6 +12,11 @@ export interface EventText {
   text: string
   /** échec d'un outil */
   error: boolean
+  /**
+   * mêmes informations, commandes entières : une ligne par commande (alignées sous la première), une seule pour un échec ;
+   * absent quand `text` suffit. Lu par la TUI, pas par le dashboard.
+   */
+  lines?: string[]
 }
 
 export const CATEGORY_ICON: Record<Category, string> = {
@@ -19,6 +24,9 @@ export const CATEGORY_ICON: Record<Category, string> = {
 }
 
 const PERMISSION_TEXT = { approved: 'accordée', denied: 'refusée', cancelled: 'annulée' } as const
+
+/** Commandes découpées remises sur une seule ligne : `;` là où rien ne les relie. */
+const oneLine = (commands: string[]): string => commands.reduce((s, c) => s + (/^(&&|\|\|) /.test(c) ? ' ' : ' ; ') + c)
 
 /** Texte d'un événement, ou null s'il n'apparaît pas dans le journal (tours, todos, fin d'outil réussie…). */
 export function describeEvent(e: NeuralEvent): EventText | null {
@@ -44,9 +52,14 @@ export function describeEvent(e: NeuralEvent): EventText | null {
     case 'tool': {
       const icon = CATEGORY_ICON[e.category] ?? '·'
       if (e.phase === 'start' && e.skill) return t('✦', 'skill', `SKILL ${e.skill} · lu (SKILL.md)`)
-      if (e.phase === 'start') return t(icon, e.category, `${e.category.toUpperCase()} ${e.category === 'mcp' ? e.group + '::' : ''}${e.label}`)
+      if (e.phase === 'start') {
+        const head = `${e.category.toUpperCase()} `
+        const d = t(icon, e.category, `${head}${e.category === 'mcp' ? e.group + '::' : ''}${e.label}`)
+        return e.commands ? { ...d, lines: e.commands.map((c, i) => (i ? ' '.repeat(head.length) : head) + c) } : d
+      }
       if (e.success !== false) return null
-      return t(icon, e.category, `FAIL ${e.tool} ${e.label}`, true)
+      const fail = t(icon, e.category, `FAIL ${e.tool} ${e.label}`, true)
+      return e.commands ? { ...fail, lines: [`FAIL ${e.tool} ${oneLine(e.commands)}`] } : fail
     }
     default:
       return null

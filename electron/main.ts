@@ -37,7 +37,8 @@ function makeSink(tag: 'live' | 'demo'): WatcherSink {
   return {
     events(e) {
       if (current !== tag) return
-      queue.push(...e)
+      // le texte entier des commandes sert au journal de la TUI : il reste dans ce processus
+      for (const ev of e) queue.push(ev.kind === 'tool' && ev.commands ? { ...ev, commands: undefined } : ev)
       if (!flushTimer) flushTimer = setTimeout(flush, 50)
     },
     sessions(s: SessionInfo[]) {

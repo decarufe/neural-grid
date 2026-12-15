@@ -26,7 +26,7 @@ export interface NormalizeContext {
   /** Dossier de travail de la session, pour résoudre les chemins relatifs des outils */
   cwd: string
   /** toolCallId → infos du start, pour enrichir l'événement de fin */
-  pending: Map<string, { tool: string; category: any; group: string; label: string; files?: string[]; path?: string; line?: number; run?: RunKind; model?: string; skill?: string }>
+  pending: Map<string, { tool: string; category: any; group: string; label: string; commands?: string[]; files?: string[]; path?: string; line?: number; run?: RunKind; model?: string; skill?: string }>
 }
 
 export function createContext(sessionId: string, mcpServers: string[], cwd = ''): NormalizeContext {

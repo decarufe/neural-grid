@@ -21,6 +21,17 @@ describe('classifyTool', () => {
     expect(c.category).toBe('command')
     expect(c.label).toBe('npm test -- --watch=false')
   })
+  it('commands : commandes découpées, absentes quand le libellé dit déjà tout', () => {
+    expect(classifyTool('bash', { command: 'pnpm test' }).commands).toBeUndefined()
+    expect(classifyTool('bash', {}).commands).toBeUndefined()
+    const c = classifyTool('Bash', { command: 'cd app && pnpm test' })
+    expect(c).toMatchObject({ label: 'cd app && pnpm test', commands: ['cd app', '&& pnpm test'] })
+    const long = 'echo ' + 'x'.repeat(200)
+    expect(classifyTool('bash', { command: long })).toMatchObject({ commands: [long] })
+    expect(classifyTool('bash', { command: long }).label).toHaveLength(80)
+    expect(classifyTool('powershell', { command: 'cd "C:\\a\\"; ls' }).commands).toEqual(['cd "C:\\a\\"', 'ls'])
+    expect(classifyTool('read_powershell', { command: 'a; b' }).commands).toBeUndefined()
+  })
   it('éditions avec chemin', () => {
     const c = classifyTool('edit', { path: 'D:\\git\\app\\src\\index.ts', old_str: 'a', new_str: 'b' })
     expect(c.category).toBe('edit')

@@ -152,6 +152,15 @@ describe('navigation', () => {
     expect(clampLogScroll(initialNav, { logSeq: 100, logPage: 10 }, 0)).toBe(initialNav)
   })
 
+  it('entrées de plusieurs lignes : PgPréc / PgSuiv et la borne suivent le nombre d’entrées visibles', () => {
+    const f = { ...initialNav, focus: 'log' as const, logScroll: 8, logSeq: 100 }
+    const c = { logSeq: 100, logPage: 10, logPages: { older: 3, newer: 5, oldest: 4 } }
+    expect(navReduce(f, { type: 'page', dir: -1 }, ROWS, c).logScroll).toBe(11)
+    expect(navReduce(f, { type: 'page', dir: 1 }, ROWS, c).logScroll).toBe(3)
+    expect(clampLogScroll({ ...f, logScroll: 90 }, c, 60).logScroll).toBe(56)
+    expect(clampLogScroll(f, c, 4)).toMatchObject({ logScroll: 0, logSeq: 0 })
+  })
+
   it('surcouche de configuration : curseur borné, Échap ferme', () => {
     let s = navReduce(initialNav, { type: 'overlay', which: 'config' }, [])
     expect(s).toMatchObject({ overlay: 'config', configCursor: 0 })
